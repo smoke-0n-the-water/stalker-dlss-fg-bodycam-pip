@@ -15,6 +15,11 @@ public:
     bool    is_active() const { return m_model != nullptr; }
     IKinematics* model() const { return m_model; }
 
+    // First-person shadow: the bones and placement the shadow body is drawn with,
+    // so the held item can be posed from the same skeleton (CActor::renderable_Render)
+    IKinematics* shadow_model() const { return m_shadow_model; }
+    const Fmatrix& legs_transform() const { return m_legs_transform; }
+
 private:
     IKinematics* m_model = nullptr;
     IKinematics* m_shadow_model = nullptr;

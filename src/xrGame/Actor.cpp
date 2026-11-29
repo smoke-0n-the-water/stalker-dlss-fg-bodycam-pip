@@ -2277,6 +2277,40 @@ BOOL legs_in_low_crouch = FALSE;
 BOOL legs_render_attachments_shadow = TRUE;
 extern BOOL g_legs_enabled;
 
+// First-person shadow, held item pose. Console g_legs_shadow_item_pose 1|0.
+// 1: the held item's shadow is posed from the shadow body's own hand bones (CInventoryItem::ShadowHoldXForm).
+// 0: the upstream behaviour: the world item, posed from the live actor skeleton, slid over by
+//    XFORMShadow - XFORM once per frame. Since upstream b4ca9dd4c1 the shadow body is a separate
+//    model posed once per frame in UpdateCL, and the MT bone thread re-poses the actor while the
+//    shadows render, so with 0 the gun shadow leaves the hands. A pause makes it worse, because the
+//    item's UpdateXForm in the render call wipes the slide.
+BOOL legs_shadow_item_pose = TRUE;
+
+static bool legs_shadow_item_xform(CActor* actor, const player_legs_controller& legs, CInventoryItem* item, Fmatrix& out)
+{
+	IKinematics* K = legs.shadow_model();
+	IKinematics* actor_K = actor->Visual() ? actor->Visual()->dcast_PKinematics() : nullptr;
+	if (!K || !actor_K || !item)
+		return false;
+
+	int L = -1, R = -1, R2 = -1;
+	actor->g_WeaponBones(L, R, R2);
+	if (L < 0 || R < 0 || R2 < 0)
+		return false;
+
+	// Same bone mapping as CKinematics::CopyBonesFrom: same ids when the skeletons match, names otherwise
+	const bool same_skeleton = K->LL_BoneCount() == actor_K->LL_BoneCount();
+	auto map_bone = [&](int id) -> u16
+	{
+		return same_skeleton ? u16(id) : K->LL_BoneID(actor_K->LL_BoneName_dbg(u16(id)));
+	};
+	const u16 kL = map_bone(L), kR = map_bone(R), kR2 = map_bone(R2);
+	if (kL == BI_NONE || kR == BI_NONE || kR2 == BI_NONE)
+		return false;
+
+	return item->ShadowHoldXForm(K, legs.legs_transform(), kL, kR, kR2, out);
+}
+
 bool canRenderLegs(CActor* actor, CHolderCustom* m_holder) noexcept
 {
     return g_legs_enabled
@@ -2345,10 +2379,25 @@ void CActor::renderable_Render(IDSGraphManager* DM)
                         // Ideally the active item also should be duplicated but leave this for now
                         // Move active item
                         PIItem pItem = inventory().ActiveItem();
+                    bool active_item_posed = false;
                     if (pItem)
                     {
                         auto& v = pItem->object();
-                        if (needAdjust)
+                        if (legs_shadow_item_pose)
+                        {
+                            // Run this frame's own UpdateXForm first (frame-gated), so the one
+                            // inside renderable_Render below can't overwrite the shadow pose; then pose the
+                            // item from the shadow body. Set, not added, so a pause or several shadow
+                            // passes per frame can't stack it.
+                            pItem->UpdateXForm();
+                            Fmatrix hold;
+                            if (legs_shadow_item_xform(this, m_legs_controller, pItem, hold))
+                            {
+                                v.XFORM().set(hold);
+                                active_item_posed = true;
+                            }
+                        }
+                        if (!active_item_posed && needAdjust)
                             v.XFORM().c.mad(diff, m);
                         v.renderable_Render(DM);
                     }
@@ -2369,7 +2418,8 @@ void CActor::renderable_Render(IDSGraphManager* DM)
                     if (inventory().GetActiveSlot() == BOLT_SLOT)
                     {
                         auto bI = inventory().ItemFromSlot(BOLT_SLOT);
-                        if (bI)
+                        // A bolt already posed above as the active item must not be slid again
+                        if (bI && !(active_item_posed && bI == pItem))
                         {
                             auto& v = bI->object();
                             if (needAdjust)
