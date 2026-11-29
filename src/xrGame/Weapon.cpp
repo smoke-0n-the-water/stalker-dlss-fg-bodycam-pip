@@ -261,6 +261,49 @@ void CWeapon::UpdateXForm()
 	UpdatePosition(mRes);
 }
 
+// First-person shadow, held weapon: the hand math of UpdateXForm above, run on the legs controller's
+// shadow body (its own bone snapshot + placement) instead of the live actor skeleton. Since upstream
+// b4ca9dd4c1 (2026-09-23) that body is a separate model posed once per frame in UpdateCL, while the world
+// gun was posed from the actor's bones at another moment (MT bone thread) and only slid over, so the
+// shadow gun left the shadow hands. Posing it from the same skeleton keeps them together by construction.
+bool CWeapon::ShadowHoldXForm(IKinematics* K, const Fmatrix& root, u16 boneL, u16 boneR, u16 boneR2, Fmatrix& out)
+{
+	CEntityAlive* E = smart_cast<CEntityAlive*>(H_Parent());
+	if (!E || !K)
+		return false;
+
+	if ((HandDependence() == hd1Hand) || (GetState() == eReload) || (!E->g_Alive()))
+		boneL = boneR2;
+
+	const Fmatrix& mL = K->LL_GetTransform(boneL);
+	const Fmatrix& mR = K->LL_GetTransform(boneR);
+
+	Fmatrix mRes;
+	Fvector R, D, N;
+	D.sub(mL.c, mR.c);
+
+	if (fis_zero(D.magnitude()))
+	{
+		mRes.set(root);
+		root.transform_tiny(mRes.c, mR.c);
+	}
+	else
+	{
+		D.normalize();
+		R.crossproduct(mR.j, D);
+
+		N.crossproduct(D, R);
+		N.normalize();
+
+		mRes.set(R, N, D, mR.c);
+		mRes.mulA_43(root);
+	}
+
+	// = UpdatePosition(mRes) without touching Position()
+	out.mul(mRes, m_strapped_mode ? m_StrapOffset : m_Offset);
+	return true;
+}
+
 void CWeapon::UpdateFireDependencies_internal()
 {
 	if (Device.dwFrame != dwFP_Frame)
