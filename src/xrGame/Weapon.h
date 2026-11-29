@@ -644,6 +644,7 @@ protected:
 	void SetZoomTypeAndParams(u8 zoomType);
 	virtual void UpdatePosition(const Fmatrix& transform); //.
 	virtual void UpdateXForm();
+	bool ShadowHoldXForm(IKinematics* K, const Fmatrix& root, u16 boneL, u16 boneR, u16 boneR2, Fmatrix& out) override;
 	void InterpolateOffset(Fvector& current, const Fvector& target, const float factor) const;
 	virtual void UpdateHudAdditional(Fmatrix& trans);
 	IC void UpdateFireDependencies()
