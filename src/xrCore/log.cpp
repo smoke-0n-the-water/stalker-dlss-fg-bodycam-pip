@@ -144,8 +144,9 @@ void xrLogger::Msg(LPCSTR Msg, va_list argList)
 	string4096	formattedMessage;
 	int MsgSize = _vsnprintf(formattedMessage, sizeof(formattedMessage) - 1, Msg, argList);
 
+	// _vsnprintf returns -1 when the text does not fit: log the first 4095 chars instead of nothing
 	if (MsgSize < 0)
-		return;
+		MsgSize = sizeof(formattedMessage) - 1;
 
 	formattedMessage[MsgSize] = 0;
 
