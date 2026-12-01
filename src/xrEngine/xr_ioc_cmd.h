@@ -241,6 +241,7 @@ public:
 		if (tok == nullptr)
 		{
 			Msg("!Error: %s is missing a default value", cName);
+			S[0] = 0; // Save() and the console print S after this call
 			return;
 		}
 
@@ -325,7 +326,8 @@ public:
 	virtual void Execute(LPCSTR args)
 	{
 		float v = float(atof(args));
-		if (v < (min - EPS) || v > (max + EPS)) InvalidSyntax();
+		// Written so that NaN fails: "nan" passed both < and > tests, was saved to user.ltx and came back every start
+		if (!(v >= (min - EPS) && v <= (max + EPS))) InvalidSyntax();
 		else *value = v;
 	}
 
@@ -378,7 +380,7 @@ public
 			}
 		}
 
-		if (v.x < min.x || v.y < min.y || v.z < min.z)
+		if (!(v.x >= min.x && v.y >= min.y && v.z >= min.z)) // negated so NaN fails
 		{
 			InvalidSyntax();
 			return;
@@ -425,7 +427,7 @@ protected:
 				return false;
 		}
 
-		if (v.x < min.x || v.y < min.y || v.z < min.z || v.w < min.w)
+		if (!(v.x >= min.x && v.y >= min.y && v.z >= min.z && v.w >= min.w)) // negated so NaN fails
 			return false;
 
 		if (v.x > max.x || v.y > max.y || v.z > max.z || v.w > max.w)
