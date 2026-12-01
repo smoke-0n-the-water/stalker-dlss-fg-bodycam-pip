@@ -1491,6 +1491,39 @@ $scenarios['S61_wd_on_rc82'] = {
     $c = Uninstall $s
 }
 
+# 3DSS zoom fix (v0.7.4): GAMMA's 3DSS 4.x ZoomCalc script has a /* */ comment Lua cannot parse.
+# The add-on is ticked only while the winning copy is broken; a player's own fix stays ticked.
+$zoomAddon = 'Add-on - 3DSS zoom fix'
+$zoomRel   = 'gamedata\scripts\zzz_mspizza_Godis_ZoomCalc.script'
+function Add-ZoomAddonZip ($s) { New-Zip "$($s.Pack)\STEP 3 - Optional\$zoomAddon.zip" @{ $zoomRel = '--[[ fixed ]] return' } }
+$scenarios['S62_zoomfix_broken_3dss'] = {
+    $s = New-Scenario 'S62_zoomfix_broken_3dss'
+    $tdss = "$($s.Root)\GAMMA\mods\410- 3DSS for GAMMA"
+    Add-ZoomAddonZip $s
+    W "$tdss\$zoomRel" "local a = 1`r`n/*`r`ndemo`r`n*/`r`n"
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$zoomAddon") "broken 3DSS 4.x script: zoom fix add-on ticked"
+    Check ((ML $s).IndexOf("+$zoomAddon") -lt (ML $s).IndexOf("+410- 3DSS for GAMMA")) "and wins over 3DSS"
+    Remove-Item -LiteralPath "$tdss\$zoomRel"                               # now like 3DSS 5.x: no such script
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -notcontains "+$zoomAddon") "3DSS without the script: add-on unticked"
+    Check ($script:lastOut -match '3DSS zoom fix \(your 3DSS zoom script is not broken\)') "says why it was skipped"
+    $c = Uninstall $s
+    $s = New-Scenario 'S62b_own_zoomfix_kept'
+    $own = '3DSS ZoomCalc Syntax Fix - Walter'
+    Add-ZoomAddonZip $s
+    W "$($s.Root)\GAMMA\mods\410- 3DSS for GAMMA\$zoomRel" "/* broken */"
+    W "$($s.Root)\GAMMA\mods\$own\$zoomRel" '--[[ fixed ]]'
+    Add-ModLine $s "+$own"
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$own") "the player's own zoom fix stays ticked (was unticked as a conflict before v0.7.4)"
+    Check ((ML $s) -notcontains "+$zoomAddon") "and the add-on is not needed on top of it"
+    $c = Uninstall $s
+}
+
 # --- run ---------------------------------------------------------------------
 Write-Host "Slop-Ray installer tests in $base"
 foreach ($k in $scenarios.Keys) {
