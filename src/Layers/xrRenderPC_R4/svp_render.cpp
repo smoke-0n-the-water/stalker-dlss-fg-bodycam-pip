@@ -62,16 +62,24 @@ void CRender::renderViewports(BOOL bSUN)
 	if (Device.true_pip_on && (svp || (g_pGamePersistent &&
 		g_pGamePersistent->m_pGShaderConstants->hud_params.y > 0.005f)))
 		EnsureTargetSVP();
-	else if (Device.true_pip_on && ps_r__svp_prewarm && !TargetSVP)
+	else if (Device.true_pip_on && ps_r__svp_prewarm)
 	{
-		// pip build the whole SVP target set on the first level frame (under the loading screen) instead
-		// of mid-aim, where it was a hitch (purpl.ball). Once per process: a failed build never retries
-		// every frame, and the lazy path above still builds it on the first aim then.
-		static bool s_prewarmed = false;
-		if (!s_prewarmed)
+		// pip build the whole SVP target set under the loading screen instead of mid-aim, where it was a
+		// hitch (purpl.ball): on the first precache frame of EVERY load (game_sv_single starts 60 of them on a
+		// save load and on a map change), sized for a full PiP lens. It used to run once per process at the
+		// lens size known then, so the first canted -> PiP aim after a load or map change rebuilt it bigger
+		// mid-aim (up to 2-3 s with VRAM near its budget). Once per load: a failed build never retries every
+		// frame, and the lazy path above still builds it on the first aim then.
+		static bool s_prewarmed_this_load = false;
+		static u32 s_prev_precache = 0;
+		const u32 precache = Device.dwPrecacheFrame;
+		if (precache > s_prev_precache)
+			s_prewarmed_this_load = false; // a new precache run started: a load or a map change
+		s_prev_precache = precache;
+		if (!s_prewarmed_this_load && (precache || !TargetSVP))
 		{
-			s_prewarmed = true;
-			EnsureTargetSVP();
+			s_prewarmed_this_load = true;
+			EnsureTargetSVP(true);
 		}
 	}
 	// pip the lens content swaps at the scope edges, both taa histories seed from the current
