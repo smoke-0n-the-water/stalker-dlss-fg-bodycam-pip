@@ -18,10 +18,9 @@ inline u32 calc_cursor(const float& fTimeStarted, float& fTime, const float& fTi
 	if (fTime < fTimeStarted)
 		fTime = fTimeStarted; // Андрюха посоветовал, ассерт что ниже вылетел из за паузы как то хитро
 	R_ASSERT((fTime-fTimeStarted)>=0.0f);
-	while ((fTime - fTimeStarted) > fTimeTotal) //looped
-	{
-		fTime -= fTimeTotal;
-	}
+	// looped: one fmod, the loop ran once per elapsed repeat and never ended on a zero length
+	if (fTimeTotal > 0.f && (fTime - fTimeStarted) > fTimeTotal)
+		fTime = fTimeStarted + fmodf(fTime - fTimeStarted, fTimeTotal);
 	u32 curr_sample_num = iFloor((fTime - fTimeStarted) * wfx.nSamplesPerSec);
 	return curr_sample_num * (wfx.wBitsPerSample / 8) * wfx.nChannels;
 }
