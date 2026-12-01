@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #pragma hdrstop
 #include "NET_utils.h"
+#include <atomic>
 
 
 // ---NET_Packet
@@ -30,11 +31,56 @@ void NET_Packet::w_seek(u32 pos, const void* p, u32 count)
 	//. INI_ASSERT (w_seek)
 }
 
+// Read past the end of the data: a damaged save, or an object whose saved data a mod changed.
+// Release builds had no check and read whatever followed (another packet's bytes, or past the buffer).
+// Logged, rate limited: the first 20, then a running count at 100, 1000, 10000...
+static void log_read_overrun(LPCSTR what, u32 pos, u32 size, u32 wanted)
+{
+	static std::atomic<u32> count{0};
+	const u32 n = ++count;
+	if (n <= 20)
+		Msg("! NET_Packet: %s past the end of the data (pos %u, size %u, wanted %u): damaged save, or a mod changed an object's saved data",
+			what, pos, size, wanted);
+	else
+	{
+		u32 p = 100;
+		while (p < n && p <= 100000000)
+			p *= 10;
+		if (p == n)
+			Msg("! NET_Packet: %u reads past the end of the data so far (only the first 20 are logged)", n);
+	}
+}
+
+void NET_Packet::r_overrun(void* p, u32 count)
+{
+	// What is there is copied, the rest is zero, and reading stops at the end of the data
+	const u32 avail = r_avail();
+	log_read_overrun("read", r_pos, B.count, count);
+	CopyMemory(p, &B.data[r_pos], avail);
+	ZeroMemory((u8*)p + avail, count - avail);
+	r_pos = r_end();
+}
+
+bool NET_Packet::r_string_len(u32& len)
+{
+	// Length of the string at r_pos, without running past the end of the data. False if it has no terminator there.
+	const u32 avail = r_avail();
+	const void* zero = memchr(&B.data[r_pos], 0, avail);
+	len = zero ? u32((const BYTE*)zero - &B.data[r_pos]) : avail;
+	if (!zero)
+		log_read_overrun("string", r_pos, B.count, avail + 1);
+	return zero != nullptr;
+}
+
 void NET_Packet::r_seek(u32 pos)
 {
 	//AVO: changed changed condition to <= as all net packet script utils are using r_seek(0) to read the entire packet.
-	VERIFY(pos <= B.count);
 	//VERIFY(pos < B.count);
+	if (pos > r_end())
+	{
+		log_read_overrun("seek", pos, B.count, 0);
+		pos = r_end();
+	}
 	r_pos = pos;
 }
 
@@ -55,8 +101,13 @@ u32 NET_Packet::r_elapsed()
 
 void NET_Packet::r_advance(u32 size)
 {
+	if (size > r_avail())
+	{
+		log_read_overrun("advance", r_pos, B.count, size);
+		r_pos = r_end();
+		return;
+	}
 	r_pos += size;
-	VERIFY(r_pos <= B.count);
 }
 
 // reading - utilities
@@ -250,30 +301,44 @@ void NET_Packet::r_sdir(Fvector& A)
 	A.mul(s);
 }
 
+// String reads stop at the end of the data: a string with no terminator there was read with
+// xr_strlen into whatever followed, and r_stringZ(LPSTR) then copied all of it.
 void NET_Packet::r_stringZ(LPSTR S)
 {
 	LPCSTR data = LPCSTR(&B.data[r_pos]);
-	size_t len = xr_strlen(data);
-	r(S, (u32)len + 1);
+	u32 len;
+	const bool terminated = r_string_len(len);
+	CopyMemory(S, data, len);
+	S[len] = 0;
+	r_pos += len + (terminated ? 1 : 0);
 }
 
 void NET_Packet::r_stringZ(xr_string& dest)
 {
-	dest = LPCSTR(&B.data[r_pos]);
-	r_advance(u32(dest.size() + 1));
+	LPCSTR data = LPCSTR(&B.data[r_pos]);
+	u32 len;
+	const bool terminated = r_string_len(len);
+	dest.assign(data, len);
+	r_pos += len + (terminated ? 1 : 0);
 }
 
 void NET_Packet::r_stringZ(shared_str& dest)
 {
-	dest = LPCSTR(&B.data[r_pos]);
-	r_advance(dest.size() + 1);
+	LPCSTR data = LPCSTR(&B.data[r_pos]);
+	u32 len;
+	const bool terminated = r_string_len(len);
+	if (terminated)
+		dest = data;
+	else
+		dest = xr_string(data, len).c_str();
+	r_pos += len + (terminated ? 1 : 0);
 }
 
 void NET_Packet::skip_stringZ()
 {
-	LPCSTR data = LPCSTR(&B.data[r_pos]);
-	u32 len = xr_strlen(data);
-	r_advance(len + 1);
+	u32 len;
+	const bool terminated = r_string_len(len);
+	r_pos += len + (terminated ? 1 : 0);
 }
 
 void NET_Packet::r_matrix(Fmatrix& M)
@@ -298,7 +363,10 @@ void NET_Packet::r_clientID(ClientID& C)
 void NET_Packet::r_stringZ_s(LPSTR string, u32 const size)
 {
 	LPCSTR data = LPCSTR(B.data + r_pos);
-	u32 length = xr_strlen(data);
+	u32 length;
+	const bool terminated = r_string_len(length); // bounded: xr_strlen could run past the data
 	R_ASSERT2((length + 1) <= size, "buffer overrun");
-	r(string, length + 1);
+	CopyMemory(string, data, length);
+	string[length] = 0;
+	r_pos += length + (terminated ? 1 : 0);
 }
