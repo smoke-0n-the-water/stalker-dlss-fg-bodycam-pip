@@ -28,6 +28,7 @@ private:
 	xr_vector<Item> ItemsRT;
 	xr_vector<Item> Items;
 	xr_vector<ItemReg> Registration;
+	xrSRWLock RegistrationLock; // Register/Unregister may come from the game thread while the main thread flushes
 
 	xrSRWLock ItemsLock;
 
