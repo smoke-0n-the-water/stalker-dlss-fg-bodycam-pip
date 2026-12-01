@@ -546,6 +546,7 @@ void CInifile::LTXLoad (
 	shared_str itemFilename; // one per file: building it per line took a stream split and three string copies
 	MezzStringBuffer str;
 	MezzStringBuffer str2;
+	MezzStringBuffer value_raw; // was built per line: a zeroed 4 KB heap block for every "name = value"
 
 	BOOL bInsideSTR = FALSE;
 	BOOL bIsCurrentSectionOverride = FALSE;
@@ -678,7 +679,8 @@ void CInifile::LTXLoad (
 
 			continue;
 		}
-		xr_string currentLine = str;
+		xr_string currentLine; // only the warning below reads it: no copy of every line when warnings are off
+		if (print_dltx_warnings) currentLine = str;
 
 		// Parse comment - single pass instead of multiple strchr calls
 		LPSTR comm = strchr(str, ';');
@@ -879,7 +881,6 @@ void CInifile::LTXLoad (
 			// name = value
 			bool bIsDelete = str[0] == '!';
 
-			MezzStringBuffer value_raw;
 			char* name = (char*)(str + (bIsDelete ? 1 : 0));
 			char* t = strchr(name, '=');
 			if (t)
@@ -2011,14 +2012,11 @@ BOOL CInifile::r_line(LPCSTR S, int L, const char** N, const char** V) const
 {
 	Sect& SS = r_section(S);
 	if (L >= (int)SS.Data.size() || L < 0) return FALSE;
-	for (SectCIt I = SS.Data.begin(); I != SS.Data.end(); I++)
-		if (!(L--))
-		{
-			*N = *I->first;
-			*V = *I->second;
-			return TRUE;
-		}
-	return FALSE;
+	// direct index: the loop walked L items on every call, so reading a section line by line was quadratic
+	const Item& I = SS.Data[L];
+	*N = *I.first;
+	*V = *I.second;
+	return TRUE;
 }
 
 BOOL CInifile::r_line(const shared_str& S, int L, const char** N, const char** V) const
@@ -2029,13 +2027,29 @@ BOOL CInifile::r_line(const shared_str& S, int L, const char** N, const char** V
 //--------------------------------------------------------------------------------------------------------
 // Write functions
 //--------------------------------------------------------------------------------------
+// _parse copies with no size limit and never grows the text, so cutting the input first bounds the output.
+// A script writing a name or value longer than the buffer ran over the stack.
+template <u32 size>
+static void parse_cut(char (&dest)[size], LPCSTR src, LPCSTR what)
+{
+	if (src && xr_strlen(src) >= size)
+	{
+		Msg("! ini write: %s is %u characters, cut to %u", what, xr_strlen(src), size - 1);
+		char cut[size];
+		strncpy_s(cut, src, _TRUNCATE);
+		_parse(dest, cut);
+		return;
+	}
+	_parse(dest, src);
+}
+
 void CInifile::w_string(LPCSTR S, LPCSTR L, LPCSTR V, LPCSTR comment)
 {
 	R_ASSERT(!m_flags.test(eReadOnly));
 
 	// section
 	string256 sect;
-	_parse(sect, S);
+	parse_cut(sect, S, "section name");
 	_strlwr(sect);
 
 	if (!section_exist(sect))
@@ -2048,9 +2062,9 @@ void CInifile::w_string(LPCSTR S, LPCSTR L, LPCSTR V, LPCSTR comment)
 
 	// parse line/value
 	string4096 line;
-	_parse(line, L);
+	parse_cut(line, L, "line name");
 	string4096 value;
-	_parse(value, V);
+	parse_cut(value, V, "value");
 
 	// duplicate & insert
 	Item I;
@@ -2242,7 +2256,7 @@ bool CInifile::remove_section(LPCSTR S)
 
 	// sections are stored parsed and lower cased, the same way a write creates them
 	string256 sect;
-	_parse(sect, S);
+	parse_cut(sect, S, "section name");
 	_strlwr(sect);
 
 	RootIt I = std::lower_bound(DATA.begin(), DATA.end(), sect, sect_pred);
