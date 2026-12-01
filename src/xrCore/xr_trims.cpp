@@ -17,8 +17,9 @@ LPSTR _TrimLeft(LPSTR str)
 LPSTR _TrimRight(LPSTR str)
 {
 	LPSTR p = str + xr_strlen(str);
-	while ((p != str) && (u8(*p) <= u8(' '))) p--;
-	*(++p) = 0;
+	// Was *(++p) = 0: wrote str[1] on an empty string and left one space of an all-blank one
+	while ((p != str) && (u8(p[-1]) <= u8(' '))) p--;
+	*p = 0;
 	return str;
 }
 
@@ -47,7 +48,9 @@ LPCSTR _CopyVal(LPCSTR src, LPSTR dst, u32 const dst_size, char separator)
 	size_t n;
 	p = strchr(src, separator);
 	n = (p > 0) ? (p - src) : xr_strlen(src);
-	strncpy(dst, src, _min(dst_size, (u32)n));
+	// An item longer than the buffer is cut: dst[n] used to land past the end of dst
+	n = _min(n, size_t(dst_size - 1));
+	strncpy(dst, src, n);
 	dst[n] = 0;
 	return dst;
 }
