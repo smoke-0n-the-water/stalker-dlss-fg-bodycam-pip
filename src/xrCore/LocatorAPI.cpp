@@ -1476,7 +1476,7 @@ void CLocatorAPI::copy_file_to_build(T*& r, LPCSTR source_name)
 	}
 }
 
-bool CLocatorAPI::check_for_file(LPCSTR path, LPCSTR _fname, string_path& fname, const file*& desc)
+bool CLocatorAPI::check_for_file(LPCSTR path, LPCSTR _fname, string_path& fname, file& desc)
 {
 	// correct path
 	xr_strcpy(fname, _fname);
@@ -1484,10 +1484,20 @@ bool CLocatorAPI::check_for_file(LPCSTR path, LPCSTR _fname, string_path& fname,
 	if (path && path[0])
 		update_path(fname, path, fname);
 
-	// Search entry through the runtime positive/negative lookup cache.
-	desc = file_find_cached(fname);
-	if (!desc)
-		return (false);
+	// Copied under the lock: file_find_cached returns a pointer into m_files after releasing it, and
+	// rescan_path / file_delete / file_rename / unload_archive can erase that entry before the open reads it.
+	// desc.name is not copied with it and must not be read; the open uses fname.
+	check_pathes();
+	{
+		file key;
+		key.name = fname;
+		files_lock_guard guard(m_files_lock, true);
+		const files_it found = m_files.find(key);
+		if (found == m_files.end())
+			return (false);
+		desc = *found;
+	}
+	desc.name = nullptr;
 
 	++dwOpenCounter;
 	return (true);
@@ -1499,7 +1509,7 @@ T* CLocatorAPI::r_open_impl(LPCSTR path, LPCSTR _fname)
 	PROF_EVENT("r_open_impl");
 	T* R = 0;
 	string_path fname;
-	const file* desc = 0;
+	file desc;
 	LPCSTR source_name = &fname[0];
 
 	if (!check_for_file(path, _fname, fname, desc))
@@ -1510,10 +1520,10 @@ T* CLocatorAPI::r_open_impl(LPCSTR path, LPCSTR _fname)
 	}
 
 	// OK, analyse
-	if (0xffffffff == desc->vfs)
-		file_from_cache(R, fname, sizeof(fname), *desc, source_name);
+	if (0xffffffff == desc.vfs)
+		file_from_cache(R, fname, sizeof(fname), desc, source_name);
 	else
-		file_from_archive(R, fname, *desc);
+		file_from_archive(R, fname, desc);
 
 #ifdef DEBUG
     if (R && m_Flags.is(flBuildCopy | flReady))
