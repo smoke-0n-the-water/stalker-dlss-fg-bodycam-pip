@@ -423,7 +423,9 @@ void CGameFont::MasterOut(
 	rs.height = fCurrentHeight;
 	rs.align = eCurrentAlignment;
 #ifndef _EDITOR
-	int vs_sz = vsprintf_s(rs.string, fmt, p);
+	// _TRUNCATE: vsprintf_s did not return -1 on a long text, it raised a fatal "invalid parameter".
+	// A single-line UI text of 1024 bytes or more ended the game.
+	int vs_sz = _vsnprintf_s(rs.string, sizeof(rs.string), _TRUNCATE, fmt, p);
 #else
     int vs_sz = vsprintf(rs.string, fmt, p);
 #endif
@@ -431,9 +433,7 @@ void CGameFont::MasterOut(
 
 	rs.string[sizeof(rs.string) - 1] = 0;
 	if (vs_sz == -1)
-	{
-		return;
-	}
+		vs_sz = xr_strlen(rs.string); // cut to the buffer and still drawn; 0 after a format error
 
 	if (vs_sz)
 		strings.push_back(rs);
