@@ -534,7 +534,8 @@ void CLocatorAPI::LoadArchive(archive& A, LPCSTR entrypoint)
 	}
 	else
 	{
-		R_ASSERT2(0, "unsupported");
+		// names the file: any stray ".db*" file in a scanned folder ends here, and "unsupported" alone said nothing
+		R_ASSERT3(0, "unsupported archive, no header chunk (or a non-archive file with a .db* extension):", A.path.c_str());
 		xr_strcpy(fs_entry_point, sizeof(fs_entry_point), A.path.c_str());
 		if (strext(fs_entry_point))
 			*strext(fs_entry_point) = 0;

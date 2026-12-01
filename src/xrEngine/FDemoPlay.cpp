@@ -33,7 +33,7 @@ CDemoPlay::CDemoPlay(const char* name, float ms, u32 cycles, float life_time) : 
 	xr_strcpy(nm, sizeof(nm), name);
 	LPSTR extp = strext(nm);
 	if (extp)
-		xr_strcpy(nm, sizeof(nm) - (extp - nm), ".anm");
+		xr_strcpy(extp, sizeof(nm) - (extp - nm), ".anm"); // was copied to nm: the whole name became ".anm"
 
 	if (FS.exist(fn, "$level$", nm) || FS.exist(fn, "$game_anims$", nm))
 	{
