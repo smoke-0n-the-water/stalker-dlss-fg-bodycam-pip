@@ -301,12 +301,21 @@ void GetMonitorPosition(int& x, int& y)
 
 float GetMonitorRefresh()
 {
+	// The game's monitor: NULL below asked for the primary one, whatever monitor the window is on
+	InitMonitor();
+	MONITORINFOEXA monitor;
+	monitor.cbSize = sizeof(monitor);
+	const bool monitor_known = GetMonitorInfoA(g_StartupMonitor, &monitor) != 0;
+
 	DEVMODE lpDevMode;
 	memset(&lpDevMode, 0, sizeof(DEVMODE));
 	lpDevMode.dmSize = sizeof(DEVMODE);
 	lpDevMode.dmDriverExtra = 0;
 
-	if (EnumDisplaySettings(NULL, ENUM_CURRENT_SETTINGS, &lpDevMode) == 0)
+	// A frequency of 0 or 1 means "hardware default" (virtual displays, some remote sessions). 1/0 made the
+	// menu and pause limiter wait forever, 1/1 gave one frame per second.
+	if (EnumDisplaySettings(monitor_known ? monitor.szDevice : NULL, ENUM_CURRENT_SETTINGS, &lpDevMode) == 0 ||
+		lpDevMode.dmDisplayFrequency <= 1)
 	{
 		return 1.f / 60.f;
 	}
@@ -568,6 +577,11 @@ void CRenderDevice::on_idle()
 		time_span = std::chrono::duration_cast<std::chrono::duration<float>>(tcurrentf - tlastf);
 		while (time_span.count() < rr)
 		{
+			// Paused or in the menu: sleep through most of the wait. The bare spin held one core at 100% for as
+			// long as the menu or pause screen stayed up, also with the game in the background.
+			// shortcut: the in-game cap (r__framelimit) still spins, its pacing needs better than Sleep(1) accuracy
+			if (!engineLimiter && rr - time_span.count() > 0.002f)
+				Sleep(1);
 			tcurrentf = std::chrono::high_resolution_clock::now();
 			time_span = std::chrono::duration_cast<std::chrono::duration<float>>(tcurrentf - tlastf);
 		}
