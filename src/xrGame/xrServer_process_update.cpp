@@ -79,6 +79,7 @@ void xrServer::Process_save(NET_Packet& P, ClientID sender)
 		if (E)
 		{
 			E->net_Ready = TRUE;
+			const NET_PacketReadScope read_scope("save", E->name_replace(), E->s_name.c_str(), ID); // names the object if its data runs short
 			E->load(P);
 		}
 		else
