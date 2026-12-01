@@ -1645,6 +1645,13 @@ void CInifile::save_as(IWriter& writer, bool bcheck) const
 					line += " = ";
 					line += val;
 					_TrimRight(line);
+					// The loader reads a line into a string4096 and asserts at 4095+ chars (IReader::r_string):
+					// cut here so a long value cannot write a file that is fatal to load next start.
+					if (line.size() > 4094)
+					{
+						Msg("! ini save: [%s] %s is %u characters, cut to 4094", (*r_it).Name.c_str(), I.first.c_str(), u32(line.size()));
+						line.resize(4094);
+					}
 					writer.w_string(line.c_str());
 					continue;
 				}
