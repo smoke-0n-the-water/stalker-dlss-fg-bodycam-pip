@@ -73,12 +73,14 @@ void svp_target_wh(u32& svp_w, u32& svp_h)
 	svp_h = size.height;
 }
 
-// pip the size a full PiP lens asks for, for the per-load prewarm: a big scope's lens disc fills about two
-// thirds of the display height (1248 px targets at 4K with Super Sampling 1.51 and Scope Resolution
-// Performance). Built on the loading screen at this size, the grow-only target (r__svp_target_grow) is
-// big enough for the first aim, so a canted sight -> PiP switch no longer rebuilds the whole target set
-// mid-aim (a 2-3 s pause right after a load or map change while VRAM is near its budget).
-static const float svp_prewarm_lens_share = 0.66f;
+// pip the size a full PiP lens asks for, for the per-load prewarm: a big scope's lens disc is about 0.6 of
+// the display height (Walter's log, 4K DLSS Balanced, Scope Resolution Performance: biggest aimed targets
+// 736 px at Super Sampling 1.0 and 1152 px at 1.53, i.e. a 1270-1300 px disc). Built on the loading screen
+// at this size, the grow-only target (r__svp_target_grow) is big enough for the first aim, so a canted
+// sight -> PiP switch no longer rebuilds the whole target set mid-aim (a 2-3 s pause right after a load or
+// map change while VRAM is near its budget). Not bigger: a reused grow-only target renders every scope at
+// the target's size, so a larger prewarm would make every scope cost more than the biggest one needs.
+static const float svp_prewarm_lens_share = 0.60f;
 static svp::TargetSize svp_prewarm_size()
 {
 	svp::TargetFrame frame = target_frame();
