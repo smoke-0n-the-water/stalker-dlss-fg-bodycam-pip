@@ -1616,7 +1616,8 @@ bool CInifile::DLTX_isOverride(LPCSTR sec, LPCSTR line)
 
 void CInifile::save_as(IWriter& writer, bool bcheck) const
 {
-	string4096 temp, val;
+	string4096 temp;
+	xr_string val, line; // were 4096-byte stack buffers: _decorate overflowed val, the format cut the line
 	for (RootCIt r_it = DATA.begin(); r_it != DATA.end(); ++r_it)
 	{
 		xr_sprintf(temp, sizeof(temp), "[%s]", (*r_it).Name.c_str());
@@ -1633,9 +1634,18 @@ void CInifile::save_as(IWriter& writer, bool bcheck) const
 			{
 				if (*I.second)
 				{
-					_decorate(val, *I.second);
-					// only name and value
-					xr_sprintf(temp, sizeof(temp), "%8s%-32s = %-32s", " ", I.first.c_str(), val);
+					val.resize(I.second.size() * 2 + 1); // _decorate adds a space after every comma
+					_decorate(&val[0], *I.second);
+					val.resize(xr_strlen(val.c_str()));
+					// only name and value, laid out like "%8s%-32s = %s"
+					line = "        ";
+					line += I.first.c_str();
+					if (I.first.size() < 32) line.append(32 - I.first.size(), ' ');
+					line += " = ";
+					line += val;
+					_TrimRight(line);
+					writer.w_string(line.c_str());
+					continue;
 				}
 				else
 				{
