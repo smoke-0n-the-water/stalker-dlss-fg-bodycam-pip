@@ -337,15 +337,17 @@ void xrLogger::InternalOpenLogFile()
 	// Vanilla
 	xr_strconcat(logFileName, Core.ApplicationName, "_", Core.UserName, ".log");
 
-	//Alun: Backup existing log
-	xr_string backup_logFName = EFS.ChangeFileExt(logFileName, ".bkp");
-	FS.file_rename(logFileName, backup_logFName.c_str(), true);
-	//-Alun
-
 	if (FS.path_exist("$logs$"))
 	{
 		FS.update_path(logFileName, "$logs$", logFileName);
 	}
+
+	//Alun: Backup existing log
+	// After update_path: file_rename looks the name up by full path, with the bare name it found nothing and no .bkp was ever made
+	xr_string backup_logFName = EFS.ChangeFileExt(logFileName, ".bkp");
+	FS.file_rename(logFileName, backup_logFName.c_str(), true);
+	//-Alun
+
 	logFile = FS.w_open(logFileName);
 	CHECK_OR_EXIT(logFile, "Can't create log file");
 }
