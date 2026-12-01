@@ -510,10 +510,12 @@ void IReader::r_string(xr_string& dest)
 
 void IReader::r_stringZ(char* dest, u32 tgt_sz)
 {
+	// The old check measured the first string of the file, not the one at Pos, so it guarded nothing.
+	// A string longer than dest is cut and still skipped whole.
 	char* src = (char*)data;
-	u32 sz = xr_strlen(src);
-	R_ASSERT2(sz < tgt_sz, "Dest string less than needed.");
-	while ((src[Pos] != 0) && (!eof())) *dest++ = src[Pos++];
+	char* const dest_end = dest + tgt_sz - 1;
+	for (; !eof() && (src[Pos] != 0); Pos++)
+		if (dest < dest_end) *dest++ = src[Pos];
 	*dest = 0;
 	Pos++;
 }
