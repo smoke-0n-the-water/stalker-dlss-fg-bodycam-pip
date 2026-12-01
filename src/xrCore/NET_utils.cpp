@@ -31,24 +31,46 @@ void NET_Packet::w_seek(u32 pos, const void* p, u32 count)
 	//. INI_ASSERT (w_seek)
 }
 
-// Read past the end of the data: a damaged save, or an object whose saved data a mod changed.
-// Release builds had no check and read whatever followed (another packet's bytes, or past the buffer).
-// Logged, rate limited: the first 20, then a running count at 100, 1000, 10000...
-static void log_read_overrun(LPCSTR what, u32 pos, u32 size, u32 wanted)
+static thread_local NET_PacketReadScope* s_read_scope = nullptr;
+
+NET_PacketReadScope::NET_PacketReadScope(LPCSTR what_, LPCSTR name_, LPCSTR section_, u16 id_)
+	: what(what_), name(name_), section(section_), id(id_), prev(s_read_scope)
 {
-	static std::atomic<u32> count{0};
-	const u32 n = ++count;
-	if (n <= 20)
-		Msg("! NET_Packet: %s past the end of the data (pos %u, size %u, wanted %u): damaged save, or a mod changed an object's saved data",
-			what, pos, size, wanted);
-	else
+	s_read_scope = this;
+}
+
+NET_PacketReadScope::~NET_PacketReadScope()
+{
+	s_read_scope = prev;
+}
+
+// Read past the end of the data. Release builds had no check and read whatever followed (another packet's
+// bytes, or past the buffer). Seen on a new game: physic objects whose flags say saved bone data follows
+// when it does not, so this is not always a damaged save.
+// Logged, rate limited: one line per object inside a NET_PacketReadScope, the first 20 lines,
+// then a running count of all events at 100, 1000, 10000...
+static void log_read_overrun(LPCSTR op, u32 pos, u32 size, u32 wanted)
+{
+	static std::atomic<u32> events{0};
+	static std::atomic<u32> lines{0};
+	const u32 n = ++events;
+	NET_PacketReadScope* scope = s_read_scope;
+	const bool first_in_scope = !scope || scope->overruns++ == 0;
+	if (first_in_scope && lines.fetch_add(1) < 20)
 	{
-		u32 p = 100;
-		while (p < n && p <= 100000000)
-			p *= 10;
-		if (p == n)
-			Msg("! NET_Packet: %u reads past the end of the data so far (only the first 20 are logged)", n);
+		if (scope)
+			Msg("! NET_Packet: %s past the end of the %s data of '%s' [%s] id %u (pos %u, size %u, wanted %u); missing values read as zero",
+				op, scope->what, scope->name ? scope->name : "", scope->section ? scope->section : "", u32(scope->id), pos, size, wanted);
+		else
+			Msg("! NET_Packet: %s past the end of the data (pos %u, size %u, wanted %u); missing values read as zero",
+				op, pos, size, wanted);
 	}
+
+	u32 p = 100;
+	while (p < n && p <= 100000000)
+		p *= 10;
+	if (p == n)
+		Msg("! NET_Packet: %u reads past the end of the data so far (only the first 20 lines are logged)", n);
 }
 
 void NET_Packet::r_overrun(void* p, u32 count)

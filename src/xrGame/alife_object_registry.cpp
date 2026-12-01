@@ -199,7 +199,10 @@ CSE_ALifeDynamicObject* CALifeObjectRegistry::get_object(IReader& file_stream, b
 			*corrupted = true;
 		return nullptr;
 	}
-	tpALifeDynamicObject->UPDATE_Read(tNetPacket);
+	{
+		const NET_PacketReadScope read_scope("saved update", tpALifeDynamicObject->name_replace(), s_name, tpALifeDynamicObject->ID);
+		tpALifeDynamicObject->UPDATE_Read(tNetPacket);
+	}
 
 	return (tpALifeDynamicObject);
 }

@@ -14,6 +14,20 @@ struct NET_Buffer
 	u32 count;
 };
 
+// Names the object whose data is being read, for the NET_Packet read-past-end log line.
+// Scoped and per thread; scopes nest. Inside a scope only the first read past the end is logged.
+class XRCORE_API NET_PacketReadScope
+{
+public:
+	NET_PacketReadScope(LPCSTR what, LPCSTR name, LPCSTR section, u16 id);
+	~NET_PacketReadScope();
+
+	LPCSTR what, name, section;
+	u16 id;
+	u32 overruns = 0;
+	NET_PacketReadScope* prev;
+};
+
 class XRCORE_API NET_Packet
 {
 public:
