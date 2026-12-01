@@ -1458,6 +1458,39 @@ $scenarios['S60_pip_defaults_once'] = {
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
 }
 
+# --- v0.7.4: Wearable Devices on Atmos RC8.1 / RC8.2 ------------------------------------------------
+# WD's wd_deffer_hud.h packs the bracer / PDA without RC8.1+'s HUD material code and scale tag, so point
+# lights lit them as world surfaces (dark sliding patch). The add-on's copy calls atmos_hud_hs_tag, which only
+# RC8.1+ ship: ticked only for WD + RC8.1/8.2, unticked again on older Atmos.
+$wdAddon = 'Add-on - Wearable Devices RC8.1+ users'
+function Add-WdAddonZip ($s) {
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$wdAddon.zip" @{ 'gamedata\shaders\r3\wd_deffer_hud.h' = 'wd rc8.1+ hud codes' }
+}
+function Add-WdMod ($s, $name) {
+    W "$($s.Root)\GAMMA\mods\$name\gamedata\shaders\r3\wd_deffer_hud.h" 'wd original'
+    Add-ModLine $s "+$name"
+}
+$scenarios['S61_wd_on_rc82'] = {
+    $s = New-Scenario 'S61_wd_on_rc82'
+    $atm = 'Hippo atmos'; $wd = 'xx-Wearable Devices v0.9.4 - Sulik, Jeremussy, & Wiarubane'
+    Add-AtmosAddonZip $s; Add-AtmosRc82AddonZip $s; Add-WdAddonZip $s; Add-AtmosRc82Mod $s $atm; Add-WdMod $s $wd
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$wdAddon") "WD on RC8.2: the WD add-on is ticked"
+    Check ((ML $s).IndexOf("+$wdAddon") -lt (ML $s).IndexOf("+$wd")) "and wins over Wearable Devices"
+    Remove-Item -LiteralPath "$($s.Root)\GAMMA\mods\$atm\gamedata\shaders\r3\atmos_pbr_code.h"
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -notcontains "+$wdAddon" -and (ML $s) -contains "+$wd") "back on HF4: add-on unticked, WD still ticked"
+    Check ($script:lastOut -match 'Wearable Devices RC8\.1\+ users \(only for Atmospherics RC8\.1 / RC8\.2\)') "says why it was skipped"
+    $c = Uninstall $s
+    $s = New-Scenario 'S61b_rc82_no_wd'
+    Add-AtmosAddonZip $s; Add-AtmosRc82AddonZip $s; Add-WdAddonZip $s; Add-AtmosRc82Mod $s 'Atmospherics 2.69 RC8.2'
+    $c = Install $s
+    Check ($c -eq 0 -and (ML $s) -notcontains "+$wdAddon") "RC8.2 without WD: add-on not ticked (got $c)"; Show-OnFail ($c -eq 0)
+    $c = Uninstall $s
+}
+
 # --- run ---------------------------------------------------------------------
 Write-Host "Slop-Ray installer tests in $base"
 foreach ($k in $scenarios.Keys) {

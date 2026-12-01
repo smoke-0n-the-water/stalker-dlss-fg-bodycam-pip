@@ -54,7 +54,7 @@ private:
 
 	void InternalOpenLogFile();
 
-	void InternalPrintRecord();
+	bool InternalPrintRecord(); // false when the queue was empty
 	void InternalPrintAllRecords();
 
 	void InternalFlushLog();

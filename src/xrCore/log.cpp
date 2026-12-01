@@ -354,12 +354,17 @@ void xrLogger::InternalOpenLogFile()
 	CHECK_OR_EXIT(logFile, "Can't create log file");
 }
 
-void xrLogger::InternalPrintRecord()
+bool xrLogger::InternalPrintRecord()
 {
 	LogRecord theRecord;
 
+	// Check and take in one locked step: the log thread, UnpauseLogging() in immediate mode and
+	// InternalCloseLog() all drain this queue, and a check under one lock then a pop under another
+	// let two of them take the last record (front() of an empty queue, read of 0x18).
 	{
 		xrCriticalSectionGuard g(&logDataGuard);
+		if (logData->empty())
+			return false;
 		theRecord = logData->front();
 		logData->pop();
 	}
@@ -372,10 +377,28 @@ void xrLogger::InternalPrintRecord()
 		int TimeOfDaySize = 0;
 	for (const xr_string& line : LogLines)
 	{
+		// Bounded copy: xr_strconcat is fatal on overflow, so one mod line over 4 KB (a crafting
+		// tooltip with colour codes) took the whole game down from the log thread. Cut it instead.
 		string4096 finalLine;
-		xr_strconcat(finalLine, TimeOfDay, line.c_str());
+		static const char cut_mark[] = " ... [line cut, too long for the log]";
+		const size_t room = sizeof(finalLine) - 1;
+		size_t len = xr_strlen(TimeOfDay);
+		CopyMemory(finalLine, TimeOfDay, len);
+		if (len + line.size() <= room)
+		{
+			CopyMemory(finalLine + len, line.c_str(), line.size());
+			len += line.size();
+		}
+		else
+		{
+			const size_t keep = room - len - (sizeof(cut_mark) - 1);
+			CopyMemory(finalLine + len, line.c_str(), keep);
+			CopyMemory(finalLine + len + keep, cut_mark, sizeof(cut_mark) - 1);
+			len = room;
+		}
+		finalLine[len] = 0;
 
-		int FinalSize = TimeOfDaySize + (int)line.size();
+		int FinalSize = (int)len;
 		// line is ready, ready up everything
 
 		// Output to MSVC debug output
@@ -415,18 +438,13 @@ void xrLogger::InternalPrintRecord()
 			FnCallback(finalLine);
 		}
 	}
+	return true;
 }
 
 void xrLogger::InternalPrintAllRecords()
 {
-	while (true)
+	while (InternalPrintRecord())
 	{
-		{
-			xrCriticalSectionGuard g(&logDataGuard);
-			if (logData->empty())
-				break;
-		}
-		InternalPrintRecord();
 	}
 }
 

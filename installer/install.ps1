@@ -496,6 +496,10 @@ else {
     # (4 HUD shaders fail). The pack carries 8BitCat's RC8.1 patch as an add-on, ticked only on RC8.1+:
     # on older Atmospherics the patched call is the one that fails.
     $silencer = Is-EnabledByFile 'gamedata\shaders\r3\bc_sh_hud_flat.ps'
+    # Wearable Devices packs the bracer / PDA without RC8.1+'s HUD material code and scale tag, so campfires
+    # and lamps lit them as world surfaces (a dark patch sliding over the bracer). The add-on's copy calls
+    # atmos_hud_hs_tag, which only RC8.1+ ship: ticked only for WD + RC8.1 / RC8.2 (v0.7.4).
+    $wearable = Is-EnabledByFile 'gamedata\shaders\r3\wd_deffer_hud.h'
     # RC7 and RC8 together fight over the same shaders. Only a warning: both stay ticked, which
     # one to keep is the player's call (the same add-on serves either).
     $rc7Names = @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } |
@@ -527,6 +531,7 @@ else {
         "Add-on - Anti-Lag for GAMMA users"      = "Anti_Lag_for_GAMMA*"
         "Add-on - Better Beef's NVGs users"      = "*Better Beef's NVGs*"
         "Add-on - Silencer Overheat RC8.1+ users" = $null
+        "Add-on - Wearable Devices RC8.1+ users" = $null
         "Add-on - Glossy Puddles Overhaul users" = "*Glossy Puddles Overhaul*"
         "Add-on - Viper 2 flip crash fix"        = "*Viper2*SuperCustom*"
     }
@@ -544,6 +549,7 @@ else {
         if ($k -eq "Add-on - Atmospherics RC7 users" -and $rc82) { $use = $false }
         if ($k -eq "Add-on - Atmospherics RC8.2 users") { $use = $rc82 }
         if ($k -eq "Add-on - Silencer Overheat RC8.1+ users") { $use = $rc82 -and $silencer }
+        if ($k -eq "Add-on - Wearable Devices RC8.1+ users") { $use = $rc82 -and $wearable }
         # Better Beef's (not plain Beef's): its nightvision_gen_1.ps needs NVGParams from its
         # night_vision.h; without this add-on mod 3/4 win that header = shader FATAL
         if (-not $use -and $k -eq "Add-on - Better Beef's NVGs users") { $use = Is-EnabledByFileText 'gamedata\shaders\r3\nightvision_gen_1.ps' 'NVGParams' }
@@ -552,6 +558,7 @@ else {
         else {
             $why = if ($k -like '*stock Atmospherics*') { '(Atmospherics RC7 in use)' }
                    elseif ($k -like '*Silencer Overheat*' -and $silencer) { '(only for Atmospherics RC8.1 / RC8.2)' }
+                   elseif ($k -like '*Wearable Devices*' -and $wearable) { '(only for Atmospherics RC8.1 / RC8.2)' }
                    else { "(you don't use that mod)" }
             Say "  skipped $k $why"
             # from an earlier run, for a mod no longer used (e.g. back to stock Atmos): untick
