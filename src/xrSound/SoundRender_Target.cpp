@@ -25,6 +25,7 @@ BOOL CSoundRender_Target::_initialize()
 
 void CSoundRender_Target::_destroy()
 {
+	dettach(); // an audio device switch destroys playing targets: the open file and decoder were dropped, not closed
 	m_pEmitter = nullptr;
 	rendering = FALSE;
 	wave = 0;

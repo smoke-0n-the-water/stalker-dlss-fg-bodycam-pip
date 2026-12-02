@@ -368,6 +368,7 @@ BOOL CSE_Abstract::Spawn_Read(NET_Packet& tNetPacket)
 	bool b1 = (m_tClassID == CLSID_SPECTATOR);
 	bool b2 = size > sizeof(size);
 	R_ASSERT3((b1 || b2), "cannot read object, which is not successfully saved :(", name_replace());
+	const NET_PacketReadScope read_scope("spawn", name_replace(), s_name.c_str(), ID); // names the object if its data runs short
 	STATE_Read(tNetPacket, size);
 	return TRUE;
 }

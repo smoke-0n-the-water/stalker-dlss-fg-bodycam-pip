@@ -73,15 +73,42 @@ void svp_target_wh(u32& svp_w, u32& svp_h)
 	svp_h = size.height;
 }
 
+// pip the size a full PiP lens asks for, for the per-load prewarm: a big scope's lens disc is about 0.6 of
+// the display height (Walter's log, 4K DLSS Balanced, Scope Resolution Performance: biggest aimed targets
+// 736 px at Super Sampling 1.0 and 1152 px at 1.53, i.e. a 1270-1300 px disc). Built on the loading screen
+// at this size, the grow-only target (r__svp_target_grow) is big enough for the first aim, so a canted
+// sight -> PiP switch no longer rebuilds the whole target set mid-aim (a 2-3 s pause right after a load or
+// map change while VRAM is near its budget). Not bigger: a reused grow-only target renders every scope at
+// the target's size, so a larger prewarm would make every scope cost more than the biggest one needs.
+static const float svp_prewarm_lens_share = 0.60f;
+static svp::TargetSize svp_prewarm_size()
+{
+	svp::TargetFrame frame = target_frame();
+	const float lens = svp_prewarm_lens_share * float(frame.displayCap);
+	if (frame.displayDisc < lens)
+	{
+		frame.displayDisc = lens;
+		frame.disc = lens * svp_composite_scale();
+	}
+	return svp::Size(target_settings(), frame);
+}
+
 // pip allocate the square SVP target the first time an SVP pass runs, with PiP off this is never
 // called so the SVP RTs cost nothing, the scene render uses svp_render_extent (half the composite
 // height at gate 0, i.e. the upscaler's render extent, or the display height with no upscaler)
-void CRender::EnsureTargetSVP()
+void CRender::EnsureTargetSVP(bool prewarm)
 {
 	if (TargetMain)
 		TargetMain->EnsureScopeShaders(); // pip load the lens glue shaders on first aim (idempotent)
 	u32 svp_w, svp_h;
-	svp_target_wh(svp_w, svp_h);
+	if (prewarm)
+	{
+		const auto size = svp_prewarm_size();
+		svp_w = size.width;
+		svp_h = size.height;
+	}
+	else
+		svp_target_wh(svp_w, svp_h);
 	// the menu settings the size comes from: a change rebuilds at the exact new size, so lowering
 	// Scope Resolution or supersample applies live even with r__svp_target_grow
 	static float s_built_ss = -1.f, s_built_res = -1.f;

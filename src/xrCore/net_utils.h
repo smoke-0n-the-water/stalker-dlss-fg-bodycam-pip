@@ -14,6 +14,20 @@ struct NET_Buffer
 	u32 count;
 };
 
+// Names the object whose data is being read, for the NET_Packet read-past-end log line.
+// Scoped and per thread; scopes nest. Inside a scope only the first read past the end is logged.
+class XRCORE_API NET_PacketReadScope
+{
+public:
+	NET_PacketReadScope(LPCSTR what, LPCSTR name, LPCSTR section, u16 id);
+	~NET_PacketReadScope();
+
+	LPCSTR what, name, section;
+	u16 id;
+	u32 overruns = 0;
+	NET_PacketReadScope* prev;
+};
+
 class XRCORE_API NET_Packet
 {
 public:
@@ -189,10 +203,22 @@ public:
 	IC void r(void* p, u32 count)
 	{
 		VERIFY(p && count);
+		// A damaged save or an object whose saved data a mod changed reads past the end: see r_overrun.
+		if (count > r_avail())
+		{
+			r_overrun(p, count);
+			return;
+		}
 		CopyMemory(p, &B.data[r_pos], count);
 		r_pos += count;
-		VERIFY(r_pos <= B.count);
 	}
+
+	// End of readable data; a count beyond the buffer (corrupt packet) is never trusted
+	IC u32 r_end() const { return B.count < NET_PacketSizeLimit ? B.count : NET_PacketSizeLimit; }
+	// Bytes left to read; 0, not a wrap, if B.count shrank below r_pos (packet reused for writing)
+	IC u32 r_avail() const { return r_pos < r_end() ? r_end() - r_pos : 0; }
+	void r_overrun(void* p, u32 count);
+	bool r_string_len(u32& len);
 
 	BOOL r_eof();
 	u32 r_elapsed();

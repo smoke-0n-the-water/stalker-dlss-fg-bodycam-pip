@@ -27,6 +27,7 @@ enum EHandDependence
 
 class CSE_Abstract;
 class CGameObject;
+class IKinematics;
 class CFoodItem;
 class CMissile;
 class CHudItem;
@@ -272,6 +273,11 @@ public:
 
 
 	virtual void UpdateXForm();
+
+	// First-person shadow: the item's world matrix when held by skeleton K placed at root
+	// (the legs controller's shadow body). Bone ids are K's. false = no hand pose of its own here;
+	// the caller then keeps the old XFORM shift.
+	virtual bool ShadowHoldXForm(IKinematics* K, const Fmatrix& root, u16 boneL, u16 boneR, u16 boneR2, Fmatrix& out) { return false; }
 
 protected:
 	net_updateInvData* m_net_updateData;

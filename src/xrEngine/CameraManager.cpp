@@ -203,9 +203,10 @@ CEffectorCam* CCameraManager::AddCamEffector(CEffectorCam* ef)
 
 void CCameraManager::UpdateDeffered()
 {
-	EffectorCamIt it = m_EffectorsCam_added_deffered.begin();
-	EffectorCamIt it_e = m_EffectorsCam_added_deffered.end();
-	for (; it != it_e; ++it)
+	// Taken out first: RemoveCamEffector searches the deferred list too and must not find the effector being promoted
+	EffectorCamVec added;
+	added.swap(m_EffectorsCam_added_deffered);
+	for (EffectorCamIt it = added.begin(); it != added.end(); ++it)
 	{
 		CEffectorCam* Effector = *it;
 		RemoveCamEffector(Effector->eType);
@@ -215,8 +216,6 @@ void CCameraManager::UpdateDeffered()
 		else
 			m_EffectorsCam.push_front(Effector);
 	}
-
-	m_EffectorsCam_added_deffered.clear();
 }
 
 void CCameraManager::RemoveCamEffector(ECamEffectorType type)
@@ -227,22 +226,40 @@ void CCameraManager::RemoveCamEffector(ECamEffectorType type)
 		{
 			OnEffectorReleased(*it);
 			m_EffectorsCam.erase(it);
-			return;
+			break;
 		}
+	}
+
+	// Added this frame and not active yet. Without this an effector added and removed within one frame
+	// started on the next update, and a looped one then had nothing left to remove it.
+	for (EffectorCamIt it = m_EffectorsCam_added_deffered.begin(); it != m_EffectorsCam_added_deffered.end();)
+	{
+		if ((*it)->eType == type)
+		{
+			OnEffectorReleased(*it);
+			it = m_EffectorsCam_added_deffered.erase(it);
+		}
+		else
+			++it;
 	}
 }
 
 // demonized: removecameffector by pointer
 void CCameraManager::RemoveCamEffector(CEffectorCam* ef)
 {
-	for (EffectorCamIt it = m_EffectorsCam.begin(); it != m_EffectorsCam.end(); it++)
+	// the deferred list as well, for the same reason as above
+	EffectorCamVec* lists[] = {&m_EffectorsCam, &m_EffectorsCam_added_deffered};
+	for (EffectorCamVec* list : lists)
 	{
-		CEffectorCam* cam = (*it);
-		if (cam == ef)
+		for (EffectorCamIt it = list->begin(); it != list->end(); it++)
 		{
-			OnEffectorReleased(cam);
-			m_EffectorsCam.erase(it);
-			return;
+			CEffectorCam* cam = (*it);
+			if (cam == ef)
+			{
+				OnEffectorReleased(cam);
+				list->erase(it);
+				return;
+			}
 		}
 	}
 }

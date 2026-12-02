@@ -23,6 +23,9 @@ static void describe_sheduled(const void* object, char* output, size_t capacity)
 		_snprintf_s(output, capacity, _TRUNCATE, "%s", name);
 }
 
+// True on the thread running ProcessStep while it is inside an object's shedule_Update
+static thread_local bool s_in_shedule_step = false;
+
 float psShedulerCurrent = 10.f;
 float psShedulerTarget = 10.f;
 const float psShedulerReaction = 0.1f;
@@ -77,26 +80,22 @@ void CSheduler::Destroy()
 
 void CSheduler::internal_Registration()
 {
-	xr_unordered_flat_map<ISheduled*, u32> final_states;
-	final_states.reserve(Registration.size());
-
-	// Get latest state of sheduled object
-	for (u32 it = 0; it < Registration.size(); it++)
+	// Replayed in order, as the original engine did. Keeping only the last op per object turned
+	// "Unregister, then Register" of one pointer into a second queue entry: an object re-registered
+	// in the same frame, or a new object placed at a freed one's address. The extra entry dangled.
+	xr_vector<ItemReg> ops;
 	{
-		ItemReg& R = Registration[it];
-		final_states[R.Object] = it;
+		xrSRWLockGuard g(RegistrationLock);
+		ops.swap(Registration);
 	}
 
-	for (const auto& [object, it] : final_states)
+	for (const ItemReg& R : ops)
 	{
-		ItemReg& R = Registration[it];
 		if (R.OP)
 			internal_Register(R.Object, R.RT);
 		else
 			internal_Unregister(R.Object, R.RT);
 	}
-
-	Registration.clear();
 }
 
 void CSheduler::internal_Register(ISheduled* O, BOOL RT)
@@ -109,7 +108,6 @@ void CSheduler::internal_Register(ISheduled* O, BOOL RT)
 		TNext.dwTimeForExecute = Device.dwTimeGlobal;
 		TNext.dwTimeOfLastExecute = Device.dwTimeGlobal;
 		TNext.Object = O;
-		TNext.scheduled_name = O->shedule_Name();
 		O->shedule.b_RT = TRUE;
 
 		ItemsRT.push_back(std::move(TNext));
@@ -121,7 +119,6 @@ void CSheduler::internal_Register(ISheduled* O, BOOL RT)
 		TNext.dwTimeForExecute = Device.dwTimeGlobal;
 		TNext.dwTimeOfLastExecute = Device.dwTimeGlobal;
 		TNext.Object = O;
-		TNext.scheduled_name = O->shedule_Name();
 		O->shedule.b_RT = FALSE;
 
 		// Insert into priority Queue
@@ -257,6 +254,7 @@ void CSheduler::Register(ISheduled* A, BOOL RT)
 	R.Object = A;
 	R.Object->shedule.b_RT = RT;
 
+	xrSRWLockGuard g(RegistrationLock);
 	Registration.push_back(std::move(R));
 }
 
@@ -266,8 +264,10 @@ void CSheduler::Unregister(ISheduled* A)
 	VERIFY(Registered(A));
 #endif
 
-	// wait until done with m_current_step_obj
-	if (m_current_step_obj == A)
+	// wait until done with m_current_step_obj.
+	// Not on the thread that is updating A: it unregisters itself from inside its own shedule_Update
+	// and the wait could never end. The op is deferred below (m_processing_now) like any other.
+	if (m_current_step_obj == A && !s_in_shedule_step)
 	{
 		// Loop until the worker releases the object
         xrSpinWait w;
@@ -288,6 +288,7 @@ void CSheduler::Unregister(ISheduled* A)
 	R.RT = A->shedule.b_RT;
 	R.Object = A;
 
+	xrSRWLockGuard g(RegistrationLock);
 	Registration.push_back(std::move(R));
 }
 
@@ -416,14 +417,15 @@ void CSheduler::ProcessStep()
 			clamp(dwUpdate, u32(_max(dwMin, u32(20))), dwMax);
 
 			const EngineErrorLogger::ObjectScope diagnostic_object("shedule_Update", T.Object, &describe_sheduled);
+			s_in_shedule_step = true;
 			T.Object->shedule_Update(clampr(Elapsed, u32(1), u32(_max(u32(T.Object->shedule.t_max), u32(1000)))));
+			s_in_shedule_step = false;
 
 			// Fill item structure
 			Item TNext;
 			TNext.dwTimeForExecute = dwTime + dwUpdate;
 			TNext.dwTimeOfLastExecute = dwTime;
 			TNext.Object = T.Object;
-			TNext.scheduled_name = T.Object->shedule_Name();
 			ItemsProcessed.push_back(std::move(TNext));
 
 			m_current_step_obj = NULL;

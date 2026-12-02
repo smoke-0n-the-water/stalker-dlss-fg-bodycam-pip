@@ -18,10 +18,9 @@ inline u32 calc_cursor(const float& fTimeStarted, float& fTime, const float& fTi
 	if (fTime < fTimeStarted)
 		fTime = fTimeStarted; // Андрюха посоветовал, ассерт что ниже вылетел из за паузы как то хитро
 	R_ASSERT((fTime-fTimeStarted)>=0.0f);
-	while ((fTime - fTimeStarted) > fTimeTotal) //looped
-	{
-		fTime -= fTimeTotal;
-	}
+	// looped: one fmod, the loop ran once per elapsed repeat and never ended on a zero length
+	if (fTimeTotal > 0.f && (fTime - fTimeStarted) > fTimeTotal)
+		fTime = fTimeStarted + fmodf(fTime - fTimeStarted, fTimeTotal);
 	u32 curr_sample_num = iFloor((fTime - fTimeStarted) * wfx.nSamplesPerSec);
 	return curr_sample_num * (wfx.wBitsPerSample / 8) * wfx.nChannels;
 }
@@ -472,15 +471,12 @@ float CSoundRender_Emitter::priority()
 {
 	float volume_att = 1.f;
 
-	float dist = SoundRender->listener_position().distance_to(p_source.position);
-
-	if (b2D)
+	// A 2D sound has no world position (stereo is kept at 0,0,0), so the old distance was from the listener to
+	// the map origin: far from it, music, UI and the player's own stereo shots ranked below nearby 3D sounds
+	// and were the first to lose a voice when all targets were busy.
+	if (!b2D)
 	{
-		volume_att = p_source.min_distance / (psSoundRolloff * dist);
-		clamp(volume_att, 0.f, 1.f);
-	}
-	else
-	{
+		float dist = SoundRender->listener_position().distance_to(p_source.position);
 		float min_max = p_source.max_distance - p_source.min_distance;
 		volume_att = (p_source.max_distance - dist) / min_max;
 		clamp(volume_att, 0.f, p_source.volume);

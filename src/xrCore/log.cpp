@@ -144,15 +144,11 @@ void xrLogger::Msg(LPCSTR Msg, va_list argList)
 	string4096	formattedMessage;
 	int MsgSize = _vsnprintf(formattedMessage, sizeof(formattedMessage) - 1, Msg, argList);
 
+	// _vsnprintf returns -1 when the text does not fit: log the first 4095 chars instead of nothing
 	if (MsgSize < 0)
-		return;
+		MsgSize = sizeof(formattedMessage) - 1;
 
 	formattedMessage[MsgSize] = 0;
-
-	{
-		OutputDebugStringA(formattedMessage);
-		OutputDebugStringA("\n");
-	}
 
 	SimpleMessage(formattedMessage, MsgSize);
 }
@@ -341,25 +337,32 @@ void xrLogger::InternalOpenLogFile()
 	// Vanilla
 	xr_strconcat(logFileName, Core.ApplicationName, "_", Core.UserName, ".log");
 
-	//Alun: Backup existing log
-	xr_string backup_logFName = EFS.ChangeFileExt(logFileName, ".bkp");
-	FS.file_rename(logFileName, backup_logFName.c_str(), true);
-	//-Alun
-
 	if (FS.path_exist("$logs$"))
 	{
 		FS.update_path(logFileName, "$logs$", logFileName);
 	}
+
+	//Alun: Backup existing log
+	// After update_path: file_rename looks the name up by full path, with the bare name it found nothing and no .bkp was ever made
+	xr_string backup_logFName = EFS.ChangeFileExt(logFileName, ".bkp");
+	FS.file_rename(logFileName, backup_logFName.c_str(), true);
+	//-Alun
+
 	logFile = FS.w_open(logFileName);
 	CHECK_OR_EXIT(logFile, "Can't create log file");
 }
 
-void xrLogger::InternalPrintRecord()
+bool xrLogger::InternalPrintRecord()
 {
 	LogRecord theRecord;
 
+	// Check and take in one locked step: the log thread, UnpauseLogging() in immediate mode and
+	// InternalCloseLog() all drain this queue, and a check under one lock then a pop under another
+	// let two of them take the last record (front() of an empty queue, read of 0x18).
 	{
 		xrCriticalSectionGuard g(&logDataGuard);
+		if (logData->empty())
+			return false;
 		theRecord = logData->front();
 		logData->pop();
 	}
@@ -372,10 +375,28 @@ void xrLogger::InternalPrintRecord()
 		int TimeOfDaySize = 0;
 	for (const xr_string& line : LogLines)
 	{
+		// Bounded copy: xr_strconcat is fatal on overflow, so one mod line over 4 KB (a crafting
+		// tooltip with colour codes) took the whole game down from the log thread. Cut it instead.
 		string4096 finalLine;
-		xr_strconcat(finalLine, TimeOfDay, line.c_str());
+		static const char cut_mark[] = " ... [line cut, too long for the log]";
+		const size_t room = sizeof(finalLine) - 1;
+		size_t len = xr_strlen(TimeOfDay);
+		CopyMemory(finalLine, TimeOfDay, len);
+		if (len + line.size() <= room)
+		{
+			CopyMemory(finalLine + len, line.c_str(), line.size());
+			len += line.size();
+		}
+		else
+		{
+			const size_t keep = room - len - (sizeof(cut_mark) - 1);
+			CopyMemory(finalLine + len, line.c_str(), keep);
+			CopyMemory(finalLine + len + keep, cut_mark, sizeof(cut_mark) - 1);
+			len = room;
+		}
+		finalLine[len] = 0;
 
-		int FinalSize = TimeOfDaySize + (int)line.size();
+		int FinalSize = (int)len;
 		// line is ready, ready up everything
 
 		// Output to MSVC debug output
@@ -415,18 +436,13 @@ void xrLogger::InternalPrintRecord()
 			FnCallback(finalLine);
 		}
 	}
+	return true;
 }
 
 void xrLogger::InternalPrintAllRecords()
 {
-	while (true)
+	while (InternalPrintRecord())
 	{
-		{
-			xrCriticalSectionGuard g(&logDataGuard);
-			if (logData->empty())
-				break;
-		}
-		InternalPrintRecord();
 	}
 }
 

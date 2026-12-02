@@ -60,6 +60,7 @@ public:
 protected:
 	virtual void UpdateFireDependencies_internal();
 	virtual void UpdateXForm();
+	bool ShadowHoldXForm(IKinematics* K, const Fmatrix& root, u16 boneL, u16 boneR, u16 boneR2, Fmatrix& out) override;
 	void UpdatePosition(const Fmatrix& trans);
 	void spawn_fake_missile();
 

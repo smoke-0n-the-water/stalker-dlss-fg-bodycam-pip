@@ -284,8 +284,9 @@ dxRender_Visual* CModelPool::Instance_Duplicate(dxRender_Visual* V)
 	N->Copy(V);
 	N->Spawn();
 	{
-		// inc ref counter
-		xrSRWLockGuard g(ModelsLock, true);
+		// inc ref counter: exclusive, refs++ is a write. Under the shared lock two threads duplicating the
+		// same base model could lose an increment and the base be freed while an instance still uses it.
+		xrSRWLockGuard g(ModelsLock);
 		auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
 		if (it != Models.end() && it->model == V)
 		{

@@ -146,7 +146,7 @@ private:
 	template <typename T>
 	void copy_file_to_build(T*& R, LPCSTR source_name);
 
-	bool check_for_file(LPCSTR path, LPCSTR _fname, string_path& fname, const file*& desc);
+	bool check_for_file(LPCSTR path, LPCSTR _fname, string_path& fname, file& desc);
 
 	template <typename T>
 	IC T* r_open_impl(LPCSTR path, LPCSTR _fname);

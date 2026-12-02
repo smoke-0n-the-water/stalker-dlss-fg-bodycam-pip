@@ -384,7 +384,7 @@ public:
 	virtual IRender_Sector* detectSector(const Fvector& P);
 	virtual IRender_Target* getTarget();
 	void SetMatrices(Fmatrix view, Fmatrix projection, Fmatrix projection_hud);
-	void EnsureTargetSVP(); // pip: lazy-alloc TargetSVP on the first SVP pass (never when off)
+	void EnsureTargetSVP(bool prewarm = false); // pip: lazy-alloc TargetSVP on the first SVP pass (never when off); prewarm = full-lens size
 
 	// Main
 	virtual void flush();

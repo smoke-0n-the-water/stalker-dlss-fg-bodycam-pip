@@ -98,8 +98,8 @@ public:
 
 	void Process(RP_FUNC* f)
 	{
+		if (R.empty()) return; // before the flag: returning with it set left every later Add/Remove unsorted
 		in_process = true;
-		if (R.empty()) return;
 		if (R[0].Prio == REG_PRIORITY_CAPTURE) f(R[0].Object);
 		else
 		{

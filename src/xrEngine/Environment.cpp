@@ -354,6 +354,8 @@ void CEnvironment::SetWeather(shared_str name, bool forced)
 bool CEnvironment::SetWeatherFX(shared_str name)
 {
 	if (bWFX) return false;
+	// Between Invalidate() and the next frame there is no current weather to blend from: Current[0] was dereferenced
+	if (!CurrentWeather || !Current[0] || !Current[1]) return false;
 	if (name.size())
 	{
 		EnvsMapIt it = WeatherFXs.find(name);
@@ -388,8 +390,11 @@ bool CEnvironment::SetWeatherFX(shared_str name)
 		CEnvDescriptor* CE = CurrentWeather->at(CurrentWeather->size() - 2);
 		CEnvDescriptor* CT = CurrentWeather->at(CurrentWeather->size() - 1);
 		C0->copy(*Current[0]);
-		C0->exec_time = NormalizeTime(
-			fGameTime - ((rewind_tm / (Current[1]->exec_time - fGameTime)) * current_length - rewind_tm));
+		// Same placement as before, written from the weight computed above. The old form divided by
+		// (Current[1]->exec_time - fGameTime), which is negative from the last descriptor of the day until midnight:
+		// the copy landed after the effect's start and the sky jumped to the midnight descriptor.
+		const float held_weight = current_weight < .99f ? current_weight : .99f; // also catches NaN from equal times
+		C0->exec_time = NormalizeTime(fGameTime - rewind_tm * held_weight / (1.f - held_weight));
 		C1->copy(*Current[1]);
 		C1->exec_time = NormalizeTime(start_tm);
 		for (EnvIt t_it = CurrentWeather->begin() + 2; t_it != CurrentWeather->end() - 1; t_it++)
@@ -703,8 +708,10 @@ void CEnvironment::OnFrame()
 void CEnvironment::calculate_config_sun_dir()
 {
 	float current_time = fGameTime / (DAY_LENGTH / 24);
-	int weather_time = floor(current_time);
-	float s_weight = current_time - weather_time;
+	// % 24: the last 4 ms of a game day reach here as exactly DAY_LENGTH (float rounding in
+	// GetEnvironmentGameDayTimeSec), and hour 24 read past sun_hp into the pointer stored after it
+	float s_weight = current_time - floor(current_time);
+	int weather_time = int(floor(current_time)) % 24;
 
 	float real_sun_alt, real_sun_long;
 	float s_alt = sun_hp[weather_time].x;

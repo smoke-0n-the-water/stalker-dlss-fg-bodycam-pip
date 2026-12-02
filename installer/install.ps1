@@ -1,5 +1,5 @@
 # ===========================================================================
-#  1-click installer: GAMMA v0.7.3-dev (DX12 + frame gen + bodycam + PiP
+#  1-click installer: GAMMA v0.7.4-dev (DX12 + frame gen + bodycam + PiP
 #  scopes + DLSS/FSR)
 #
 #  PLAIN TEXT SCRIPT. Read it in Notepad first if you like. It:
@@ -49,7 +49,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $pack = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module "$pack\SlopRay.psm1" -Force -DisableNameChecking
-$PackVersion = 'v0.7.3-dev'
+$PackVersion = 'v0.7.4-dev'
 $OptiDefault = '0.1.35'      # the F5 version in STEP 6 itself; others are "STEP 6\F5 <version>"
 $fail = 0
 $todo = New-Object System.Collections.Generic.List[string]
@@ -496,6 +496,10 @@ else {
     # (4 HUD shaders fail). The pack carries 8BitCat's RC8.1 patch as an add-on, ticked only on RC8.1+:
     # on older Atmospherics the patched call is the one that fails.
     $silencer = Is-EnabledByFile 'gamedata\shaders\r3\bc_sh_hud_flat.ps'
+    # Wearable Devices packs the bracer / PDA without RC8.1+'s HUD material code and scale tag, so campfires
+    # and lamps lit them as world surfaces (a dark patch sliding over the bracer). The add-on's copy calls
+    # atmos_hud_hs_tag, which only RC8.1+ ship: ticked only for WD + RC8.1 / RC8.2 (v0.7.4).
+    $wearable = Is-EnabledByFile 'gamedata\shaders\r3\wd_deffer_hud.h'
     # RC7 and RC8 together fight over the same shaders. Only a warning: both stay ticked, which
     # one to keep is the player's call (the same add-on serves either).
     $rc7Names = @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } |
@@ -527,9 +531,18 @@ else {
         "Add-on - Anti-Lag for GAMMA users"      = "Anti_Lag_for_GAMMA*"
         "Add-on - Better Beef's NVGs users"      = "*Better Beef's NVGs*"
         "Add-on - Silencer Overheat RC8.1+ users" = $null
+        "Add-on - Wearable Devices RC8.1+ users" = $null
         "Add-on - Glossy Puddles Overhaul users" = "*Glossy Puddles Overhaul*"
         "Add-on - Viper 2 flip crash fix"        = "*Viper2*SuperCustom*"
+        "Add-on - 3DSS zoom fix"                 = $null
     }
+    # GAMMA's 3DSS 4.x ships zzz_mspizza_Godis_ZoomCalc.script with a C-style /* */ comment: Lua cannot
+    # parse it ("Failed to load script") and the scope zoom control never runs. The add-on is the repaired
+    # file (plus alt sights left alone, else zoom 0 blacked out the main scope). Only while the copy MO2
+    # uses is still broken: 3DSS 5.x has no such script, and adding ours there would revive zoom control.
+    $zoomRel = 'gamedata\scripts\zzz_mspizza_Godis_ZoomCalc.script'
+    $zoomWinner = Get-WinningMod $zoomRel
+    $zoomBroken = [bool]($zoomWinner -and (Select-String -LiteralPath "$modsDir\$zoomWinner\$zoomRel" -Pattern '/*' -SimpleMatch -Quiet))
     foreach ($k in $addons.Keys) { $packNames[$k] = $true }
     $s3 = Step-Dir 'STEP 3'
     $glossyKey = "Add-on - Glossy Puddles Overhaul users"
@@ -544,6 +557,8 @@ else {
         if ($k -eq "Add-on - Atmospherics RC7 users" -and $rc82) { $use = $false }
         if ($k -eq "Add-on - Atmospherics RC8.2 users") { $use = $rc82 }
         if ($k -eq "Add-on - Silencer Overheat RC8.1+ users") { $use = $rc82 -and $silencer }
+        if ($k -eq "Add-on - Wearable Devices RC8.1+ users") { $use = $rc82 -and $wearable }
+        if ($k -eq "Add-on - 3DSS zoom fix") { $use = $zoomBroken }
         # Better Beef's (not plain Beef's): its nightvision_gen_1.ps needs NVGParams from its
         # night_vision.h; without this add-on mod 3/4 win that header = shader FATAL
         if (-not $use -and $k -eq "Add-on - Better Beef's NVGs users") { $use = Is-EnabledByFileText 'gamedata\shaders\r3\nightvision_gen_1.ps' 'NVGParams' }
@@ -552,6 +567,8 @@ else {
         else {
             $why = if ($k -like '*stock Atmospherics*') { '(Atmospherics RC7 in use)' }
                    elseif ($k -like '*Silencer Overheat*' -and $silencer) { '(only for Atmospherics RC8.1 / RC8.2)' }
+                   elseif ($k -like '*Wearable Devices*' -and $wearable) { '(only for Atmospherics RC8.1 / RC8.2)' }
+                   elseif ($k -eq 'Add-on - 3DSS zoom fix') { '(your 3DSS zoom script is not broken)' }
                    else { "(you don't use that mod)" }
             Say "  skipped $k $why"
             # from an earlier run, for a mod no longer used (e.g. back to stock Atmos): untick
@@ -743,7 +760,7 @@ $conflicts = @(
     'BODYCAM - PiP & 3DSS COMPATIBILITY PATCH*', 'Bodycam API Shim*',
     'DLSS FSR3 Compatibility Patch*', 'DLSS / FSR3 Compatibility Patch*', 'DLSS Compatibility*',
     'dlss binaries*compatibility*', 'dlss-binaries*', 'DLSS-FSR3 Compat Patch remerged - *',
-    'Bodycam 0.3 DLSS Shader Merge - *', '*3DSS ZoomCalc*', 'Add-on - 3DSS zoom fix',
+    'Bodycam 0.3 DLSS Shader Merge - *',   # not the 3DSS zoom fix: GAMMA's 3DSS 4.x still needs it (STEP 3 add-on, v0.7.4)
     'Bodycam Scope Effects Guard - *',   # old list-based guard; mod 6 replaces it (both drive scope_effects_enable)
     '3 - DLSS-FSR3 Compat Patch (m1RAGE5)', '5 - DX12 Frame Gen menu',
     'Bodycam-GAMMA-Patch*', 'Bodycam-Grass-Optimisation*',

@@ -207,12 +207,15 @@ static inline void undo_flash_value(Fvector3& value, const Fvector3& written, co
 void CEffect_Thunderbolt::Bolt(shared_str id, float period, float lt)
 {
 	VERIFY(id.size());
+	current = g_pGamePersistent->Environment().thunderbolt_collection(collection, id)->GetRandomDesc();
+	if (!current) // a collection section with no lines: palette[0] was read out of bounds
+	{
+		next_lightning_time = Device.fTimeGlobal + period;
+		return;
+	}
 	state = stWorking;
 	life_time = lt + Random.randF(-lt * 0.5f, lt * 0.5f);
 	current_time = 0.f;
-
-	current = g_pGamePersistent->Environment().thunderbolt_collection(collection, id)->GetRandomDesc();
-	VERIFY(current);
 
 	Fmatrix XF, S;
 	Fvector pos, dev;

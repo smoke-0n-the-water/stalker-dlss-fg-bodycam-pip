@@ -74,8 +74,7 @@ public:
 
 	SThunderboltDesc* GetRandomDesc()
 	{
-		VERIFY(palette.size() > 0);
-		return palette[Random.randI(palette.size())];
+		return palette.empty() ? nullptr : palette[Random.randI(palette.size())];
 	}
 };
 

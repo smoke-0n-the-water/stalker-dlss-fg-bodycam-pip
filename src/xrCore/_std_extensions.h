@@ -203,9 +203,12 @@ IC u32 xr_strlen(const char* S);
 // string management
 
 // return pointer to ".ext"
+// A dot in a folder name is not an extension: "wpn_v1.2\wpn_ak74" used to be cut to "wpn_v1" by every caller
+// that strips or tests the extension of a name given without one (models, sounds, UI xml, fonts).
 IC char* strext(const char* S)
 {
-	return (char*)strrchr(S, '.');
+	char* ext = (char*)strrchr(S, '.');
+	return (ext && !strpbrk(ext, "\\/")) ? ext : nullptr;
 }
 
 IC u32 xr_strlen(const char* S)

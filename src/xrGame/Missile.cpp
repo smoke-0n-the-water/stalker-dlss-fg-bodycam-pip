@@ -465,6 +465,31 @@ void CMissile::UpdatePosition(const Fmatrix& trans)
 	XFORM().mul(trans, offset());
 }
 
+// First-person shadow, held grenade/bolt: UpdateXForm's hand math on the legs controller's shadow
+// body, see CWeapon::ShadowHoldXForm
+bool CMissile::ShadowHoldXForm(IKinematics* K, const Fmatrix& root, u16 boneL, u16 boneR, u16 boneR2, Fmatrix& out)
+{
+	if (!K)
+		return false;
+
+	const Fmatrix& mL = K->LL_GetTransform(boneR2); // missiles always use R2 as the second hand bone
+	const Fmatrix& mR = K->LL_GetTransform(boneR);
+
+	Fmatrix mRes;
+	Fvector R, D, N;
+	D.sub(mL.c, mR.c);
+	D.normalize_safe();
+	R.crossproduct(mR.j, D);
+	R.normalize_safe();
+	N.crossproduct(D, R);
+	N.normalize_safe();
+	mRes.set(R, N, D, mR.c);
+	mRes.mulA_43(root);
+
+	out.mul(mRes, offset()); // = UpdatePosition(mRes)
+	return true;
+}
+
 void CMissile::UpdateXForm()
 {
 	if (Device.dwFrame != dwXF_Frame)

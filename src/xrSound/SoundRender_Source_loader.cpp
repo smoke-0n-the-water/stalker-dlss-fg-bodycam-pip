@@ -70,18 +70,17 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 	OggVorbis_File ovf;
 	ov_callbacks ovc = {ov_read_func, ov_seek_func, ov_close_func, ov_tell_func};
 	IReader* wave = FS.r_open(pname.c_str());
-	R_ASSERT3(wave&&wave->length(), "Can't open wave file:", pname.c_str());
-	ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
+	R_ASSERT3(wave, "Can't open wave file:", pname.c_str());
 
-	vorbis_info* ovi = ov_info(&ovf, -1);
-	// verify
-	R_ASSERT3(ovi, "Invalid source info:", pname.c_str());
-	//R_ASSERT3(ovi->rate == 44100, "Invalid source rate:", pname.c_str());
-
-	if (ovi->rate != 44100)
+	// A failed open leaves ovf cleared by libvorbisfile; an empty file never opens it at all.
+	// Zero samples is rejected too: a looped emitter divides by the byte count.
+	vorbis_info* ovi = wave->length() && ov_open_callbacks(wave, &ovf, NULL, 0, ovc) == 0 ? ov_info(&ovf, -1) : nullptr;
+	if (!ovi || ovi->rate != 44100 || ov_pcm_total(&ovf, -1) <= 0)
 	{
-		Msg("! Warning: Invalid source rate %u (need 44100), playing silence: %s", u32(ovi->rate), pname.c_str());
-		ov_clear(&ovf);
+		Msg("! Warning: unreadable or empty ogg, or source rate %u (need 44100), playing silence: %s",
+			ovi ? u32(ovi->rate) : 0u, pname.c_str());
+		if (ovi)
+			ov_clear(&ovf);
 		FS.r_close(wave);
 		return false;
 	}
