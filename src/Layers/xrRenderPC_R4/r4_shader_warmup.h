@@ -2,7 +2,8 @@
 
 // pip and 3DSS shader warm-up (r4_shader_warmup.cpp). The pixel shaders of the PiP lens glue, the Reference image
 // and the 3DSS sight materials take seconds each to compile and would otherwise compile on the render thread the
-// first frame, aim or weapon raise that draws them. While the level loads, worker threads compile them into memory;
+// first frame, aim or weapon raise that draws them (the unskinned vertex shaders their .s files name too). While the
+// level loads, worker threads compile them into memory;
 // shader_compile takes that bytecode on a cache miss and caches it as it would its own.
 
 // level load: reads the sources and their includes, then starts the workers, which touch nothing but their jobs

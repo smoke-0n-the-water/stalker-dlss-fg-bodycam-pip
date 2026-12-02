@@ -78,6 +78,15 @@ void CRender::renderViewports(BOOL bSUN)
 		{
 			s_prewarmed_this_load = true;
 			EnsureTargetSVP(true);
+			// the Reference image passes too, or their targets and shaders still land in the first aim
+			if (TargetSVP && TargetMain)
+			{
+				const u64 started = CPU::QPC();
+				TargetSVP->scope_reference_prewarm();
+				TargetMain->scope_reference_prewarm();
+				const double ms = CPU::qpc_freq ? double(CPU::QPC() - started) * 1000.0 / double(CPU::qpc_freq) : 0.0;
+				Msg("* [SVP-PREWARM] scope target %ux%u, Reference passes ready in %.0f ms", TargetSVP->Width, TargetSVP->Height, ms);
+			}
 		}
 	}
 	if (Device.true_pip_on && (svp || (g_pGamePersistent &&

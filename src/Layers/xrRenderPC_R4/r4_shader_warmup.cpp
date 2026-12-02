@@ -14,7 +14,7 @@
 
 namespace
 {
-// The blenders whose pixel shaders warm up (their .s files name them): the 3DSS sight materials, which compile when
+// The blenders whose shaders warm up (their .s files name them): the 3DSS sight materials, which compile when
 // a weapon's HUD model first loads; with PiP, the lens glue (EnsureScopeShaders) and the Reference image passes,
 // which compile on the first frame or aim. A blender that is not installed adds nothing.
 const LPCSTR sight_blenders[] = { "models_scope_reticle", "models_scope_reticle_precise", "models_reflex_reticle",
@@ -28,8 +28,9 @@ const LPCSTR pip_blenders[] = { "scope_color_write", "scope_depth_write", "svp_d
 	"scope_reference_fog", "scope_reference_fog_blur", "scope_reference_distortion", "scope_reference_volumetric",
 	"scope_reference_particle_display", "scope_reference_particle_baseline", "scope_reference_particle_resolve" };
 // pixel shaders of PiP passes whose blenders are built in C++: the Reference capture (svp_reference_renderer.inl),
-// the lens glass composition (svp_optics.cpp) and the scope reflection capture (scope_vslr_renderer.cpp)
-const LPCSTR pip_pixel_shaders[] = { "scope_reference_capture", "scope_glass_compose", "scope_glass_compose_nvg",
+// the Reference sky wrapper around the installed sky2.ps (svp_reference_sky.inl), the lens glass composition
+// (svp_optics.cpp) and the scope reflection capture (scope_vslr_renderer.cpp)
+const LPCSTR pip_pixel_shaders[] = { "scope_reference_capture", "scope_reference_sky2", "scope_glass_compose", "scope_glass_compose_nvg",
 	"scope_vslr_resolve", "scope_vslr_sphere", "scope_vslr_mirror", "scope_vslr_light", "scope_vslr_sky2" };
 
 // what _CreatePS passes to shader_compile
@@ -39,6 +40,8 @@ constexpr LPCSTR warmup_entry = "main";
 struct WarmupJob
 {
 	xr_string name;
+	bool vertex = false; // a vertex shader: _CreateVS names it, the rest is the same path
+	xr_string entry = warmup_entry; // _CreateVS picks main_vs_2_0 / main_vs_1_1 when the source has one
 	xr_vector<char> source;
 	u32 source_crc = 0;
 	LPCSTR target = nullptr;
@@ -115,10 +118,10 @@ void gather_includes(const char* data, size_t size, xr_set<xr_string>& closure, 
 }
 
 // the cache file shader_compile reads and writes for this shader, as it builds the name
-void cache_file_name(string_path& file_name, LPCSTR name, LPCSTR sh_name)
+void cache_file_name(string_path& file_name, LPCSTR name, LPCSTR ext, LPCSTR sh_name)
 {
 	string_path file;
-	strconcat(sizeof(file), file, "shaders_cache\\r4\\", name, ".ps\\", sh_name);
+	strconcat(sizeof(file), file, "shaders_cache\\r4\\", name, ".", ext, "\\", sh_name);
 	FS.update_path(file_name, "$app_data_root$", file);
 }
 
@@ -140,18 +143,23 @@ ID3DBlob* cached_bytecode(LPCSTR file_name, u32 source_crc)
 	return blob;
 }
 
-void add_pixel_shader(LPCSTR name)
+void add_shader(LPCSTR name, bool vertex)
 {
+	// code-built names with defines in parentheses and the "null" stage are not plain sources
+	if (!name || !name[0] || strchr(name, '(') || !xr_strcmp(name, "null"))
+		return;
 	for (const auto& job : warmup.jobs)
-		if (job->name == name)
+		if (job->name == name && job->vertex == vertex)
 			return;
+	const LPCSTR ext = vertex ? "vs" : "ps";
 	string_path path;
-	strconcat(sizeof(path), path, RImplementation.getShaderPath(), name, ".ps");
+	strconcat(sizeof(path), path, RImplementation.getShaderPath(), name, ".", ext);
 	IReader* file = FS.r_open("$game_shaders$", path);
 	if (!file)
 		return;
 	auto job = std::make_unique<WarmupJob>();
 	job->name = name;
+	job->vertex = vertex;
 	const char* bytes = static_cast<const char*>(file->pointer());
 	job->source.assign(bytes, bytes + file->length());
 	FS.r_close(file);
@@ -161,6 +169,28 @@ void add_pixel_shader(LPCSTR name)
 	bool skinned = false;
 	gather_includes(job->source.data(), job->source.size(), closure, skinned);
 	skinned = skinned || std::search(job->source.begin(), job->source.end(), "SKIN_", "SKIN_" + 5) != job->source.end();
+	// a skinned vertex shader is made under the skinning mode of the model that draws it, unknown here
+	if (vertex && skinned)
+		return;
+	LPCSTR base_target = "ps_2_0";
+	if (vertex)
+	{
+		// as _CreateVS chooses them
+		base_target = "vs_2_0";
+		const auto has = [&](const char* text) {
+			return std::search(job->source.begin(), job->source.end(), text, text + xr_strlen(text)) != job->source.end();
+		};
+		if (has("main_vs_1_1"))
+		{
+			base_target = "vs_1_1";
+			job->entry = "main_vs_1_1";
+		}
+		if (has("main_vs_2_0"))
+		{
+			base_target = "vs_2_0";
+			job->entry = "main_vs_2_0";
+		}
+	}
 
 	// the skinning mode only names the cache file, unless the source reads it: then only the render thread's
 	// current mode (none) is known. A cache file under one name serves the others without a compile.
@@ -169,8 +199,14 @@ void add_pixel_shader(LPCSTR name)
 	{
 		CRender::ShaderCompileOptions options;
 		RImplementation.shader_compile_options(options, skinning);
+		// _CreateVS names a vertex shader made under skinning mode N "<name>_N"
+		string_path cache_name;
+		if (vertex && skinning > 0)
+			xr_sprintf(cache_name, "%s_%d", name, skinning);
+		else
+			xr_strcpy(cache_name, name);
 		string_path file_name;
-		cache_file_name(file_name, name, options.sh_name);
+		cache_file_name(file_name, cache_name, ext, options.sh_name);
 		ID3DBlob* cached = cached_bytecode(file_name, job->source_crc);
 		all_cached = all_cached && cached;
 		if (cached && !job->blob)
@@ -183,17 +219,19 @@ void add_pixel_shader(LPCSTR name)
 		return;
 	job->compile = !job->blob;
 	RImplementation.shader_compile_options(job->options, -1);
-	job->target = RImplementation.shader_compile_target(warmup_entry, "ps_2_0");
+	job->target = RImplementation.shader_compile_target(job->entry.c_str(), base_target);
 	job->done = CreateEvent(nullptr, TRUE, !job->compile, nullptr);
 	if (!job->done)
 	{
-		Msg("! [SHADER-WARMUP] event creation failed for %s: %lu", name, GetLastError());
+		Msg("! [SHADER-WARMUP] event creation failed for %s.%s: %lu", name, ext, GetLastError());
 		return;
 	}
 	warmup.jobs.push_back(std::move(job));
 }
 
-// the pixel shaders a blender's .s file begins its passes with
+void add_pixel_shader(LPCSTR name) { add_shader(name, false); }
+
+// the vertex and pixel shaders a blender's .s file begins its passes with
 void add_blender(LPCSTR blender)
 {
 	string_path path;
@@ -211,6 +249,7 @@ void add_blender(LPCSTR blender)
 		const size_t ps_end = ps == xr_string::npos ? ps : text.find('"', ps + 1);
 		if (ps_end == xr_string::npos || text.find(')', at) < ps_end)
 			continue;
+		add_shader(text.substr(vs + 1, vs_end - vs - 1).c_str(), true);
 		add_pixel_shader(text.substr(ps + 1, ps_end - ps - 1).c_str());
 	}
 }
@@ -242,7 +281,7 @@ unsigned __stdcall warmup_worker(void*)
 		if (!job.compile)
 			continue;
 		ID3DBlob* errors = nullptr;
-		if (FAILED(D3DCompile(job.source.data(), job.source.size(), "", job.options.defines, &includer, warmup_entry, job.target,
+		if (FAILED(D3DCompile(job.source.data(), job.source.size(), "", job.options.defines, &includer, job.entry.c_str(), job.target,
 				warmup_flags, 0, &job.blob, &errors)))
 			_RELEASE(job.blob);
 		_RELEASE(errors);
@@ -296,7 +335,9 @@ void shader_warmup_start()
 	}
 	if (warmup.jobs.empty())
 		return;
-	Msg("* [SHADER-WARMUP] %u pixel shaders, %u to compile on %u threads", u32(warmup.jobs.size()), compiles, u32(warmup.workers.size()));
+	const u32 vertex_jobs = u32(std::count_if(warmup.jobs.begin(), warmup.jobs.end(), [](const auto& job) { return job->vertex; }));
+	Msg("* [SHADER-WARMUP] %u pixel and %u vertex shaders, %u to compile on %u threads", u32(warmup.jobs.size()) - vertex_jobs,
+		vertex_jobs, compiles, u32(warmup.workers.size()));
 	if (compiles && warmup.workers.empty())
 		stop_workers();
 	else
@@ -305,14 +346,14 @@ void shader_warmup_start()
 
 ID3DBlob* shader_warmup_take(LPCSTR cache_file, u32 source_crc, LPCSTR entry, DWORD flags)
 {
-	if (flags != warmup_flags || xr_strcmp(entry, warmup_entry))
+	if (flags != warmup_flags)
 		return nullptr;
 	std::lock_guard<std::mutex> guard(warmup.lock);
 	if (!warmup.running)
 		return nullptr;
 	for (const auto& job : warmup.jobs)
 	{
-		if (job->source_crc != source_crc)
+		if (job->source_crc != source_crc || xr_strcmp(job->entry.c_str(), entry))
 			continue;
 		for (const xr_string& file : job->cache_files)
 		{
@@ -321,7 +362,7 @@ ID3DBlob* shader_warmup_take(LPCSTR cache_file, u32 source_crc, LPCSTR entry, DW
 			if (WaitForSingleObject(job->done, INFINITE) != WAIT_OBJECT_0)
 				return nullptr;
 			if (!job->reported)
-				Msg("* [SHADER-WARMUP] %s %s", job->name.c_str(), job->blob ? "taken" : "failed, compiling here");
+				Msg("* [SHADER-WARMUP] %s%s %s", job->name.c_str(), job->vertex ? ".vs" : "", job->blob ? "taken" : "failed, compiling here");
 			job->reported = true;
 			if (job->blob)
 				job->blob->AddRef(); // the caller's reference; the job keeps its own for other cache names

@@ -639,6 +639,7 @@ public:
 	static void reticle_glow_note(dxRender_Visual* visual);
 	void phase_svp_capture(); // pip copy the SVP combined color into rt_secondVP for the lens to sample
     void phase_scope_reference_filters(const ref_rt& source, float threshold, float range, float contrast);
+    void scope_reference_prewarm(); // pip the Reference passes' targets and shaders, on the loading screen
     bool scope_reference_submit(const SvpReferencePacket& packet);
     bool prepare_scope_physical_glass();
     void bind_scope_physical_glass(bool enabled);
