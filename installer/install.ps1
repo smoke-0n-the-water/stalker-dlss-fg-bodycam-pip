@@ -749,6 +749,17 @@ if ($modlist) {
         }
     }
 }
+# ReShade in Anomaly\bin (The Father Of Lies, v0.7.4: a ReShade that was not removed properly broke the
+# game until its files were deleted). Only a dll the DX11/DX12 game loads matters: G.A.M.M.A. itself ships
+# ReShade 5.7 as dxgi.dll (plus d3d9.dll, ReShade.ini and presets, inert without the dll), so this is a
+# pointer for when something breaks, not a fault. The dll names itself in its version info. Nothing is deleted.
+foreach ($dll in 'dxgi.dll', 'd3d11.dll', 'd3d12.dll') {
+    $p = "$anomaly\bin\$dll"
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+    $vi = (Get-Item -LiteralPath $p).VersionInfo
+    if ("$($vi.ProductName) $($vi.FileDescription) $($vi.OriginalFilename)" -notmatch 'ReShade') { continue }
+    $preflight.Add("Anomaly\bin\$dll is ReShade $($vi.FileVersion) (G.A.M.M.A. ships one). If the game crashes at start or the picture looks broken, move ReShade's $dll out of Anomaly\bin first: an old or half-removed ReShade is a known cause.")
+}
 if ($loose.Count) {
     $preflight.Add("$($loose.Count) loose shader file(s) in Anomaly\gamedata\shaders (e.g. $($loose[0].Name)), left by an old bodycam/PiP install. MO2 shows them as 'unmanaged' and they win over the pack: move them out of the Anomaly folder if you get shader errors.")
 }
