@@ -538,11 +538,14 @@ else {
     }
     # GAMMA's 3DSS 4.x ships zzz_mspizza_Godis_ZoomCalc.script with a C-style /* */ comment: Lua cannot
     # parse it ("Failed to load script") and the scope zoom control never runs. The add-on is the repaired
-    # file (plus alt sights left alone, else zoom 0 blacked out the main scope). Only while the copy MO2
-    # uses is still broken: 3DSS 5.x has no such script, and adding ours there would revive zoom control.
+    # file (plus alt sights left alone, else zoom 0 blacked out the main scope). Only on 3DSS 4.x while the
+    # copy MO2 uses is still broken: 3DSS 5.x zooms its own way, and adding ours there would revive the old
+    # zoom control. 5.02 has no such script; GAMMA's 5.03 ships 4.17's broken copy again (it just fails to
+    # load). z_3dss_reflex_lens_control.script is in 5.02 and 5.03, not in 4.x.
     $zoomRel = 'gamedata\scripts\zzz_mspizza_Godis_ZoomCalc.script'
     $zoomWinner = Get-WinningMod $zoomRel
-    $zoomBroken = [bool]($zoomWinner -and (Select-String -LiteralPath "$modsDir\$zoomWinner\$zoomRel" -Pattern '/*' -SimpleMatch -Quiet))
+    $tdss5 = Is-EnabledByFile 'gamedata\scripts\z_3dss_reflex_lens_control.script'
+    $zoomBroken = [bool]($zoomWinner -and -not $tdss5 -and (Select-String -LiteralPath "$modsDir\$zoomWinner\$zoomRel" -Pattern '/*' -SimpleMatch -Quiet))
     foreach ($k in $addons.Keys) { $packNames[$k] = $true }
     $s3 = Step-Dir 'STEP 3'
     $glossyKey = "Add-on - Glossy Puddles Overhaul users"
@@ -568,6 +571,7 @@ else {
             $why = if ($k -like '*stock Atmospherics*') { '(Atmospherics RC7 in use)' }
                    elseif ($k -like '*Silencer Overheat*' -and $silencer) { '(only for Atmospherics RC8.1 / RC8.2)' }
                    elseif ($k -like '*Wearable Devices*' -and $wearable) { '(only for Atmospherics RC8.1 / RC8.2)' }
+                   elseif ($k -eq 'Add-on - 3DSS zoom fix' -and $tdss5) { '(3DSS 5.x does not use it)' }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix') { '(your 3DSS zoom script is not broken)' }
                    else { "(you don't use that mod)" }
             Say "  skipped $k $why"

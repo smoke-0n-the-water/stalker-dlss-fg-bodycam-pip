@@ -1,0 +1,38 @@
+-- Slop-Ray: keep 3DSS 5.03+ on its console values.
+--
+-- 3DSS 5.03 sends its scope values over the shader bus when the exe has one (Slop-Ray does), and then
+-- stops writing the s3ds_param_* / markswitch_* console values. This pack's scope shaders (mod 1) read
+-- the console values, so on 5.03 every scope read stale numbers. 3DSS ships its own fallback for an exe
+-- without the bus: shaders_read_bus() false, the s3ds_ready lane 0, the console values written. This
+-- script takes that fallback on purpose. 3DSS 5.02 has no shaders_read_bus and nothing changes there.
+--
+-- It runs when the module loads: axr_main loads every script before any on_game_start, so the switch
+-- is in place before 3DSS starts. 3DSS's own lane setup runs here first (it runs once per session), so
+-- its later on_game_start cannot set s3ds_ready back to 1.
+
+local BUS_OWNER = "3D Shader Scopes"   -- z_3d_scopes' owner name: the same owner gets the same lane back
+
+local function take_console_path()
+	if not shader_bus then return end   -- no bus: 3DSS writes the console values by itself
+	if not getFS():exist("$game_scripts$", "z_3d_scopes.script") then return end
+	local s3ds = z_3d_scopes
+	if not (s3ds and type(s3ds.shaders_read_bus) == "function") then return end   -- 3DSS 5.02 or older
+
+	s3ds.shaders_read_bus()   -- registers 3DSS's lanes now, s3ds_ready = 1
+
+	if shader_bus.try_register then
+		local ready = tonumber(shader_bus.try_register("s3ds_ready", BUS_OWNER,
+			"1 while the shaders read the 3DSS lanes, 0 sends them to the console values")) or 0
+		if ready ~= 0 then
+			shader_bus.set(ready, 0, 0, 0, 0)
+		else
+			printf("! [SlopRay 3DSS] could not reach the s3ds_ready lane, 5.03 scope shaders may read the bus")
+		end
+	end
+
+	s3ds.shaders_read_bus = function() return false end
+	s3ds.warn_no_bus = function() end
+	printf("[SlopRay 3DSS] 3DSS shader bus off: scope values go to the console values the pack's shaders read")
+end
+
+take_console_path()

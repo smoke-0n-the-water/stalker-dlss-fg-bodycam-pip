@@ -1524,6 +1524,13 @@ $scenarios['S62_zoomfix_broken_3dss'] = {
     Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     Check ((ML $s) -notcontains "+$zoomAddon") "3DSS without the script: add-on unticked"
     Check ($script:lastOut -match '3DSS zoom fix \(your 3DSS zoom script is not broken\)') "says why it was skipped"
+    # GAMMA's 3DSS 5.03 ships 4.17's broken script again: 5.x zooms its own way, so still no add-on
+    W "$tdss\$zoomRel" "local a = 1`r`n/*`r`ndemo`r`n*/`r`n"
+    W "$tdss\gamedata\scripts\z_3dss_reflex_lens_control.script" '-- 3DSS 5.x'
+    $c = Install $s
+    Check ($c -eq 0) "5.03 run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -notcontains "+$zoomAddon") "3DSS 5.03 with the broken script: add-on stays off"
+    Check ($script:lastOut -match '3DSS zoom fix \(3DSS 5.x does not use it\)') "says why (5.x)"
     $c = Uninstall $s
     $s = New-Scenario 'S62b_own_zoomfix_kept'
     $own = '3DSS ZoomCalc Syntax Fix - Walter'
