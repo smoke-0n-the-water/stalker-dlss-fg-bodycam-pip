@@ -132,7 +132,7 @@ void CDangerManager::reload(LPCSTR section)
 
 void CDangerManager::update()
 {
-	START_PROFILE("Memory Manager/dangers::update")
+	START_PROFILE("Memory Manager/dangers::update", PROF_CAT(AI))
 		const size_t old_count = m_objects.size();
 		m_objects.erase(
 			std::remove_if(
@@ -200,7 +200,7 @@ void CDangerManager::remove_links(const CObject* object)
 
 	IGNORED::iterator I = std::lower_bound(m_ignored.begin(), m_ignored.end(), object->ID());
 	if ((I != m_ignored.end()) && (*I == object->ID()))
-		m_ignored.erase(I);
+		m_ignored.erase_fast(I);
 }
 
 bool CDangerManager::useful(const CDangerObject& object) const
@@ -291,7 +291,7 @@ float CDangerManager::do_evaluate(const CDangerObject& object) const
 
 void CDangerManager::add(const CVisibleObject& object, const CEntityAlive* entity_alive)
 {
-	PROF_EVENT("DangerManager::add_VisibleObject");
+	PROF_EVENT("DangerManager::add_VisibleObject", PROF_CAT(AI));
 	if (!object.m_enabled || object.m_object->getDestroy())
 		return;
 
@@ -306,7 +306,7 @@ void CDangerManager::add(const CVisibleObject& object, const CEntityAlive* entit
 
 void CDangerManager::add(const CSoundObject& object, const CEntityAlive* entity_alive)
 {
-	PROF_EVENT("DangerManager::add_SoundObject");
+	PROF_EVENT("DangerManager::add_SoundObject", PROF_CAT(AI));
 	if (!object.m_enabled || object.m_object->getDestroy())
 		return;
 
@@ -348,7 +348,7 @@ void CDangerManager::add(const CSoundObject& object, const CEntityAlive* entity_
 
 void CDangerManager::add(const CHitObject& object, const CEntityAlive* entity_alive)
 {
-	PROF_EVENT("DangerManager::add_HitObject");
+	PROF_EVENT("DangerManager::add_HitObject", PROF_CAT(AI));
 	if (!object.m_enabled || object.m_object->getDestroy())
 		return;
 
@@ -365,7 +365,7 @@ void CDangerManager::add(const CHitObject& object, const CEntityAlive* entity_al
 
 void CDangerManager::add(const CDangerObject& object)
 {
-	PROF_EVENT("DangerManager::add_DangerObject");
+	PROF_EVENT("DangerManager::add_DangerObject", PROF_CAT(AI));
 	if (m_object->memory().enemy().selected() && object.object()) // && !object.object()->g_Alive())
 		ignore(object.object());
 

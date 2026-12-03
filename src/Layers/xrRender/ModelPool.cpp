@@ -3,6 +3,13 @@
 
 #include "ModelPool.h"
 
+// The spawn prefetch thread creates and releases models while the main thread does the same. These two
+// flags describe the call in progress, so each thread needs its own; and the pool, the registry and the
+// delete queue are guarded by PoolLock (they were shared without one, which corrupted them now and then
+// and crashed the game when the pool was emptied at quit).
+static thread_local BOOL t_force_discard = FALSE;
+static thread_local BOOL t_allow_children_duplicate = TRUE;
+
 #ifndef _EDITOR
 #include "../../xrEngine/IGame_Persistent.h"
 #include "../../xrEngine/fmesh.h"
@@ -441,8 +448,6 @@ void CModelPool::Destroy()
 CModelPool::CModelPool()
 {
 	bLogging = TRUE;
-	bForceDiscard = FALSE;
-	bAllowChildrenDuplicate = TRUE;
 	g_pMotionsContainer = xr_new<motions_container>();
 }
 
@@ -471,6 +476,7 @@ dxRender_Visual* CModelPool::Instance_Find(LPCSTR N)
 
 dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert)
 {
+	PROF_EVENT("CModelPool::Create", PROF_CAT(Streaming));
 #ifdef _EDITOR
 	if (!name||!name[0])	return 0;
 #endif
@@ -482,15 +488,22 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 	if (strext(low_name)) *strext(low_name) = 0;
 
 	// 0. Search POOL
-	POOL_IT it = Pool.find(low_name);
-	if (it != Pool.end())
+	dxRender_Visual* pooled = nullptr;
+	{
+		xrCriticalSectionGuard pool_guard(&PoolLock);
+		POOL_IT it = Pool.find(low_name);
+		if (it != Pool.end())
+		{
+			pooled = it->second;
+			Pool.erase(it);
+		}
+	}
+	if (pooled)
 	{
 		// 1. Instance found
-		dxRender_Visual* Model = it->second;
-		Model->Spawn();
-		Pool.erase(it);
-		note_instance(Model); // r__tex_holder_diag
-		return Model;
+		pooled->Spawn();
+		note_instance(pooled); // r__tex_holder_diag
+		return pooled;
 	}
 	else
 	{
@@ -501,7 +514,7 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 		{
 			// 2. If not found
 			spawn_cost::Scope load_cost(spawn_cost::ModelLoad);
-			bAllowChildrenDuplicate = FALSE;
+			t_allow_children_duplicate = FALSE;
 			if (data) Base = Instance_Load(low_name, data, TRUE);
 			else Base = Instance_Load(low_name, TRUE, assert);
 			if (!Base)
@@ -509,14 +522,17 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 				// If not found and assert is false, return nullptr
 				return nullptr;
 			}
-			bAllowChildrenDuplicate = TRUE;
+			t_allow_children_duplicate = TRUE;
 #ifdef _EDITOR
 			if (!Base)		return 0;
 #endif
 		}
 		// 3. If found - return (cloned) reference
 		dxRender_Visual* Model = Instance_Duplicate(Base);
-		Registry.insert(mk_pair(Model, low_name));
+		{
+			xrCriticalSectionGuard pool_guard(&PoolLock);
+			Registry.insert(mk_pair(Model, low_name));
+		}
 		note_instance(Model); // r__tex_holder_diag
 		note_registered(Model);
 		return Model;
@@ -561,13 +577,14 @@ void CModelPool::DeleteInternal(dxRender_Visual* & V, BOOL bDiscard)
 	VERIFY(!g_bRendering);
 	if (!V) return;
 	V->Depart();
-	if (bDiscard || bForceDiscard)
+	if (bDiscard || t_force_discard)
 	{
 		Discard(V, TRUE);
 	}
 	else
 	{
 		//
+		xrCriticalSectionGuard pool_guard(&PoolLock);
 		REGISTRY_IT it = Registry.find(V);
 		if (it != Registry.end())
 		{
@@ -575,9 +592,13 @@ void CModelPool::DeleteInternal(dxRender_Visual* & V, BOOL bDiscard)
 			xr_vector<IRenderVisual*>* children = V->get_children();
 			if (children)
 				for (auto* child : *children)
+                {
 					child->ResetShaderTexture();
+                }
 			else
+            {
 				V->ResetShaderTexture();
+            }
 
 			Pool.insert(mk_pair(it->second, V));
 		}
@@ -609,6 +630,7 @@ void CModelPool::Delete(dxRender_Visual* &V, BOOL bDiscard)
 	if (g_bRendering)
 	{
 		VERIFY(!bDiscard);
+		xrCriticalSectionGuard pool_guard(&PoolLock);
 		ModelsToDelete.push_back(V);
 	}
 	else
@@ -620,9 +642,13 @@ void CModelPool::Delete(dxRender_Visual* &V, BOOL bDiscard)
 
 void CModelPool::DeleteQueue()
 {
-	for (u32 it = 0; it < ModelsToDelete.size(); it++)
-		DeleteInternal(ModelsToDelete[it]);
-	ModelsToDelete.clear();
+	xr_vector<dxRender_Visual*> queued;
+	{
+		xrCriticalSectionGuard pool_guard(&PoolLock);
+		queued.swap(ModelsToDelete);
+	}
+	for (u32 it = 0; it < queued.size(); it++)
+		DeleteInternal(queued[it]);
 }
 
 void CModelPool::DeleteQueuedDeffer()
@@ -641,6 +667,7 @@ void CModelPool::DeleteQueuedDeffer()
 void CModelPool::Discard(dxRender_Visual* & V, BOOL b_complete)
 {
 	//
+	xrCriticalSectionGuard pool_guard(&PoolLock);
 	REGISTRY_IT it = Registry.find(V);
 	if (it != Registry.end())
 	{
@@ -659,11 +686,11 @@ void CModelPool::Discard(dxRender_Visual* & V, BOOL b_complete)
 					I->refs--;
 					if (0 == I->refs)
 					{
-						bForceDiscard = TRUE;
+						t_force_discard = TRUE;
 						I->model->Release();
 						xr_delete(I->model);
 						Models.erase(I);
-						bForceDiscard = FALSE;
+						t_force_discard = FALSE;
 					}
 					break;
 				}
@@ -711,7 +738,7 @@ void CModelPool::Prefetch_One(LPCSTR N, bool assert)
 		Delete(V,FALSE);
 }
 
-bool CModelPool::Exists(LPCSTR N)
+bool CModelPool::Exists(LPCSTR N, bool no_prefetch)
 {
 	string_path low_name;
 	VERIFY(xr_strlen(N) < sizeof(low_name));
@@ -720,9 +747,12 @@ bool CModelPool::Exists(LPCSTR N)
 	if (strext(low_name)) *strext(low_name) = 0;
 
 	// Search pool and return early if exists
-	POOL_IT it = Pool.find(low_name);
-	if (it != Pool.end())
-		return true;
+	{
+		xrCriticalSectionGuard pool_guard(&PoolLock);
+		POOL_IT it = Pool.find(low_name);
+		if (it != Pool.end())
+			return true;
+	}
 
 	// Search for already loaded model (reference, base model) and return early if exists
 	dxRender_Visual* Base = Instance_Find(low_name);
@@ -730,6 +760,7 @@ bool CModelPool::Exists(LPCSTR N)
 		return true;
 
 	// Prefetch model
+    if (no_prefetch) return false;
 	dxRender_Visual* V = Create(N, 0, false);
 	if (V) 
 	{
@@ -756,6 +787,7 @@ dxRender_Visual* CModelPool::CreatePG(PS::CPGDef* source)
 
 void CModelPool::ClearPool(BOOL b_complete)
 {
+	xrCriticalSectionGuard pool_guard(&PoolLock);
 	POOL_IT _I = Pool.begin();
 	POOL_IT _E = Pool.end();
 	for (; _I != _E; _I++)
@@ -791,10 +823,10 @@ void CModelPool::ClearPool(BOOL b_complete)
 	}
 	for (dxRender_Visual* base : unused)
 	{
-		bForceDiscard = TRUE;
+		t_force_discard = TRUE;
 		base->Release();
 		xr_delete(base);
-		bForceDiscard = FALSE;
+		t_force_discard = FALSE;
 	}
 	if (!unused.empty())
 		Msg("* [ModelPool] freed %u unused base models", u32(unused.size()));

@@ -236,6 +236,7 @@ extern ECORE_API float ps_r2_ss_sunshafts_radius;
 extern u32 ps_sunshafts_mode;
 
 extern ECORE_API float hud_fov_aim_factor;
+extern ECORE_API int interpolation_based_scope_zoom;
 
 //--DSR-- SilencerOverheat_start
 extern ECORE_API float sil_glow_max_temp;
@@ -312,6 +313,11 @@ extern ECORE_API float ps_r2_img_exposure; // r2-only
 extern ECORE_API float ps_r2_img_gamma; // r2-only
 extern ECORE_API float ps_r2_img_saturation; // r2-only
 extern ECORE_API Fvector ps_r2_img_cg; // r2-only
+extern ECORE_API float ps_r4_atlas_resolution; // r4-only
+extern ECORE_API int ps_r4_atlas;
+extern ECORE_API int ps_r4_atlas_width;
+extern ECORE_API int ps_r4_atlas_height;
+extern ECORE_API u32 ps_r4_atlas_msaa;
 
 ////
 
@@ -329,6 +335,8 @@ extern ECORE_API int opt_dynamic;
 extern ECORE_API int ps_pfx_volumetric_mode;
 extern ECORE_API int ps_pfx_volumetric_debug;
 extern ECORE_API int ps_r__portal_traverse_stats;
+// r__gpu_timeline, GPU timestamps around every PIX_EVENT scope for the gpu_timeline window
+extern ECORE_API int ps_r__gpu_timeline;
 
 enum : u64
 {

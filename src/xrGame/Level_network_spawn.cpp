@@ -31,7 +31,7 @@ void CLevel::cl_Process_Spawn(NET_Packet& P)
 
 	shared_str s_name;
 	P.r_stringZ(s_name);
-	PROF_EVENT("CLevel::cl_Process_Spawn");
+	PROF_EVENT("CLevel::cl_Process_Spawn", PROF_CAT(GameLogic));
 	spawn_cost::Owner spawn_timer("SpawnTime", s_name.c_str(), g_bootComplete ? spawn_time_log : 0);
 
 	CSE_Abstract* E = nullptr;

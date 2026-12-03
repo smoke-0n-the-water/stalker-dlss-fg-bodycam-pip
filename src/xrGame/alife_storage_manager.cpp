@@ -328,7 +328,7 @@ void CALifeStorageManager::discard_prepared_load()
 
 bool CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 	m_last_save_succeeded = false;
 	// A cancelled load may have left a speculative mapping alive. Never allow an
 	// overwrite of the same slot to reuse bytes from the previous generation.
@@ -530,6 +530,7 @@ bool CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR fil
 
 bool CALifeStorageManager::load(LPCSTR save_name_no_check)
 {
+	PROF_EVENT("CALifeStorageManager::load", PROF_CAT(IO));
 	LPCSTR game_saves_path = FS.get_path("$game_saves$")->m_Path;
 
 	string_path save_name;
@@ -641,7 +642,7 @@ bool CALifeStorageManager::load(LPCSTR save_name_no_check)
 
 bool CALifeStorageManager::save(NET_Packet& net_packet)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 	m_last_save_succeeded = false;
 	prepare_objects_for_save();
 
@@ -652,7 +653,7 @@ bool CALifeStorageManager::save(NET_Packet& net_packet)
 
 void CALifeStorageManager::prepare_objects_for_save()
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 	Level().ClientSend();
 	Level().ClientSave();
 }

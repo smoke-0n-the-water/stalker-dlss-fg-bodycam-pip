@@ -1751,7 +1751,7 @@ static void cull_Publish(const CDetailManager::CullStats& c, u32& tested, u32& k
 
 void CDetailManager::hw_Render(light* L)
 {
-	PROF_EVENT("CDetailManager::hw_Render");
+	PROF_EVENT("CDetailManager::hw_Render", PROF_CAT(Rendering));
 	// Render-prepare
 	//	Update timer
 	//	Can't use Device.fTimeDelta since it is smoothed! Don't know why, but smoothed value looks more choppy!

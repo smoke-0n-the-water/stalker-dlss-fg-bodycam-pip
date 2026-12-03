@@ -997,6 +997,11 @@ function anomaly_restrictor_update()
 
 	-- Couple of anomalies per update, goal is to pass all anomalies in 1 second independent of frame time
 	for i = 1, anomaly_amount_per_update do
+		-- An entry removed below leaves its key behind only until the table is rebuilt; anomalies added
+		-- meanwhile rebuild it, and next() then fails on the old key
+		if anomaly_restrictor_db_k ~= nil and anomaly_restrictor_db[anomaly_restrictor_db_k] == nil then
+			anomaly_restrictor_db_k = nil
+		end
 		anomaly_restrictor_db_k, anomaly_restrictor_db_v = next(anomaly_restrictor_db, anomaly_restrictor_db_k)
 		if anomaly_restrictor_db_k and anomaly_restrictor_db_v then
 			anomaly_restrictor_db_count = anomaly_restrictor_db_count + 1
@@ -1307,6 +1312,54 @@ local function fix_squad_offline_teleport()
 		if in_squad and id and db.offline_objects[id] then
 			db.offline_objects[id].level_vertex_id = nil
 		end
+	end
+end
+
+-- Stevo88494
+-- Fix: stop treasure_manager putting loot and a map spot on an object that is not a stash.
+-- Deleted stashes can leave stale ids in the stash list. The game reuses those ids, so it can accidentally assign a stash to some unrelated object.
+-- The fix makes removing unused boxes work correctly, then checks that an object is still a box before assigning loot and a marker.
+-- It prevents new unusable markers and discards stale entries when selected. It doesn’t remove broken markers already in a save.
+local function fix_stale_stash_ids()
+	local tm = treasure_manager
+	if not (tm and tm.caches and type(tm.release_stash_by_id) == "function"
+	        and type(tm.set_random_stash) == "function") then
+		printf("![fix_stale_stash_ids] treasure_manager missing or changed shape, fix not installed")
+		return
+	end
+
+	-- caches[id] is false for an available box, so the base guard skips it. Set
+	-- it true and the original will delete the key and decrement caches_count
+	local base_release_stash_by_id = tm.release_stash_by_id
+	tm.release_stash_by_id = function(id)
+		-- Only promote a key that is already there, or this enrols a stash
+		-- instead of removing one.
+		if tm.caches[id] == false then
+			tm.caches[id] = true
+		end
+		return base_release_stash_by_id(id)
+	end
+
+	local base_set_random_stash = tm.set_random_stash
+	tm.set_random_stash = function(no_spot, hint, bonus_items, id, dbg)
+		-- simulate_stash_creation passes counters, not real ids.
+		-- alife_object callstacks on a nil or out-of-range id, so screen it
+		-- first. IsInvbox is what on_game_load builds the pool with.
+		if not dbg then
+			local usable = (type(id) == "number") and (id >= 0) and (id < 65535)
+			local se_obj = usable and alife_object(id) or nil
+			if not (se_obj and IsInvbox(nil, se_obj:clsid())) then
+				printf("![treasure_manager] refused to place a stash on a non-box: id %s", id)
+				if usable and (tm.caches[id] ~= nil) then
+					if type(tm.caches[id]) == "string" then
+						printf("![treasure_manager] dropped entry had contents: %s", tm.caches[id])
+					end
+					tm.release_stash_by_id(id)
+				end
+				return
+			end
+		end
+		return base_set_random_stash(no_spot, hint, bonus_items, id, dbg)
 	end
 end
 
@@ -1671,4 +1724,5 @@ function on_game_start()
 	RegisterScriptCallback("on_loading_screen_key_prompt", luagc_cleanup)
 
 	fix_squad_offline_teleport()
+	fix_stale_stash_ids()
 end

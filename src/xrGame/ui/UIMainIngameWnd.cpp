@@ -284,7 +284,6 @@ void CUIMainIngameWnd::Draw()
 		UIStaticDiskIO->Show(true);
 		UIStaticDiskIO->SetTextureColor(color_rgba(255, 255, 255, alpha));
 	}
-	FS.dwOpenCounter = 0;
 
     if (!IsGameTypeSingle())
     {

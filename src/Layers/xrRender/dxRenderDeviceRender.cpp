@@ -3,6 +3,9 @@
 
 #include "ResourceManager.h"
 #include "../../xrEngine/shader_bus.h"
+#if defined(USE_DX11)
+#include "../xrRenderDX10/dx10GpuTimeline.h"
+#endif
 
 // a shader bus texture lane's $user$bus_ alias and the texture it shows
 struct bus_texture_slot
@@ -451,6 +454,11 @@ void dxRenderDeviceRender::Begin()
 	CHK_DX(HW.pDevice->BeginScene());
 #endif	//	USE_DX10
 
+#if defined(USE_DX11)
+	if (ps_r__gpu_timeline)
+		gpu_timeline::frame_start();
+#endif
+
 	RCache.OnFrameBegin();
 	RCache.set_CullMode(CULL_CW);
 	RCache.set_CullMode(CULL_CCW);
@@ -490,11 +498,14 @@ void dxRenderDeviceRender::End()
 
 	if (HW.Caps.SceneMode) overdrawEnd();
 
+	// Draw calls and polys this frame
+	PROF_TAG("draws", RCache.stat.calls);
+	PROF_TAG("polys", RCache.stat.polys);
 	RCache.OnFrameEnd();
 	Memory.dbg_check();
 
 	{
-		PROF_EVENT("Async Screenshot");
+		PROF_EVENT("Async Screenshot", PROF_CAT(IO));
 		DoAsyncScreenshot();
 	}
 
@@ -509,8 +520,17 @@ void dxRenderDeviceRender::End()
 	if (is_windowed && !use_vsync && HW.m_SupportsVRR) {
         present_flags |= DXGI_PRESENT_ALLOW_TEARING;
 	}
+
+	if (ps_r__gpu_timeline)
+		gpu_timeline::frame_end();
 # endif
 
+	CRenderDevice::FrameRecord* const record = Device.frame_record_on ? &Device.frame_record : nullptr;
+	if (record)
+	{
+		record->present[0] = CPU::QPC();
+		record->presented = false;
+	}
 	// true PiP presents every frame, legacy suppresses on the hidden SVP frame
 	if (Device.true_pip_on || (!Device.m_SecondViewport.IsSVPFrame() && !Device.m_SecondViewport.isCamReady)) {
 		extern float svp_stats_present_ms;
@@ -520,12 +540,22 @@ void dxRenderDeviceRender::End()
 		svp_frame_burst_capture(); // r__svp_frame_burst saves this frame
 #endif
 #ifdef XR_DX12_BRIDGE
-		R_CHK(HW.Present(present_interval, present_flags));
+		const HRESULT hr = HW.Present(present_interval, present_flags);
+		R_CHK(hr);
 #else
-		HW.m_pSwapChain->Present(present_interval, present_flags);
+		const HRESULT hr = HW.m_pSwapChain->Present(present_interval, present_flags);
 #endif
 		svp_stats_present_ms = present_timer.GetElapsed_ms_f();
+		// Occluded windows or failed Presents show nothing
+		if (record)
+			record->presented = hr == S_OK;
+# if defined(USE_DX11)
+		if (ps_r__gpu_timeline)
+			gpu_timeline::frame_presented();
+# endif
 	}
+	if (record)
+		record->present[1] = CPU::QPC();
 #else //!USE_DX10 || USE_DX11
 	CHK_DX(HW.pDevice->EndScene());
 

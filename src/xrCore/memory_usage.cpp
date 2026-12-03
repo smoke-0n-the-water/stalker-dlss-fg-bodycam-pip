@@ -32,7 +32,7 @@ xrCriticalSection mem_lock;
 XRCORE_API void log_vminfo()
 {
     xrCriticalSectionGuard g(mem_lock);
-	PROF_EVENT("log_vminfo");
+	PROF_EVENT("log_vminfo", PROF_CAT(Debug));
 	size_t w_free, w_reserved, w_committed;
 	vminfo(&w_free, &w_reserved, &w_committed);
 	Msg(

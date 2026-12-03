@@ -199,6 +199,9 @@ public:
 	Fmatrix rainwet_cull_xform;
 
 	CDSGraphManager GMRainWet = CDSGraphManager(u32(0), u32(STYPE_RENDERABLE), { true,false,false,false,true,false,false });
+	CDSGraphManager GMUI3D = CDSGraphManager(0, 0, { true,true,false,true,false,false,false });
+	virtual IDSGraphManager* GetUI3DGraph() override { return &GMUI3D; }
+
 	CDSGraphManager GMBase = CDSGraphManager(u32(CDSGraphManager::VQ_HOM + CDSGraphManager::VQ_SSA + CDSGraphManager::VQ_FADE),
 		u32(STYPE_RENDERABLE + STYPE_PARTICLE + STYPE_LIGHTSOURCE),
 		{ true,true,true,true,false,false,false });
@@ -433,7 +436,7 @@ public:
 	virtual void models_Prefetch();
 	virtual void models_PrefetchOne(LPCSTR name, bool assert = true);
 	virtual void models_Clear(BOOL b_complete);
-	virtual bool models_Exists(LPCSTR name);
+	virtual bool models_Exists(LPCSTR name, bool no_prefetch = false);
 	
 	// anglobes: Sun Values
 	virtual Fvector GetSunPosition()
@@ -483,6 +486,11 @@ public:
 	void ResetSVPHistory(); // pip reset temporal resources after an SVP camera domain change
 	void share_main_smaps(); // pip: re-point the shadow atlas textures at the main maps for the SVP accumulate
 	void deriveScopeLens(); // pip extract the eyepiece/objective lens from the captured scope meshes
+	virtual void RenderUI3DDirect();
+	bool GetUI3DIconAtlasInfo(u32& width, u32& height, float& resolution) override;
+	bool BeginUI3DIconAtlas() override;
+	void BeginUI3DIconAtlasItem() override;
+	void EndUI3DIconAtlas() override;
 	virtual void Screenshot(ScreenshotMode mode = SM_NORMAL, LPCSTR name = 0);
 	virtual void Screenshot(ScreenshotMode mode, CMemoryWriter& memory_writer);
 	virtual void ScreenshotAsyncBegin();
@@ -499,6 +507,8 @@ public:
 	virtual void rmNormal();
 	virtual u32 active_phase() { return phase; }; //Swartz: actor shadow
 	void RenderToTarget(RRT target) override;
+	u32 ScopeBegin(LPCWSTR name) override;
+	void ScopeEnd(u32 scope) override;
 	// Constructor/destructor/loader
 	CRender();
 	virtual ~CRender();

@@ -832,7 +832,7 @@ IC float CAI_Stalker::start_pick_distance() const
 	if (!enemy)
 		return (result);
 
-	return (_max(result, enemy->Position().distance_to(Position()) + 1.f));
+	return (_max(result, known_enemy_position(enemy).distance_to(Position()) + 1.f));
 }
 
 float CAI_Stalker::pick_distance()
@@ -852,7 +852,7 @@ void CAI_Stalker::update_can_kill_info()
 	if (!inventory().ActiveItem())
 		return;
 
-	PROF_EVENT("update_can_kill_info");
+	PROF_EVENT("update_can_kill_info", PROF_CAT(AI));
 
 	m_pick_frame_id = Device.dwFrame;
 	m_can_kill_member = false;
@@ -931,6 +931,23 @@ void CAI_Stalker::update_range_fov(float& new_range, float& new_fov, float start
 	return (inherited::update_range_fov(new_range, new_fov, range, fov));
 }
 
+Fvector CAI_Stalker::known_enemy_position(const CEntityAlive* enemy) const
+{
+	if (memory().visual().visible_now(enemy))
+		return (enemy->Position());
+
+	MemorySpace::CMemoryInfo const info = memory().memory(enemy);
+	if (!info.m_object)
+		return (enemy->Position());
+
+	Fvector center;
+	enemy->Center(center);
+	Fvector result = info.m_object_params.m_position;
+	result.y -= center.y - enemy->Position().y;
+
+	return (result);
+}
+
 bool CAI_Stalker::fire_make_sense()
 {
 	// if we do not have an enemy
@@ -939,7 +956,7 @@ bool CAI_Stalker::fire_make_sense()
 		return (false);
 
 	const Fvector& object_position = Position();
-	const Fvector& enemy_position = enemy->Position();
+	const Fvector enemy_position = known_enemy_position(enemy);
 	const float current_pick_distance = pick_distance();
 
 	if ((current_pick_distance + g_ai_fire_range_extension) < object_position.distance_to(enemy_position))

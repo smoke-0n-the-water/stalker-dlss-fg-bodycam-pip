@@ -68,7 +68,8 @@ const CHitObject* CHitMemoryManager::object_by_id(u16 id) const
 
 const CHitObject* CHitMemoryManager::hit(const CEntityAlive* object) const
 {
-	VERIFY(m_hits);
+	if (!m_hits)
+		return nullptr;
 	return object_by_id(object_id(object));
 }
 
@@ -99,7 +100,7 @@ void CHitMemoryManager::reload(LPCSTR section)
 
 void CHitMemoryManager::add(float amount, const Fvector& vLocalDir, const CObject* who, s16 element)
 {
-	PROF_EVENT("HitMemory::add");
+	PROF_EVENT("HitMemory::add", PROF_CAT(AI));
 #ifndef MASTER_GOLD
 	if (who && smart_cast<CActor const*>(who) && psAI_Flags.test(aiIgnoreActor))
 		return;
@@ -223,7 +224,7 @@ struct CRemoveOfflinePredicate
 
 void CHitMemoryManager::update()
 {
-	START_PROFILE("Memory Manager/hits::update")
+	START_PROFILE("Memory Manager/hits::update", PROF_CAT(AI))
 		clear_delayed_objects();
 
 		VERIFY(m_hits);

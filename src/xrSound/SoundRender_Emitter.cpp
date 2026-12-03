@@ -62,7 +62,7 @@ CSoundRender_Emitter::~CSoundRender_Emitter(void)
 //////////////////////////////////////////////////////////////////////
 void CSoundRender_Emitter::Event_ReleaseOwner()
 {
-	PROF_EVENT("CSoundRender_Emitter::Event_ReleaseOwner");
+	PROF_EVENT("CSoundRender_Emitter::Event_ReleaseOwner", PROF_CAT(Audio));
 	if (!(owner_data)) return;
 
 	xr_vector<CSoundRender_Core::event>& events = SoundRender->s_events;
@@ -74,7 +74,7 @@ void CSoundRender_Emitter::Event_ReleaseOwner()
 
 void CSoundRender_Emitter::Event_Propagade()
 {
-	PROF_EVENT("CSoundRender_Emitter::Event_Propagade");
+	PROF_EVENT("CSoundRender_Emitter::Event_Propagade", PROF_CAT(Audio));
 	fTimeToPropagade += ::Random.randF(s_f_def_event_pulse - 0.030f, s_f_def_event_pulse + 0.030f);
 	if (!(owner_data)) return;
 	if (0 == owner_data->g_type) return;

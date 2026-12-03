@@ -63,7 +63,7 @@ IC const CCoverPoint* CCoverManager::best_cover(const Fvector& position, float r
                                                 const _restrictor_type& restrictor, float min_radius, bool* search_performed) const
 {
 
-	START_PROFILE("Covers/best_cover")
+	START_PROFILE("Covers/best_cover", PROF_CAT(Navigation))
 		if (search_performed)
 			*search_performed = false;
 

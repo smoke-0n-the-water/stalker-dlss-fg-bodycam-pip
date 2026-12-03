@@ -150,11 +150,13 @@ void CResourceManager::_DeletePass(const SPass* P)
 //--------------------------------------------------------------------------------------------------------------
 SVS* CResourceManager::_CreateVS(LPCSTR _name)
 {
+	PROF_EVENT("CResourceManager::_CreateVS", PROF_CAT(Streaming));
 	xrCriticalSectionGuard guard(creationGuard);
 	xr_string res_name = _name;
 
 	const int m_skinning = Engine.External.GetSkinningMode();
-	if (m_skinning > 0)
+	// SKIN_0 has a different vertex layout from SKIN_NONE (-1).
+	if (m_skinning >= 0)
 	{
 		res_name += "_" + xr_string::ToString(m_skinning);
 	}
@@ -268,6 +270,7 @@ void CResourceManager::_DeleteVS(const SVS* vs)
 //--------------------------------------------------------------------------------------------------------------
 SPS* CResourceManager::_CreatePS(LPCSTR _name)
 {
+	PROF_EVENT("CResourceManager::_CreatePS", PROF_CAT(Streaming));
 	xrCriticalSectionGuard guard(creationGuard);
 	string_path name;
 	xr_strcpy(name, _name);
@@ -631,7 +634,7 @@ void CResourceManager::DeleteGeom(const SGeometry* Geom)
 xr_task_group textures_load_tasks;
 ref_texture CResourceManager::_CreateTexture(LPCSTR _Name)
 {
-	PROF_EVENT("_CreateTexture");
+	PROF_EVENT("_CreateTexture", PROF_CAT(Streaming));
 	// DBG_VerifyTextures	();
 	if (0 == xr_strcmp(_Name, "null")) return 0;
 	//Msg("texture %s", _Name);

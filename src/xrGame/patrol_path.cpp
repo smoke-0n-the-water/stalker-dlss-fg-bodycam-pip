@@ -51,11 +51,11 @@ bool CPatrolPath::load_from_config(const CInifile* ini_paths, const LPCSTR patro
 		xr_strcpy(reason, "missing key 'points'");
 		return false;
 	}
-	LPCSTR points_csv = ini_paths->r_string(patrol_name, "points");
-	std::vector<std::string> points = splitStringMulti(points_csv, ",", false, true);
+	xr_string points_csv = ini_paths->r_string(patrol_name, "points");
+	xr_vector<xr_string> points = points_csv.SplitStringMulti(",", false, true);
 
 	// Keep track of name <-> vertex_id association
-	std::map<shared_str, u32> vertex_ids_by_name;
+	xr_map<shared_str, u32> vertex_ids_by_name;
 
 	// Add patrol points
 	for (int idx = 0; idx < points.size(); idx++)
@@ -84,10 +84,10 @@ bool CPatrolPath::load_from_config(const CInifile* ini_paths, const LPCSTR patro
 		}
 
 		// Get list of vertices to link to
-		LPCSTR links_csv = ini_paths->r_string(patrol_name, links_csv_key.c_str());
-		std::vector<std::string> links = splitStringMulti(links_csv, ",", false, true);
+		xr_string links_csv = ini_paths->r_string(patrol_name, links_csv_key.c_str());
+		xr_vector<xr_string> links = links_csv.SplitStringMulti(",", false, true);
 
-		for (const std::string& link : links)
+		for (const xr_string& link : links)
 		{
 			// Link current point to target points
 			std::pair<u16, float> link_info;
@@ -160,10 +160,17 @@ u32 CPatrolPath::approximate_level(const CGameGraph& graph, const GameGraph::_LE
 	{
 		CPatrolPoint& point = I.second->data();
 		// level_graph = nullptr: this runs before the level is loaded, ai().level_graph() is not valid yet.
+		if (point.level_vertex_id(nullptr, nullptr, &graph) == u32(-1))
+			continue;
 		const GameGraph::_GRAPH_ID vertex_id = point.game_vertex_id(nullptr, nullptr, &graph);
 		if (!graph.valid_vertex_id(vertex_id) || graph.vertex(vertex_id)->level_id() != level_id)
 			continue;
-		point.relocate(graph, vertex_id, true);
+		// the old build's vertex id names some vertex of the new build; take the one nearest the point
+		u32 nearest;
+		float distance;
+		if (!graph.nearest_vertex(level_id, point.position(), nearest, distance))
+			continue;
+		point.relocate(graph, GameGraph::_GRAPH_ID(nearest), true);
 		++marked;
 	}
 	return marked;
@@ -182,7 +189,7 @@ bool CPatrolPath::on_level(const CGameGraph& graph, const GameGraph::_LEVEL_ID l
 	return false;
 }
 
-bool CPatrolPath::parse_point_link(const std::string& link, const std::map<shared_str, u32>& vertex_ids_by_name, std::pair<u16, float>& result, string256& reason)
+bool CPatrolPath::parse_point_link(const xr_string& link, const xr_map<shared_str, u32>& vertex_ids_by_name, std::pair<u16, float>& result, string256& reason)
 {
 	Msg("[PP] Linking %s", link.c_str());
 

@@ -19,7 +19,7 @@
 #include "UI/UIGameTutorial.h"
 #include "ui/UIPdaWnd.h"
 #include "../xrNetServer/NET_AuthCheck.h"
-
+#include "script_attachment_manager.h"
 #include "../xrphysics/physicscommon.h"
 extern ENGINE_API bool g_dedicated_server;
 
@@ -30,7 +30,7 @@ extern bool g_b_ClearGameCaptions;
 
 void CLevel::remove_objects()
 {
-	PROF_EVENT("remove_objects");
+	PROF_EVENT("remove_objects", PROF_CAT(Scene));
 	if (!IsGameTypeSingle()) Msg("CLevel::remove_objects - Start");
 	BOOL b_stored = psDeviceFlags.test(rsDisableObjectsAsCrows);
 
@@ -73,6 +73,7 @@ void CLevel::remove_objects()
 		}
 	}
 
+	delete_data(m_script_attachments);
 	BulletManager().Clear();
 	ph_commander().clear();
 	ph_commander_scripts().clear();
@@ -334,7 +335,7 @@ void CLevel::Send(NET_Packet& P, u32 dwFlags, u32 dwTimeout)
 
 void CLevel::net_Update()
 {
-	PROF_EVENT("net_Update");
+	PROF_EVENT("net_Update", PROF_CAT(Network));
 	// The server copies of the online objects take their states at most 100 times a second in a single player game,
 	// as at 100 FPS: above that the export of every object each frame only costs time, nothing reads the states in
 	// between. A save and a level change call ClientSend themselves, always; multiplayer exports every frame.

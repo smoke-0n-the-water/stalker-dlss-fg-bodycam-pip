@@ -482,6 +482,17 @@ static class s3ds_param_4 : public R_constant_setup
 	}
 }    s3ds_param_4;
 
+// Reflex Sights
+extern Fvector4 ps_reflex_param;
+
+static class reflex_param : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+		RCache.set_c(C, ps_reflex_param.x, ps_reflex_param.y, ps_reflex_param.z, ps_reflex_param.w);
+	}
+}    reflex_param;
+
 //--DSR-- SilencerOverheat_start
 static class cl_silencer_glowing : public R_constant_setup
 {
@@ -1747,6 +1758,9 @@ void CBlender_Compile::SetMapping()
 	RegisterReticle3DSSConstants(*this); // 3DSS reticle constants (xrRenderPC_R4/r4_3dss_reticle.cpp)
 #endif
 	RegisterSvpConstants(*this); // pip binders and their names live in svp_constants.cpp
+
+	// Reflex Sights
+	r_Constant("reflex_param", &reflex_param);
 
 	// crookr
 	r_Constant("fakescope_params1", &binder_fakescope_params);

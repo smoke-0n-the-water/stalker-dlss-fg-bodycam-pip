@@ -72,6 +72,11 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
 		.def("set_movement_hold", SAFE_WRAP(&CScriptGameObject::set_movement_hold))
 		.def("get_monster_state", SAFE_WRAP(&CScriptGameObject::get_monster_state))
 		.def("is_monster_jumping", SAFE_WRAP(&CScriptGameObject::is_monster_jumping))
+		.def("get_monster_jump_flags", SAFE_WRAP(&CScriptGameObject::get_monster_jump_flags))
+		.def("get_burer_shield_active", SAFE_WRAP(&CScriptGameObject::get_burer_shield_active))
+		.def("get_chimera_attack_phase", SAFE_WRAP(&CScriptGameObject::get_chimera_attack_phase))
+		.def("get_poltergeist_hidden", SAFE_WRAP(&CScriptGameObject::get_poltergeist_hidden))
+		.def("get_poltergeist_subtype", SAFE_WRAP(&CScriptGameObject::get_poltergeist_subtype))
 		.def("get_monster_rank", SAFE_WRAP(&CScriptGameObject::get_monster_rank))
 		.def("ability_invisibility", SAFE_WRAP(&CScriptGameObject::ability_invisibility))
 		.def("ability_can_drag", SAFE_WRAP(&CScriptGameObject::ability_can_drag))
@@ -191,8 +196,10 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
 
 		.def("bone_transform", SAFE_WRAP((Fmatrix(CScriptGameObject::*)(u16))(&CScriptGameObject::bone_transform)))
 		.def("bone_transform", SAFE_WRAP((Fmatrix(CScriptGameObject::*)(u16, bool))(&CScriptGameObject::bone_transform)))
+		.def("bone_transform", SAFE_WRAP((Fmatrix(CScriptGameObject::*)(u16, bool, bool))(&CScriptGameObject::bone_transform)))
 		.def("bone_transform", SAFE_WRAP((Fmatrix(CScriptGameObject::*)(LPCSTR))(&CScriptGameObject::bone_transform)))
 		.def("bone_transform", SAFE_WRAP((Fmatrix(CScriptGameObject::*)(LPCSTR, bool))(&CScriptGameObject::bone_transform)))
+		.def("bone_transform", SAFE_WRAP((Fmatrix(CScriptGameObject::*)(LPCSTR, bool, bool))(&CScriptGameObject::bone_transform)))
 
 		.def("bone_parent", SAFE_WRAP((u16(CScriptGameObject::*)(u16))(&CScriptGameObject::bone_parent)))
 		.def("bone_parent", SAFE_WRAP((u16(CScriptGameObject::*)(u16, bool))(&CScriptGameObject::bone_parent)))
@@ -560,9 +567,11 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
 		.def("has_upgrade", SAFE_WRAP(&CScriptGameObject::HasUpgrade))
 		.def("iterate_installed_upgrades", &CScriptGameObject::IterateInstalledUpgrades)
 		.def("weapon_in_grenade_mode", &CScriptGameObject::WeaponInGrenadeMode)
+		.def("get_launch_speed", SAFE_WRAP(&CScriptGameObject::GetLaunchSpeed))
 		// For CHudItem
 		.def("play_hud_motion", SAFE_WRAP(&CScriptGameObject::PlayHudMotion))
 		.def("switch_state", SAFE_WRAP(&CScriptGameObject::SwitchState))
+		.def("get_current_motion", SAFE_WRAP(&CScriptGameObject::GetCurrentMotion))
 		.def("get_state", SAFE_WRAP(&CScriptGameObject::GetState))
 		.def("hud_fire_point", SAFE_WRAP(&CScriptGameObject::hud_fire_point))
 		.def("hud_fire_point2", SAFE_WRAP(&CScriptGameObject::hud_fire_point2))
@@ -740,6 +749,7 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
 		// demonized: get current scope texture
 		.def("get_scope_ui", &CScriptGameObject::get_scope_ui)
 		.def("set_scope_ui", &CScriptGameObject::set_scope_ui)
+		.def("reset_scope_ui", &CScriptGameObject::reset_scope_ui)
 #endif
 
 		.def("set_can_be_harmed", SAFE_WRAP(&CScriptGameObject::SetCanBeHarmed))
@@ -752,6 +762,7 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
 		.def("remove_attachment", SAFE_WRAP((void (CScriptGameObject::*)(script_attachment*)) &CScriptGameObject::RemoveAttachment))
 		.def("iterate_attachments", SAFE_WRAP(&CScriptGameObject::IterateAttachments))
 
+        // Lucy: Shader/Texture
 		.def("get_shaders", SAFE_WRAP(&CScriptGameObject::GetShaders))
 		.def("get_default_shaders", SAFE_WRAP(&CScriptGameObject::GetDefaultShaders))
 		.def("set_shader", SAFE_WRAP(&CScriptGameObject::SetShaderTexture))

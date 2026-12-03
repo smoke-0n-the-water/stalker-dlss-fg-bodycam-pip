@@ -822,7 +822,7 @@ struct zero_wm_pred
 
 void CKinematics::CalculateWallmarks()
 {
-	PROF_EVENT("Calculate Wallmarks");
+	PROF_EVENT("Calculate Wallmarks", PROF_CAT(VFX));
 	xrCriticalSectionGuard guard(wallmarks_cs);
 	if (!wallmarks.empty() && (wm_frame != RDEVICE.dwFrame))
 	{
@@ -879,7 +879,7 @@ static bool wallmark_face_bones_ok(const CSkeletonWallmark::WMFace& F, u32 bone_
 // V_end: one past the last vertex the caller's locked stream can take.
 void CKinematics::RenderWallmark(intrusive_ptr<CSkeletonWallmark> wm, FVF::LIT* & V, FVF::LIT* V_end)
 {
-	PROF_EVENT("CKinematics::RenderWallmark");
+	PROF_EVENT("CKinematics::RenderWallmark", PROF_CAT(VFX));
 	VERIFY(wm);
 	VERIFY(V);
 	VERIFY2(bones, "Invalid visual. Bones already released.");
