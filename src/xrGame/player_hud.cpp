@@ -1226,7 +1226,12 @@ void player_hud::solve_hand_ik(int arm)
 	for (int i = 0; i < 3; ++i)
 		m_ik_transforms[first + i].second = false;
 
-	if (state.enabled && m_attached_items[0] && (arm == 1 || !m_attached_items[1]))
+	// With IK off nothing changes, and re-evaluating the bones would throw away
+	// the Bodycam arm solve that the weapon was just placed against.
+	if (!state.enabled)
+		return;
+
+	if (m_attached_items[0] && (arm == 1 || !m_attached_items[1]))
 	{
 		for (int i = 0; i < 4; ++i)
 			if (state.bones[i] == BI_NONE)
