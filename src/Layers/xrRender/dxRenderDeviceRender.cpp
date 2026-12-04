@@ -540,15 +540,15 @@ void dxRenderDeviceRender::End()
 		svp_frame_burst_capture(); // r__svp_frame_burst saves this frame
 #endif
 #ifdef XR_DX12_BRIDGE
-		const HRESULT hr = HW.Present(present_interval, present_flags);
-		R_CHK(hr);
+		const HRESULT present_hr = HW.Present(present_interval, present_flags);
+		R_CHK(present_hr);
 #else
-		const HRESULT hr = HW.m_pSwapChain->Present(present_interval, present_flags);
+		const HRESULT present_hr = HW.m_pSwapChain->Present(present_interval, present_flags);
 #endif
 		svp_stats_present_ms = present_timer.GetElapsed_ms_f();
 		// Occluded windows or failed Presents show nothing
 		if (record)
-			record->presented = hr == S_OK;
+			record->presented = present_hr == S_OK;
 # if defined(USE_DX11)
 		if (ps_r__gpu_timeline)
 			gpu_timeline::frame_presented();

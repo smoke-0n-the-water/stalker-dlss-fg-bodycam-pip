@@ -65,6 +65,10 @@ public:
 	bool obsolete();
 	bool equal(CPHReqComparerV* cmp_condition, CPHReqComparerV* cmp_action);
 	bool is_any(CPHReqComparerV* v);
+	// Set when the call is removed while CPHCommander::update is running. The call stays allocated
+	// until the update ends, so a script that removes its own call from inside its condition does
+	// not leave update() calling a freed action.
+	bool m_removed = false;
 #ifdef DEBUG
 const CPHAction		*action							()const{	return m_action;	}
 const CPHCondition	*condition						()const{	return m_condition;	}
@@ -80,6 +84,9 @@ class CPHCommander :
 	PHCALL_STORAGE m_calls;
 	PHCALL_STORAGE m_calls_as_add_buffer;
 	PHCALL_STORAGE m_calls_as_remove_buffer;
+	PHCALL_STORAGE m_deferred_delete;
+	u32 m_update_depth = 0;
+	void release_call(CPHCall* call);
 public:
 	~CPHCommander();
 
