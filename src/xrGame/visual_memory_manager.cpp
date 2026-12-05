@@ -423,6 +423,24 @@ u32 CVisualMemoryManager::visible_object_time_last_seen(const CObject* object) c
 	return found != m_objects->end() ? found->m_level_time : u32(-1);
 }
 
+u32 CVisualMemoryManager::memory_time(const CObject* object) const
+{
+	VISIBLES::const_iterator I = std::find(m_objects->begin(), m_objects->end(), object_id(object));
+	if (I != m_objects->end())
+		return (I->m_level_time);
+	else
+		return (0);
+}
+
+Fvector CVisualMemoryManager::memory_position(const CObject* object) const
+{
+	VISIBLES::const_iterator I = std::find(m_objects->begin(), m_objects->end(), object_id(object));
+	if (I != m_objects->end())
+		return (I->m_object_params.m_position);
+	else
+		return (Fvector().set(0.f, 0.f, 0.f));
+}
+
 bool CVisualMemoryManager::visible_right_now(const CGameObject* game_object) const
 {
 	if (!m_objects)
@@ -658,7 +676,7 @@ float CVisualMemoryManager::get_visible_value(const CGameObject* game_object, fl
 
 CNotYetVisibleObject* CVisualMemoryManager::not_yet_visible_object(const CGameObject* game_object)
 {
-	START_PROFILE("Memory Manager/visuals/not_yet_visible_object")
+	START_PROFILE("Memory Manager/visuals/not_yet_visible_object", PROF_CAT(AI))
 		NOT_YET_VISIBLES::iterator found = find_not_yet_visible_object(game_object->ID());
 		if (found == m_not_yet_visible_objects.end())
 			return 0;
@@ -1108,6 +1126,9 @@ void CVisualMemoryManager::remove_links(CObject* object)
 
 CVisibleObject* CVisualMemoryManager::visible_object(const CGameObject* game_object)
 {
+    if (!m_objects)
+        return nullptr;
+
 	if (!m_objects || !game_object)
 		return 0;
 	VISIBLES::iterator found = find_visible_object(game_object->ID());
@@ -1124,7 +1145,7 @@ IC squad_mask_type CVisualMemoryManager::mask() const
 
 void CVisualMemoryManager::update(float time_delta)
 {
-	START_PROFILE("Memory Manager/visuals/update")
+	START_PROFILE("Memory Manager/visuals/update", PROF_CAT(AI))
 		clear_delayed_objects();
 
 		if (!enabled())
@@ -1171,7 +1192,7 @@ void CVisualMemoryManager::update(float time_delta)
 			}
 		const CVisionParameters& update_parameters = current_state();
 
-		START_PROFILE("Memory Manager/visuals/update/make_invisible")
+		START_PROFILE("Memory Manager/visuals/update/make_invisible", PROF_CAT(AI))
 			{
 
 				xr_vector<CVisibleObject>::iterator I = m_objects->begin();
@@ -1182,7 +1203,7 @@ void CVisualMemoryManager::update(float time_delta)
 			}
 		STOP_PROFILE
 
-		START_PROFILE("Memory Manager/visuals/update/add_visibles")
+		START_PROFILE("Memory Manager/visuals/update/add_visibles", PROF_CAT(AI))
 			{
 
 				if (visible_value_callback_ptr)
@@ -1210,7 +1231,7 @@ void CVisualMemoryManager::update(float time_delta)
 			}
 		STOP_PROFILE
 
-		START_PROFILE("Memory Manager/visuals/update/make_not_yet_visible")
+		START_PROFILE("Memory Manager/visuals/update/make_not_yet_visible", PROF_CAT(AI))
 			{
 
 				xr_vector<CNotYetVisibleObject>::iterator I = m_not_yet_visible_objects.begin();
@@ -1221,8 +1242,7 @@ void CVisualMemoryManager::update(float time_delta)
 			}
 		STOP_PROFILE
 
-		START_PROFILE("Memory Manager/visuals/update/removing_offline")
-
+		START_PROFILE("Memory Manager/visuals/update/removing_offline", PROF_CAT(AI))
 			// verifying if object is online
 			{
 				const u32 old_size = m_objects->size();

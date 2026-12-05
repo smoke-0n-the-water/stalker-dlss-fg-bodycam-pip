@@ -411,7 +411,8 @@ void CLocatorAPI::Register(LPCSTR name, u32 vfs, u32 crc, u32 ptr, u32 size_real
 
 	// Try to register folder(s)
 	string_path temp;
-	xr_strcpy(temp, sizeof(temp), desc.name);
+	// upstream 2026.11.27: desc.name points into m_files, which another thread may erase once the lock is gone
+	xr_strcpy(temp, sizeof(temp), temp_file_name);
 	string_path path;
 	string_path folder;
 	u32 vfs_id = vfs;
@@ -603,7 +604,7 @@ void CLocatorAPI::archive::open()
 	hSrcFile = CreateFile(*path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
 	R_ASSERT(hSrcFile != INVALID_HANDLE_VALUE);
 	hSrcMap = CreateFileMapping(hSrcFile, 0, PAGE_READONLY, 0, 0, 0);
-	R_ASSERT(hSrcMap != INVALID_HANDLE_VALUE);
+	R_ASSERT(hSrcMap != NULL); // CreateFileMapping returns NULL on failure (upstream 2026.11.27)
 	size = GetFileSize(hSrcFile, 0);
 	R_ASSERT(size > 0);
 }

@@ -79,11 +79,13 @@ namespace R_dsgraph
 		ShaderElement* pSE = nullptr;
 		bool b_hud_mode = false;
 		u8 hud_role = 0;
+		float fov = 0.f;
 
         DSGraphItem(T key, float _ssa, IRenderable* obj, dxRender_Visual* vis,
-            Fmatrix* mat, ShaderElement* se, bool hud, u8 role = 0)
+            Fmatrix* mat, ShaderElement* se, bool hud,
+            IDSGraphManager::EHudVisualRole role = IDSGraphManager::hud_unknown, float custom_fov = 0.f)
             : sortKey(key), ssa(_ssa), pObject(obj), pVisual(vis),
-            pMatrix(mat), pSE(se), b_hud_mode(hud), hud_role(role) {
+            pMatrix(mat), pSE(se), b_hud_mode(hud), hud_role(role), fov(custom_fov) {
         }
 
         bool operator<(const DSGraphItem& other) const noexcept
@@ -245,6 +247,16 @@ namespace R_dsgraph
 		RenderQueueArray mapStaticPasses;
 		RenderQueueArray mapDynamicPasses;
 
+		mapDSGraphItems<float, false> mapUI3D;
+		mapDSGraphItems<float, false> mapUI3DEmissive;
+#if RENDER == R_R4
+		// Main draws DX11 material-sorted icons front to back.
+		mapDSGraphItems<float, false> mapUI3DSorted;
+#else
+		mapDSGraphItems<float, true> mapUI3DSorted;
+#endif
+		mapDSGraphItems<float, false> mapCustomFOV;
+		mapSorted<float, true, false, false, true> mapCustomFOVSorted;
 		mapDSGraphItems<float, false> mapHUD;
 		mapSorted<float, true, false, false, false> mapHUDSorted;
 
@@ -270,11 +282,13 @@ namespace R_dsgraph
 		mapDSGraphItems<float, true> mapDlssHudEffects;
 		// Reflex sight reticles drawn in the scene, copied for frame generation's mask.
 		mapDSGraphItems<float, true> mapFgReticles;
+		mapDSGraphItems<float, false> mapScopeCamAttached;
+		mapDSGraphItems<float, false> mapScopeCamAttachedSorted;
 #endif
 		template<bool free = true>
 		IC void clear_graph(RenderQueueArray& queue, u32 _priority)
 		{
-			PROF_EVENT("r_dsgraph_clear_graph");
+			PROF_EVENT("r_dsgraph_clear_graph", PROF_CAT(Rendering));
 			for (u32 iPass = 0; iPass < SHADER_PASSES_MAX; ++iPass)
 			{
 				if constexpr (free)
@@ -343,6 +357,14 @@ namespace R_dsgraph
 #endif
 			if constexpr (free)
 			{
+				mapUI3D.clear_and_free();
+				mapUI3DEmissive.clear_and_free();
+				mapUI3DSorted.clear_and_free();
+				mapCustomFOV.clear_and_free();
+				mapCustomFOVSorted.Sorted.clear_and_free();
+				mapCustomFOVSorted.Emissive.clear_and_free();
+				mapCustomFOVSorted.Distort.clear_and_free();
+				mapCustomFOVSorted.Wmark.clear_and_free();
 				mapHUD.clear_and_free();
 				mapHUDSorted.Wmark.clear_and_free();
 				mapHUDSorted.Emissive.clear_and_free();
@@ -358,6 +380,8 @@ namespace R_dsgraph
 				mapHUDNativeUi.clear_and_free();
 				mapDlssHudEffects.clear_and_free();
 				mapFgReticles.clear_and_free();
+				mapScopeCamAttached.clear_and_free();
+				mapScopeCamAttachedSorted.clear_and_free();
 				mapScopeHUD.clear_and_free();
 				mapScopeHUDSorted.clear_and_free();
 				mapScopeHUDObjective.clear_and_free();
@@ -369,6 +393,14 @@ namespace R_dsgraph
 			}
 			else
 			{
+				mapUI3D.clear();
+				mapUI3DEmissive.clear();
+				mapUI3DSorted.clear();
+				mapCustomFOV.clear();
+				mapCustomFOVSorted.Sorted.clear();
+				mapCustomFOVSorted.Emissive.clear();
+				mapCustomFOVSorted.Distort.clear();
+				mapCustomFOVSorted.Wmark.clear();
 				mapHUD.clear();
 				mapHUDSorted.Wmark.clear();
 				mapHUDSorted.Emissive.clear();
@@ -384,6 +416,8 @@ namespace R_dsgraph
 				mapHUDNativeUi.clear();
 				mapDlssHudEffects.clear();
 				mapFgReticles.clear();
+				mapScopeCamAttached.clear();
+				mapScopeCamAttachedSorted.clear();
 				mapScopeHUD.clear();
 				mapScopeHUDSorted.clear();
 				mapScopeHUDObjective.clear();

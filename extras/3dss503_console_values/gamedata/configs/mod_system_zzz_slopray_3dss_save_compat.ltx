@@ -1,0 +1,492 @@
+;Slop-Ray (v0.7.5): save and trader compatibility for G.A.M.M.A.'s 3DSS 5.03.
+;3DSS 5.03 turned its 94 dummy scope-icon sections into plain sections and dropped [p434]. Saves made
+;before the update, and G.A.M.M.A. Economy trade presets (p434, p434_x), still hold them as items, so
+;loading such a save crashed ("Can't find variable class in [ado_x]"). This puts back 3DSS 5.02's
+;definitions: each dummy inherits its scope again and keeps the dummy name 5.03's MCM skips by. 5.03's
+;icon keys stay as they are. On 3DSS 5.02 everything here equals what 3DSS already defines.
+;@[p434] creates the section only where 3DSS lacks it (5.03) and changes nothing where it exists (5.02).
+
+![marchf_x]:marchf
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![leupold_x]:leupold
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![march_f_shorty_x]:march_f_shorty
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![cortex_x]:cortex
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![razorhd_x]:razorhd
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![tac30_x]:tac30
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![gee36_x]:gee36
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![side_x]:side
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![vulcan_x]:vulcan
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![ado_x]:ado
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![specter_x]:specter
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![bravo4_x]:bravo4
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![hamr_x]:hamr
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![devo_x]:devo
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![gauss_sight_x]:gauss_sight
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![e0t2_magd_x]:e0t2_magd
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![uh1_magd_x]:uh1_magd
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![pn23_x]:pn23
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![pn23f]:pn23
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![ps320_x]:ps320
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![ps01_x]:ps01
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![pso2_x]:pso2
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![pso1m21_x]:pso1m21
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![1p59_x]:1p59
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![1p69_x]:1p69
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![1pn93_x]:1pn93
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![1pn93n2_1gs_x]:1pn93n2_1gs
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![p4x34_x]:p4x34
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![p434_x]:p434
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![po4x34_x]:po4x34
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![zf4_x]:wpn_addon_scope_zf4
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![acog_x]:acog
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![susat_x]:susat
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![trihawk_x]:trihawk
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![monstrum_x]:monstrum
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![ac11090_x]:ac11090
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![t12_x]:t12
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![bossxe_x]:bossxe
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![kp_sr2_x]:kp_sr2
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![okp77_x]:okp
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![ekp8_18_x]:ekp8_18
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![point_aimpro_x]:point_aimpro
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![compm4s_x]:compm4s
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![0kp2_x]:0kp2
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![uh2_x]:uh2
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![lco1_x]:lco1
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![mepro_x]:mepro
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![he510_x]:he510
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![exps3_x]:exps3
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![e0t2_x]:e0t2
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![eot_x]:eot
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![ac10632_x]:ac10632
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![romeo8_x]:romeo8
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![hco_x]:hco
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![kemper_x]:kemper
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![p1x42_x]:p1x42
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![1p87_x]:1p87
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![rakurs_x]:rakurs
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![c-more_x]:c-more
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![romeo4_x]:romeo4
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![deltapoint_x]:deltapoint
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![d0cter_x]:d0cter
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![pk6_x]:pk6
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![rmr_x]:rmr
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![aim_acro_x]:aim_acro
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![aimpoint_x]:aimpoint
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![aim_low_x]:aim_low
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![pu_x]:wpn_addon_scope_pu
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![pgo7gs_x]:pgo7gs
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![1p29_x]:1p29
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![1p78gs_x]:1p78gs
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![pka_x]:pka
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![kobra_x]:kobra
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![ekp8_02_x]:ekp8_02
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![okp_x]:okp
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![1p63_x]:1p63
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![1p76_x]:1p76
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![echo1_x]:echo1
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![c79_x]:c79
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![skeet_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![cant_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![laz_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![aim_t2_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![drs_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![407_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![507_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![509_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![dppro_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![atacr_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![atacr_voodoo_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![aim_t2_magd_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![e0t2_magd_unity_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![uh1_magd_unity_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+![uh1_voodoo_x]:skeet
+inv_name        = st_addon_scope_dummy
+inv_name_short  = st_addon_scope_dummy
+description     = st_addon_scope_dummy_descr
+
+;3DSS 5.02's [p434], unchanged
+@[p434]:addon
+visual				                                = dynamics\weapons\wpn_addon_world_models\wpn_case_weapon_small_world.ogf
+cost                		                        = 7000
+inv_name        		                            = st_addon_scope_po4x34
+inv_name_short  		                            = st_addon_scope_po4x34
+description    			                            = st_addon_scope_po4x34_descr
+inv_weight        		                            = 0.5
+icons_texture                                       = ui\ui_icon_new_scopes_eft
+inv_grid_width     = 2
+inv_grid_height    = 1
+inv_grid_x         = 0
+inv_grid_y         = 3
+repair_type                                         = scope

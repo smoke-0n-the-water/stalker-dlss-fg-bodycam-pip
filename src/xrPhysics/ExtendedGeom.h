@@ -110,6 +110,7 @@ public:
 };
 
 class CGameObject;
+class Iscript_attachment;
 
 struct dxGeomUserData
 {
@@ -119,6 +120,7 @@ struct dxGeomUserData
 	CPHObject* ph_object;
 	IPhysicsShellHolder* ph_ref_object;
 	u16 ph_ref_object_id;
+	Iscript_attachment* ph_ref_attachment;
 	u16 material;
 	u16 tri_material;
 	ContactCallbackFun* callback;
@@ -209,6 +211,7 @@ IC void dGeomCreateUserData(dxGeom* geom)
 	(dGeomGetUserData(geom))->object_callbacks = NULL;
 	(dGeomGetUserData(geom))->ph_ref_object = NULL;
 	(dGeomGetUserData(geom))->ph_ref_object_id = u16(-1);
+	(dGeomGetUserData(geom))->ph_ref_attachment = NULL;
 	(dGeomGetUserData(geom))->element_position = u16(-1);
 	(dGeomGetUserData(geom))->bone_id = u16(-1);
 	(dGeomGetUserData(geom))->callback_data = NULL;
@@ -253,6 +256,11 @@ IC void dGeomUserDataSetPhysicsRefObject(dxGeom* geom, IPhysicsShellHolder* phRe
 	dxGeomUserData* data = dGeomGetUserData(geom);
 	data->ph_ref_object = phRefObject;
 	data->ph_ref_object_id = phRefObject ? phRefObject->ObjectID() : u16(-1);
+}
+
+IC void dGeomUserDataSetPhysicsRefAttachment(dxGeom* geom, Iscript_attachment* phRefAttachment)
+{
+	(dGeomGetUserData(geom))->ph_ref_attachment = phRefAttachment;
 }
 
 IC void dGeomUserDataSetContactCallback(dxGeom* geom, ContactCallbackFun* callback)

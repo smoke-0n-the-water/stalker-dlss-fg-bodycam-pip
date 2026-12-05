@@ -38,11 +38,12 @@ void CHudItem::BodycamDriveSprintEntry(float progress, Bodycam::SprintEntryDrive
 		g_player_hud->BodycamScrubOneShot(progress);
 		// The item ends one-shots by time; keep the end ahead while held.
 		constexpr u32 kHeldClipEndMarginMs = 1000;
-		m_dwMotionEndTm = Device.dwTimeGlobal + kHeldClipEndMarginMs;
+		// motion time runs at m_fCurrentMotionSpeed per second (upstream 11.27 float motion timing)
+		m_fCurrentMotionEnd = m_fCurrentMotionTime + float(kHeldClipEndMarginMs) / 1000.f * m_fCurrentMotionSpeed;
 		return;
 	}
 	const float remaining = g_player_hud->BodycamReleaseOneShot();
-	m_dwMotionEndTm = Device.dwTimeGlobal + (drive == Bodycam::SprintEntryDrive::Finish ? u32(remaining * 1000.f) : 0);
+	m_fCurrentMotionEnd = m_fCurrentMotionTime + (drive == Bodycam::SprintEntryDrive::Finish ? remaining * m_fCurrentMotionSpeed : 0.f);
 	m_bodycam_entry_clip = false;
 }
 

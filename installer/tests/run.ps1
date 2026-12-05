@@ -653,6 +653,13 @@ $scenarios['S35_preflight_warnings'] = {
     W "$r\GAMMA\mods\189- Beef's NVG - theRealBeef\gamedata\shaders\r3\nightvision_gen_1.ps" 'beef'
     W "$r\GAMMA\mods\410- 3DSS for GAMMA\gamedata\shaders\r3\scope_common.h" '3dss scope'
     W "$r\Anomaly\gamedata\shaders\r3\scope_old.ps" 'loose'
+    W "$r\Anomaly\bin\ReShade.ini" 'reshade ini'
+    W "$r\Anomaly\bin\reshade-shaders\Shaders\Bloom.fx" 'reshade fx'
+    # a real ReShade dll (its version info is what the installer reads), from G.A.M.M.A.'s own patches when
+    # this PC has them; as d3d11.dll so it does not meet the pack's OptiScaler dxgi.dll
+    $rsReal ="C:\Program Files (x86)\GOG Galaxy\Games\S.T.A.L.K.E.R. GAMMA\GAMMA\.Grok's Modpack Installer\G.A.M.M.A\modpack_patches\bin\dxgi.dll"
+    $rsHave = Test-Path -LiteralPath $rsReal
+    if ($rsHave) { Copy-Item -LiteralPath $rsReal -Destination "$r\Anomaly\bin\d3d11.dll" }
     foreach ($m in 'Old PiP Mod', 'Real_NVGs_TEST', "189- Beef's NVG - theRealBeef") { Add-ModLine $s "+$m" }
     $pre = Snap $r
     $c = Install $s
@@ -666,6 +673,12 @@ $scenarios['S35_preflight_warnings'] = {
     $ml = ML $s
     Check ($ml -contains '+Old PiP Mod' -and $ml -contains '+Real_NVGs_TEST') "warned mods stay ticked"
     Check ((T "$r\Anomaly\gamedata\shaders\r3\scope_old.ps") -eq 'loose') "loose file left where it is"
+    Check ($o -notmatch 'ReShade\.ini|reshade-shaders') "ReShade's ini and shaders alone (inert without its dll) are not warned about"
+    if ($rsHave) {
+        Check ($o -match 'Anomaly\\bin\\d3d11\.dll is ReShade 5\.7') "warns about a ReShade dll, named with its version"
+        Check (Test-Path -LiteralPath "$r\Anomaly\bin\d3d11.dll") "the ReShade dll is left where it is"
+    } else { Write-Host "  (skipped: no real ReShade dll on this PC for the dll check)" }
+    Check ((T "$r\Anomaly\bin\ReShade.ini") -eq 'reshade ini' -and (Test-Path -LiteralPath "$r\Anomaly\bin\reshade-shaders")) "ReShade files left where they are"
 }
 
 $scenarios['S36_optiscaler_version'] = {
@@ -674,6 +687,7 @@ $scenarios['S36_optiscaler_version'] = {
     $bin = "$($s.Root)\Anomaly\bin"
     $c = Install $s
     Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler dll') "default = 0.1.35 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ($script:lastOut -notmatch 'ReShade') "no ReShade warning without ReShade files"
     Check (-not (Test-Path -LiteralPath "$bin\F5 0.1.38")) "the version folder itself is not copied into bin"
     $c = Install $s @('-OptiScaler', '0.1.38')
     Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler 0138') "re-run with 0.1.38 swaps dxgi.dll (got $c)"; Show-OnFail ($c -eq 0)
@@ -1510,6 +1524,13 @@ $scenarios['S62_zoomfix_broken_3dss'] = {
     Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     Check ((ML $s) -notcontains "+$zoomAddon") "3DSS without the script: add-on unticked"
     Check ($script:lastOut -match '3DSS zoom fix \(your 3DSS zoom script is not broken\)') "says why it was skipped"
+    # GAMMA's 3DSS 5.03 ships 4.17's broken script again: 5.x zooms its own way, so still no add-on
+    W "$tdss\$zoomRel" "local a = 1`r`n/*`r`ndemo`r`n*/`r`n"
+    W "$tdss\gamedata\scripts\z_3dss_reflex_lens_control.script" '-- 3DSS 5.x'
+    $c = Install $s
+    Check ($c -eq 0) "5.03 run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -notcontains "+$zoomAddon") "3DSS 5.03 with the broken script: add-on stays off"
+    Check ($script:lastOut -match '3DSS zoom fix \(3DSS 5.x does not use it\)') "says why (5.x)"
     $c = Uninstall $s
     $s = New-Scenario 'S62b_own_zoomfix_kept'
     $own = '3DSS ZoomCalc Syntax Fix - Walter'

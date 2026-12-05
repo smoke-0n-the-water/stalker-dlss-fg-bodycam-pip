@@ -16,6 +16,7 @@
 #include "r4_shader_warmup.h" // pip/3DSS scope shaders compiled ahead while the level loads
 
 #include "../xrRenderDX10/3DFluid/dx103DFluidManager.h"
+#include "../xrRenderDX10/dx10GpuTimeline.h"
 #include "../xrRender/ShaderResourceTraits.h"
 
 #include "../../xrCore/profiler.h"
@@ -588,6 +589,7 @@ void CRender::destroy()
 	xr_delete(TargetMain); // pip delete by owner, Target may still point at the SVP after an aborted pass
 	Target = nullptr;
 	xr_delete(TargetSVP); // pip: only non-null if an SVP pass ran
+	gpu_timeline::destroy();
 	PSLibrary.OnDestroy();
 	Device.seqFrame.Remove(this);
 	Device.ModelDefferClear = nullptr;
@@ -636,7 +638,7 @@ void CRender::reset_end()
 
 void CRender::OnFrame()
 {
-	PROF_EVENT("CRender::OnFrame()");
+	PROF_EVENT("CRender::OnFrame()", PROF_CAT(Rendering));
 	
 	Models->DeleteQueue();
 
@@ -729,7 +731,7 @@ IRenderVisual* CRender::model_CreateParticles(LPCSTR name)
 void CRender::models_Prefetch() { Models->Prefetch(); }
 void CRender::models_PrefetchOne(LPCSTR name, bool assert) { Models->Prefetch_One(name, assert); }
 void CRender::models_Clear(BOOL b_complete) { Models->ClearPool(b_complete); }
-bool CRender::models_Exists(LPCSTR name) { return Models->Exists(name); }
+bool CRender::models_Exists(LPCSTR name, bool no_prefetch) { return Models->Exists(name, no_prefetch); }
 
 ref_shader CRender::getShader(int id)
 {
@@ -938,6 +940,11 @@ CRender::~CRender()
 
 #include "../../xrEngine/GameFont.h"
 
+#if XRCORE_PROFILER == PROFILER_OPTICK
+// Render counters at the last profiler tag, copied again after the stats screen zeroes them
+CRender::_stats g_prof_stats_tagged = {};
+#endif
+
 void CRender::Statistics(CGameFont* _F)
 {
 	CGameFont& F = *_F;
@@ -980,6 +987,9 @@ void CRender::Statistics(CGameFont* _F)
 	stats.ic_culled = 0;
 #ifdef DEBUG
 	HOM.stats	();
+#endif
+#if XRCORE_PROFILER == PROFILER_OPTICK
+	g_prof_stats_tagged = stats;
 #endif
 }
 

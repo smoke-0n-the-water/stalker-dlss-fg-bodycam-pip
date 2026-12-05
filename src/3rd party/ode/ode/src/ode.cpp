@@ -27,6 +27,7 @@
 // this source file is mostly concerned with the data structures, not the
 // numerics.
 
+#include <limits>
 #include "objects.h"
 #include <ode/ode.h>
 #include "joint.h"
@@ -50,7 +51,10 @@ dxAutoDisable dxWorld::adis = {REAL(0.001)*REAL(0.001), REAL(0.001)*REAL(0.001),
 
 int dxWorld::adis_flag=0;			// auto-disable flag for new bodies
 dxQuickStepParameters dxWorld:: qs={20,REAL(1.1)};
-dxContactParameters dxWorld::contactp={dInfinity,0.001f};
+// Constant initialized: dInfinity (HUGE_VALF) made this a startup write, and with nothing in X-Ray calling
+// dWorldCreate or the dWorldSetContact* setters, LTCG placed the variable in read-only data while keeping that
+// write: an access violation before the log opened (v0.75 build da10ea885, 2026-12-02).
+dxContactParameters dxWorld::contactp={std::numeric_limits<dReal>::infinity(),0.001f};
 
 
 

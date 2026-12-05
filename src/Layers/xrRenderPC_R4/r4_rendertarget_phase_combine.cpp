@@ -71,6 +71,7 @@ void CRenderTarget::DoAsyncScreenshot()
 	//	TODO: fox that later
 	if (RImplementation.m_bMakeAsyncSS)
 	{
+		PIX_EVENT(async_screenshot);
 		HRESULT hr;
 
 		//	HACK: unbind RT. CopyResourcess needs src and targetr to be unbound.
@@ -248,7 +249,8 @@ void CRenderTarget::phase_combine()
 	{
 		if (ps_r_ssao > 0)
 		{
-			PROF_EVENT("PHASE_AMBIENT_OCCLUSION");
+			PROF_EVENT("PHASE_AMBIENT_OCCLUSION", PROF_CAT(Rendering));
+			PIX_EVENT(phase_hdao);
 			phase_hdao();
 		}
 	}
@@ -256,11 +258,15 @@ void CRenderTarget::phase_combine()
 	{
 		if (RImplementation.o.ssao_opt_data)
 		{
+			PIX_EVENT(phase_downsamp);
 			phase_downsamp();
 			//phase_ssao();
 		}
 		else if (RImplementation.o.ssao_blur_on)
+		{
+			PIX_EVENT(phase_ssao);
 			phase_ssao();
+		}
 	}
 
 	// Save previus and current matrices
@@ -288,9 +294,12 @@ void CRenderTarget::phase_combine()
 		if (Device.true_pip_on || !Device.m_SecondViewport.IsSVPFrame())
 		{
 			// Clear RT
-			FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-			HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
-			HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
+			{
+				PIX_EVENT(combine_clear_ssfx);
+				FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+				HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
+				HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
+			}
 
 			if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0)
 			{
@@ -302,6 +311,7 @@ void CRenderTarget::phase_combine()
 
 			if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
 			{
+				PIX_EVENT(phase_ssfx_il);
 				ssfx_PrevPos_Requiered = true;
 				tm_beg(svp_stats::SEC_C_IL);
 				phase_ssfx_il(); // [SSFX] - New IL Phase
@@ -318,12 +328,14 @@ void CRenderTarget::phase_combine()
 	// low/hi RTs
 	if (!RImplementation.o.dx10_msaa)
 	{
+		PIX_EVENT(combine_clear_generic);
 		HW.pContext->ClearRenderTargetView(rt_Generic_0->pRT, ColorRGBA);
 		HW.pContext->ClearRenderTargetView(rt_Generic_1->pRT, ColorRGBA);
 		u_setrt(rt_Generic_0, rt_Generic_1, rt_Heat, u_SceneDepth());	//--DSR-- HeatVision
 	}
 	else
 	{
+		PIX_EVENT(combine_clear_generic_msaa);
 		HW.pContext->ClearRenderTargetView(rt_Generic_0_r->pRT, ColorRGBA);
 		HW.pContext->ClearRenderTargetView(rt_Generic_1_r->pRT, ColorRGBA);
 		u_setrt(rt_Generic_0_r, rt_Generic_1_r, rt_Heat, RImplementation.Target->rt_MSAADepth->pZRT);	//--DSR-- HeatVision
@@ -337,6 +349,7 @@ void CRenderTarget::phase_combine()
 	// draw skybox
 	if (1)
 	{
+		PIX_EVENT(combine_sky);
 		//	Moved to shader!
 		//RCache.set_ColorWriteEnable					();
 		//	Moved to shader!
@@ -633,10 +646,16 @@ void CRenderTarget::phase_combine()
 		svp_copy_end(SVP_CP_SCENE);
 
 		// Water SSR Blur
-		phase_ssfx_water_blur();
+		{
+			PIX_EVENT(phase_ssfx_water_blur);
+			phase_ssfx_water_blur();
+		}
 
 		// Water waves
-		phase_ssfx_water_waves();
+		{
+			PIX_EVENT(phase_ssfx_water_waves);
+			phase_ssfx_water_waves();
+		}
 	}
 
 	if (!RImplementation.o.dx10_msaa)
@@ -660,7 +679,10 @@ void CRenderTarget::phase_combine()
 	{
 		if (RImplementation.o.ssfx_rain)
 		{
-			phase_ssfx_rain(); // Render a small color buffer to do the refraction and more
+			{
+				PIX_EVENT(phase_ssfx_rain);
+				phase_ssfx_rain(); // Render a small color buffer to do the refraction and more
+			}
 
 			if (!RImplementation.o.dx10_msaa)
 				u_setrt(rt_Generic_0, 0, rt_ssfx_motion_vectors, u_SceneDepth());
@@ -752,6 +774,7 @@ void CRenderTarget::phase_combine()
 
 	if (RImplementation.o.dx10_msaa)
 	{
+		PIX_EVENT(resolve_msaa);
 		// we need to resolve rt_Generic_1 into rt_Generic_1_r
 		HW.pContext->ResolveSubresource(rt_Generic_1->pTexture->surface_get(), 0,
 		                                rt_Generic_1_r->pTexture->surface_get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM);
@@ -939,6 +962,7 @@ void CRenderTarget::phase_combine()
 	}
 	else
 	{
+		PIX_EVENT(phase_pp_bloom);
 		phase_pp_bloom();
 	}
 	
@@ -970,9 +994,13 @@ void CRenderTarget::phase_combine()
 	// display-resolution postprocess instead (phase_dlss_postprocess)
 	if(ps_r2_mask_control.x > 0 && !dlss::Configured() && !svp_pass_now)
 	{
-		phase_gasmask_dudv();
+		{
+			PIX_EVENT(phase_gasmask_dudv);
+			phase_gasmask_dudv();
+		}
 		if (ps_r2_drops_control.x > 0)
 		{
+			PIX_EVENT(phase_gasmask_drops);
 			phase_gasmask_drops();
 		}
 	}
@@ -986,20 +1014,24 @@ void CRenderTarget::phase_combine()
 
 	//--DSR-- HeatVision_start
 	if (ps_r2_heatvision > 0 && !dlss::Configured() && !svp_pass_now)
+	{
+		PIX_EVENT(phase_heatvision);
 		phase_heatvision();
+	}
 	//--DSR-- HeatVision_end
 
 	// pip the physical scope renders the sight when the true-PiP SVP is live, the 2D shader-scope
 	// overlay (crookr fakescope) would paint its own floating reticle over the rigid image
 	if (scope_fake_enabled && !dlss::Configured() && !(Device.true_pip_on && Device.m_SecondViewport.IsSVPActive()))
 	{
+		PIX_EVENT(phase_fakescope);
 		phase_fakescope(); //crookr
 	}
 
     //SMAA
 	if (ps_smaa_quality && !postAfterUpscale && !dlss::Active() && !svp_dlss_skip_aa) // pip skip on the DLSS SVP pass (eval reconstructs)
 	{
-        //PIX_EVENT(SMAA);
+        PIX_EVENT(SMAA);
         phase_smaa();
         RCache.set_Stencil(FALSE);
     }
@@ -1174,10 +1206,12 @@ void CRenderTarget::phase_combine()
 	if (RImplementation.o.dx11_hdr10) {
 		// TODO: we should be able to avoid a copy if both are enabled
 		if (ps_r4_hdr10_bloom_on) {
+			PIX_EVENT(phase_hdr10_bloom);
 			HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), rt_Color->pTexture->surface_get());
 			phase_hdr10_bloom(); // samples from rt_Generic_0, writes to rt_Color
 		}
 		if (ps_r4_hdr10_flare_on) {
+			PIX_EVENT(phase_hdr10_lens_flare);
 			HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), rt_Color->pTexture->surface_get());
 			phase_hdr10_lens_flare(); // samples from rt_Generic_0, writes to rt_Color
 		}

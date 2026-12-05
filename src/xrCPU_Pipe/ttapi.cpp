@@ -2,6 +2,8 @@
 #include "../xrCore/job_system.h"
 #pragma hdrstop
 
+#include "../xrCore/profiler.h"
+
 struct TTAPI_WORKER_PARAMS
 {
     LPPTTAPI_WORKER_FUNC function = nullptr;

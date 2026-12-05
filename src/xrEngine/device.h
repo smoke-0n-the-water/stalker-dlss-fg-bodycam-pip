@@ -23,6 +23,14 @@
 #define VIEWPORT_NEAR  Device.ViewportNear //0.2f
 #define R_VIEWPORT_NEAR 0.005f
 
+// Shared projection volume for 3D UI icons. X/Y placement and model fitting
+// use the same height, so the value defines a coordinate system rather than
+// the final on-screen size.
+constexpr float UI_3D_ICON_ORTHO_HEIGHT = 2.f;
+constexpr float UI_3D_ICON_NEAR_PLANE = 0.01f;
+constexpr float UI_3D_ICON_FAR_PLANE = 100.f;
+constexpr float UI_3D_ICON_DISTANCE = 10.f;
+
 #define DEVICE_RESET_PRECACHE_FRAME_COUNT 10
 
 // demonized: toggle bone optimization
@@ -95,6 +103,10 @@ public:
 	Fmatrix mFullTransform;
 	Fmatrix mFullTransformHud;
 	Fmatrix mFullTransformCam;
+	Fmatrix mProjectCamAttached;
+	Fmatrix mProject3DIcons;
+	Fmatrix mFullTransformCamAttached;
+	Fmatrix mFullTransform3DIcons;
 
 	Fmatrix mView_prev;
 	Fmatrix mViewHud_prev;
@@ -259,6 +271,25 @@ public:
 
 	bool isRendering;
 
+	// CPU stamps of one frame for the perf hub, written only while frame_record_on
+	// Each field has one writer, and the hub reads them after the join
+	struct FrameRecord
+	{
+		enum { task_pre_render, task_parallel_render, task_bones, task_game, task_count };
+
+		u32 frame;
+		u64 start;
+		u64 cap[2];
+		u64 present[2];
+		u64 join[2];
+		u64 task[task_count][2];
+		// Ticks the render thread spun on GPU readbacks, none block in this renderer
+		u64 wait;
+		bool presented;
+	};
+	FrameRecord frame_record;
+	bool frame_record_on;
+
 	// LuaGC
 	int LuaGCCount;
 	bool LuaGCDone;
@@ -325,6 +356,7 @@ public:
 		b_hide_cursor = FALSE;
 		Timer.Start();
 		m_bNearer = FALSE;
+		frame_record_on = false;
 		
 		m_SecondViewport.SetSVPActive(false);
 		m_SecondViewport.SetSVPFrameDelay(2);
@@ -456,6 +488,10 @@ public:
 		return m;
 	}
 
+	Fmatrix& cam_to_world(Fmatrix& m)
+	{
+		return hud_to_world(m, mProjectCamAttached);
+	}
 	Fvector& world_to_hud(Fvector& v, const Fmatrix& p)
 	{
 		mInvView.transform_tiny(v);

@@ -103,7 +103,7 @@ void HUD_SOUND_ITEM::PlaySound(HUD_SOUND_ITEM& hud_snd,
 							   float frequency,
 							   float delay_mult)
 {
-	PROF_EVENT("HUD_SOUND_ITEM::PlaySound");
+	PROF_EVENT("HUD_SOUND_ITEM::PlaySound", PROF_CAT(Audio));
 	if (hud_snd.sounds.empty()) return;
 
 	hud_snd.m_activeSnd = NULL;
@@ -335,7 +335,7 @@ void HUD_SOUND_COLLECTION_LAYERED::PlaySound(LPCSTR alias, const Fvector& positi
                                              bool hud_mode, bool looped, u8 index, float volume_mult, float frequency,
                                              float delay_mult)
 {
-	PROF_EVENT("HUD_SOUND_COLLECTION_LAYERED::PlaySound");
+	PROF_EVENT("HUD_SOUND_COLLECTION_LAYERED::PlaySound", PROF_CAT(Audio));
 	LPCSTR alias_to_play = alias;
 	xr_string new_alias; // outlives the override block below; alias_to_play can point into it
 	::luabind::functor<::luabind::object> funct;

@@ -16,6 +16,14 @@ public:
 	};
 
 	R_dsgraph::DynamicSceneRgraph RGraph;
+	xr_list<Fmatrix> owned_transforms;
+	xr_vector<IRenderable*> renderable_ui;
+	virtual void add_RenderableUI(IRenderable* object) override
+	{
+		if (i_mask[fl_normal]) renderable_ui.push_back(object);
+	}
+	void r_dsgraph_render_ui();
+	void r_dsgraph_render_ui_3d();
 	u32										i_options;		// input:	culling options
 	u32										i_doptions;
 	Fvector									i_vBase;		// input:	"view" point
@@ -103,12 +111,12 @@ public:
 	}
 	IC void r_dsgraph_render_static(u32 _priority, bool _clear = true)
 	{
-		PROF_EVENT("r_dsgraph_render_static");
+		PROF_EVENT("r_dsgraph_render_static", PROF_CAT(Rendering));
 		r_dsgraph_render_graph(RGraph.mapStaticPasses, _priority, _clear);
 	};
 	IC void	r_dsgraph_render_dynamic(u32 _priority, bool _clear = true)
 	{
-		PROF_EVENT("r_dsgraph_render_dynamic");
+		PROF_EVENT("r_dsgraph_render_dynamic", PROF_CAT(Rendering));
 		r_dsgraph_render_graph(RGraph.mapDynamicPasses, _priority, _clear, false);
 	};
 
@@ -195,6 +203,8 @@ public:
 	{
 		xrSRWLockGuard guard(&S_LC, false);
 		RGraph.clear();
+		renderable_ui.clear();
+		owned_transforms.clear();
 		if (m_sector_frustums.size())
 		{
 			for (auto& pair : m_sector_frustums)

@@ -27,6 +27,8 @@ public:
 	string2048 ls_tip;
 private:
 	FactoryPtr<IApplicationRender> m_pRender;
+	string_path m_loading_logo_level{};
+	string_path m_loading_logo{};
 
 	int max_load_stage;
 	bool m_levels_scanned;
@@ -57,6 +59,7 @@ public:
 
 	// Loading
 	void LoadBegin();
+	void LoadScreenSetLevelLogo(LPCSTR level_name);
 	void LoadEnd();
 	void LoadTitleInt(LPCSTR str1, LPCSTR str2, LPCSTR str3);
 	void LoadStage();
@@ -84,6 +87,7 @@ ENGINE_API bool IsLoadDiagnosticsEnabled();
 // The filtered settings tree is required only by multiplayer integrity checks.
 // Build it lazily so single-player startup does not parse system.ltx twice.
 ENGINE_API void EnsureSettingsAuth();
+extern ENGINE_API int psLoadingScreenEarly;
 
 //Discord
 struct rpc_info

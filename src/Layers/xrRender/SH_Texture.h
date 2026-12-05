@@ -143,6 +143,8 @@ public: //	Public class members (must be encapsulated furthur)
     // computed in surface_set(). Independent of flags.MemoryUsage (a legacy 27-bit estimate from
     // the file's on-disk size that overcounts); 0 for non-2D resources (video/seq/gif surfaces).
     u64 TrueBytes = 0;
+    // Set by owners that copy the surface instead of applying it, eviction skips these
+    bool bNoEvict = false;
 
 	xr_delegate<void(u32)> bind;
 

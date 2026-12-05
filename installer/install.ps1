@@ -1,5 +1,5 @@
 # ===========================================================================
-#  1-click installer: GAMMA v0.7.4-dev (DX12 + frame gen + bodycam + PiP
+#  1-click installer: GAMMA v0.7.6-dev (DX12 + frame gen + bodycam + PiP
 #  scopes + DLSS/FSR)
 #
 #  PLAIN TEXT SCRIPT. Read it in Notepad first if you like. It:
@@ -49,7 +49,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $pack = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module "$pack\SlopRay.psm1" -Force -DisableNameChecking
-$PackVersion = 'v0.7.4-dev'
+$PackVersion = 'v0.7.6-dev'
 $OptiDefault = '0.1.35'      # the F5 version in STEP 6 itself; others are "STEP 6\F5 <version>"
 $fail = 0
 $todo = New-Object System.Collections.Generic.List[string]
@@ -538,11 +538,14 @@ else {
     }
     # GAMMA's 3DSS 4.x ships zzz_mspizza_Godis_ZoomCalc.script with a C-style /* */ comment: Lua cannot
     # parse it ("Failed to load script") and the scope zoom control never runs. The add-on is the repaired
-    # file (plus alt sights left alone, else zoom 0 blacked out the main scope). Only while the copy MO2
-    # uses is still broken: 3DSS 5.x has no such script, and adding ours there would revive zoom control.
+    # file (plus alt sights left alone, else zoom 0 blacked out the main scope). Only on 3DSS 4.x while the
+    # copy MO2 uses is still broken: 3DSS 5.x zooms its own way, and adding ours there would revive the old
+    # zoom control. 5.02 has no such script; GAMMA's 5.03 ships 4.17's broken copy again (it just fails to
+    # load). z_3dss_reflex_lens_control.script is in 5.02 and 5.03, not in 4.x.
     $zoomRel = 'gamedata\scripts\zzz_mspizza_Godis_ZoomCalc.script'
     $zoomWinner = Get-WinningMod $zoomRel
-    $zoomBroken = [bool]($zoomWinner -and (Select-String -LiteralPath "$modsDir\$zoomWinner\$zoomRel" -Pattern '/*' -SimpleMatch -Quiet))
+    $tdss5 = Is-EnabledByFile 'gamedata\scripts\z_3dss_reflex_lens_control.script'
+    $zoomBroken = [bool]($zoomWinner -and -not $tdss5 -and (Select-String -LiteralPath "$modsDir\$zoomWinner\$zoomRel" -Pattern '/*' -SimpleMatch -Quiet))
     foreach ($k in $addons.Keys) { $packNames[$k] = $true }
     $s3 = Step-Dir 'STEP 3'
     $glossyKey = "Add-on - Glossy Puddles Overhaul users"
@@ -568,6 +571,7 @@ else {
             $why = if ($k -like '*stock Atmospherics*') { '(Atmospherics RC7 in use)' }
                    elseif ($k -like '*Silencer Overheat*' -and $silencer) { '(only for Atmospherics RC8.1 / RC8.2)' }
                    elseif ($k -like '*Wearable Devices*' -and $wearable) { '(only for Atmospherics RC8.1 / RC8.2)' }
+                   elseif ($k -eq 'Add-on - 3DSS zoom fix' -and $tdss5) { '(3DSS 5.x does not use it)' }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix') { '(your 3DSS zoom script is not broken)' }
                    else { "(you don't use that mod)" }
             Say "  skipped $k $why"
@@ -748,6 +752,17 @@ if ($modlist) {
             $preflight.Add("'$a' and '$b' both define the Model Drop sections (items_model_drop_physc_mre / _newfddaanim): the game stops at start with a DLTX duplicate. Untick one of them.")
         }
     }
+}
+# ReShade in Anomaly\bin (The Father Of Lies, v0.7.4: a ReShade that was not removed properly broke the
+# game until its files were deleted). Only a dll the DX11/DX12 game loads matters: G.A.M.M.A. itself ships
+# ReShade 5.7 as dxgi.dll (plus d3d9.dll, ReShade.ini and presets, inert without the dll), so this is a
+# pointer for when something breaks, not a fault. The dll names itself in its version info. Nothing is deleted.
+foreach ($dll in 'dxgi.dll', 'd3d11.dll', 'd3d12.dll') {
+    $p = "$anomaly\bin\$dll"
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+    $vi = (Get-Item -LiteralPath $p).VersionInfo
+    if ("$($vi.ProductName) $($vi.FileDescription) $($vi.OriginalFilename)" -notmatch 'ReShade') { continue }
+    $preflight.Add("Anomaly\bin\$dll is ReShade $($vi.FileVersion) (G.A.M.M.A. ships one). If the game crashes at start or the picture looks broken, move ReShade's $dll out of Anomaly\bin first: an old or half-removed ReShade is a known cause.")
 }
 if ($loose.Count) {
     $preflight.Add("$($loose.Count) loose shader file(s) in Anomaly\gamedata\shaders (e.g. $($loose[0].Name)), left by an old bodycam/PiP install. MO2 shows them as 'unmanaged' and they win over the pack: move them out of the Anomaly folder if you get shader errors.")

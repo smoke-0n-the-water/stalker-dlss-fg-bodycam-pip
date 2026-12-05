@@ -58,7 +58,7 @@ void CTextureDescrMngr::LoadTHMThread(void* args)
 
 void CTextureDescrMngr::LoadTHM(LPCSTR initial, map_TD& s_texture_details, map_CS& s_detail_scalers, xrSRWLock& s_lock)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 
 	FS_FileSet flist;
 	FS.file_list(flist, initial, FS_ListFiles, "*.thm");
@@ -68,11 +68,19 @@ void CTextureDescrMngr::LoadTHM(LPCSTR initial, map_TD& s_texture_details, map_C
 
 	for (const FS_File& fs_iter : flist)
 	{
-		FS.update_path(fn, initial, fs_iter.name.c_str());
-		IReader* F = FS.r_open(fn);
 		xr_strcpy(fn, fs_iter.name.c_str());
 		fix_texture_thm_name(fn);
+		// keeps the first entry, so an ltx wins over its thm
+		{
+			// shared: the other THM thread inserts into this map
+			xrSRWLockGuard guard(s_lock, true);
+			if (s_texture_details.find(fn) != s_texture_details.end())
+				continue;
+		}
 
+		string_path path;
+		FS.update_path(path, initial, fs_iter.name.c_str());
+		IReader* F = FS.r_open(path);
 		R_ASSERT(F->find_chunk(THM_CHUNK_TYPE));
 		F->r_u32();
 		tp.Clear();
@@ -132,7 +140,7 @@ void CTextureDescrMngr::LoadTHM(LPCSTR initial, map_TD& s_texture_details, map_C
 
 void CTextureDescrMngr::LoadLTX(LPCSTR initial, map_TD& s_texture_details)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 
 	FS_FileSet flist;
 	FS.file_list(flist, initial, FS_ListFiles, "*.ltx");
@@ -141,8 +149,6 @@ void CTextureDescrMngr::LoadLTX(LPCSTR initial, map_TD& s_texture_details)
 		string_path name;
 		xr_strcpy(name, file.name.c_str());
 		fix_texture_thm_name(name);
-		if (s_texture_details.find(name) != s_texture_details.end())
-			continue;
 
 		string_path path;
 		FS.update_path(path, initial, file.name.c_str());
@@ -174,6 +180,8 @@ void CTextureDescrMngr::LoadLTX(LPCSTR initial, map_TD& s_texture_details)
 		}
 
 		texture_desc& desc = s_texture_details[name];
+		if (desc.m_spec)
+			xr_delete(desc.m_spec);
 		desc.m_spec = xr_new<texture_spec>();
 		desc.m_spec->m_material = ini.line_exist("texture", "material") ? ini.r_float("texture", "material") : 1.0f;
 		desc.m_spec->m_bump_name = bump_name;
@@ -183,6 +191,10 @@ void CTextureDescrMngr::LoadLTX(LPCSTR initial, map_TD& s_texture_details)
 
 void CTextureDescrMngr::Load()
 {
+	// LTX first: LoadTHM keeps the first entry, so an ltx wins over its thm (upstream be7c687a4)
+	LoadLTX("$game_textures$", m_texture_details);
+	LoadLTX("$level$", m_texture_details);
+
 	TH_LoadTHM* gtex = new TH_LoadTHM({"$game_textures$", m_texture_details, m_detail_scalers, m_texture_details_lock});
 	TH_LoadTHM* lvl = new TH_LoadTHM({"$level$", m_texture_details, m_detail_scalers, m_texture_details_lock});
 
@@ -200,9 +212,6 @@ void CTextureDescrMngr::Load()
 
 	delete gtex;
 	delete lvl;
-
-	LoadLTX("$game_textures$", m_texture_details);
-	LoadLTX("$level$", m_texture_details);
 }
 
 void CTextureDescrMngr::UnLoad()

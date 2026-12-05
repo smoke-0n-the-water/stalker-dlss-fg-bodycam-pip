@@ -152,6 +152,10 @@ public:
 
 	ref_rt rt_dof;
 	ref_rt rt_ui_pda;
+	ref_rt rt_ui_3d_icons;
+	ref_rt rt_ui_3d_icons_raw;
+	ref_rt rt_ui_3d_icons_raw_msaa;
+	ref_rt rt_ui_3d_icons_depth;
 
 	ref_rt rt_blur_h_2;
 	ref_rt rt_blur_2;
@@ -553,6 +557,8 @@ public:
 	ref_geom g_postprocess;
 	ref_shader s_menu;
 	ref_geom g_menu;
+	ref_shader s_ui_icons[6];
+	ref_shader s_ui_3d_icons_postprocess;
 private:
 	float im_noise_time;
 	u32 im_noise_shift_w;
@@ -639,6 +645,7 @@ public:
 	static void reticle_glow_note(dxRender_Visual* visual);
 	void phase_svp_capture(); // pip copy the SVP combined color into rt_secondVP for the lens to sample
     void phase_scope_reference_filters(const ref_rt& source, float threshold, float range, float contrast);
+    void scope_reference_prewarm(); // pip the Reference passes' targets and shaders, on the loading screen
     bool scope_reference_submit(const SvpReferencePacket& packet);
     bool prepare_scope_physical_glass();
     void bind_scope_physical_glass(bool enabled);
@@ -762,6 +769,7 @@ public:
 	void phase_luminance();
 	void phase_combine();
 	void phase_combine_volumetric(bool high = true); // high: also write the bloom overflow to rt_Generic_1
+	void phase_ui_3d_icons_postprocess();
 	void phase_pp();
 	void phase_dlss_postprocess();
 	ref_rt& phase_upscaler_camera_mv();

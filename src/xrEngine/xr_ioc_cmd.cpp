@@ -87,6 +87,38 @@ public:
 	}
 };
 
+#if XRCORE_PROFILER == PROFILER_OPTICK
+// Records the given number of frames in the profiler and saves them to logs\optick.opt
+extern ENGINE_API int g_prof_capture_frames;
+class CCC_ProfCapture : public IConsole_Command
+{
+public:
+	CCC_ProfCapture(LPCSTR N) : IConsole_Command(N) {}
+
+	virtual void Execute(LPCSTR args)
+	{
+		int frames = atoi(args);
+		if (frames <= 0)
+		{
+			InvalidSyntax();
+			return;
+		}
+		if (g_prof_capture_frames > 0)
+		{
+			Msg("! profiler capture already running, %d frames left", g_prof_capture_frames);
+			return;
+		}
+		PROF_START_CAPTURE();
+		g_prof_capture_frames = frames;
+	}
+
+	virtual void Info(TInfo& I)
+	{
+		xr_strcpy(I, sizeof(I), "frame count, records that many frames to logs\\optick.opt");
+	}
+};
+#endif
+
 //-----------------------------------------------------------------------
 #ifdef DEBUG_MEMORY_MANAGER
 class CCC_MemStat : public IConsole_Command
@@ -1290,6 +1322,8 @@ ENGINE_API float psHUD_FOV_def = 0.45f;
 ENGINE_API float psHUD_FOV = psHUD_FOV_def;
 ENGINE_API float psCamAttachedFOV = 83.f;
 
+float psCAM_ATTACHED_FOV = 1.0;
+
 //extern int psSkeletonUpdate;
 extern int rsDVB_Size;
 extern int rsDIB_Size;
@@ -1363,6 +1397,9 @@ void CCC_Register()
 	// General
 	CMD1(CCC_Help, "help");
 	CMD1(CCC_Quit, "quit");
+#if XRCORE_PROFILER == PROFILER_OPTICK
+	CMD1(CCC_ProfCapture, "prof_capture");
+#endif
 	CMD1(CCC_Start, "start");
 	CMD1(CCC_Disconnect, "disconnect");
 	CMD1(CCC_SaveCFG, "cfg_save");
@@ -1467,6 +1504,7 @@ void CCC_Register()
 	CMD1(CCC_PART_Import, "part_import");
 
 	CMD1(CCC_VID_Reset, "vid_restart");
+	CMD4(CCC_Integer, "g_loading_screen_early", &psLoadingScreenEarly, 0, 1);
 
 	// Sound
 	CMD2(CCC_Float, "snd_volume_eff", &psSoundVEffects);
@@ -1577,6 +1615,10 @@ void CCC_Register()
 	// at 500 left only 125 rendered frames.
 	CMD4(CCC_Integer, "r__framelimit", &ps_framelimiter, 0, 2000);
 	CMD3(CCC_Mask, "rs_refresh_60hz", &psDeviceFlags, rsRefresh60hz);
+	CMD3(CCC_Mask, "dbg_ph_shapes", &psDeviceFlags2, rsDBGDrawPHShapes);
+	CMD3(CCC_Mask, "dbg_ph_bones", &psDeviceFlags2, rsDBGDrawPHBones);
+	CMD3(CCC_Mask, "dbg_vis_boxes", &psDeviceFlags2, rsDBGDrawVisBoxes);
+	CMD3(CCC_Mask, "dbg_attachment_cforms", &psDeviceFlags2, rsDBGDrawAttCForms);
 	CMD2(CCC_Color, "g_crosshair_color", &g_crosshair_color);
 	CMD4(CCC_Float, "mouse_sens_aim", &g_AimLookFactor, 0.01f, 5.0f);
 

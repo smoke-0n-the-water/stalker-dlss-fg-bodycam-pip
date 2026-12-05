@@ -25,15 +25,16 @@
 static SvpReferencePupil::Eye s_reference_pupil;
 
 #include "svp_reference_renderer.inl"
+// The Reference filter targets in filter-mode order: highlights, horizontal blur, vertical blur, dispersion.
+static const char* const svp_reference_filter_names[] = { "$user$svp_reference_high", "$user$svp_reference_high_x",
+	"$user$svp_reference_high_blur", "$user$svp_reference_dispersion" };
+
 // Reference highlight, blur and dispersion filters, rendered at half the size of the capture.
 void CRenderTarget::phase_scope_reference_filters(const ref_rt& source, float threshold, float range, float contrast)
 {
 	const u32 width = source->dwWidth / 2, height = source->dwHeight / 2;
-	// In filter-mode order: highlights, horizontal blur, vertical blur, dispersion.
-	static const char* names[] = { "$user$svp_reference_high", "$user$svp_reference_high_x", "$user$svp_reference_high_blur",
-		"$user$svp_reference_dispersion" };
 	for (unsigned i = 0; i < 4; ++i)
-		svp_reference_target(rt_scope_reference_filter[i], names[i], width, height);
+		svp_reference_target(rt_scope_reference_filter[i], svp_reference_filter_names[i], width, height);
 	if (!s_scope_reference_filter)
 		s_scope_reference_filter.create("scope_reference_filter");
 	if (!t_scope_reference_filter_source)
@@ -59,6 +60,61 @@ void CRenderTarget::phase_scope_reference_filters(const ref_rt& source, float th
 		svp_reference_fullscreen(g_combine);
 	}
 	HW.pContext->RSSetViewports(viewportCount, savedViewports);
+}
+
+// pip builds what the Reference image passes otherwise create on first use, under the loading screen (called with
+// the SVP target prewarm on every load and map change). Created lazily, the targets and shaders all landed in the
+// first canted -> PiP aim after a load: one frame of ~3 s with VRAM near its budget (Walter, 2026-12-02). Same
+// sizes and names as the passes use, so they reuse these. The per-optic material textures stay lazy.
+void CRenderTarget::scope_reference_prewarm()
+{
+	if (this == RImplementation.TargetSVP)
+	{
+		// the capture, sky and world-effect passes run at this target's size, the filters at half of the capture
+		svp_reference_target(rt_scope_reference_raw, "$user$svp_reference_raw", Width, Height);
+		svp_reference_target(rt_scope_reference_sky_raw, "$user$svp_reference_sky_raw", Width, Height);
+		svp_reference_target(rt_scope_reference_scene_temp, "$user$svp_reference_scene_temp", Width, Height);
+		for (unsigned i = 0; i < 2; ++i)
+		{
+			const u32 divisor = i ? 2 : 4;
+			svp_reference_target(rt_scope_reference_fog[i], i ? "$user$svp_reference_fog2" : "$user$svp_reference_fog4",
+				std::max(1u, Width / divisor), std::max(1u, Height / divisor));
+		}
+		for (unsigned i = 0; i < 4; ++i)
+			svp_reference_target(rt_scope_reference_filter[i], svp_reference_filter_names[i], Width / 2, Height / 2);
+		// the sky wrapper compiles the installed sky2.ps; a sky that cannot be wrapped is rejected here as on aim
+		scope_reference_sky_shaders();
+		if (!s_scope_reference_capture)
+		{
+			SvpReferenceCaptureBlender blender;
+			s_scope_reference_capture.create(&blender, "scope_reference_capture");
+		}
+		if (!s_scope_reference_particle_display) s_scope_reference_particle_display.create("scope_reference_particle_display");
+		if (!s_scope_reference_particle_baseline) s_scope_reference_particle_baseline.create("scope_reference_particle_baseline");
+		if (!s_scope_reference_particle_resolve) s_scope_reference_particle_resolve.create("scope_reference_particle_resolve");
+		if (!s_scope_reference_distortion) s_scope_reference_distortion.create("scope_reference_distortion");
+		if (!s_scope_reference_volumetric) s_scope_reference_volumetric.create("scope_reference_volumetric");
+		if (!s_scope_reference_fog) s_scope_reference_fog.create("scope_reference_fog");
+		if (!s_scope_reference_fog_blur) s_scope_reference_fog_blur.create("scope_reference_fog_blur");
+		if (!s_scope_reference_filter) s_scope_reference_filter.create("scope_reference_filter");
+		if (!t_scope_reference_filter_source) t_scope_reference_filter_source.create("$user$svp_reference_filter_source");
+		if (!t_scope_reference_fog_blur) t_scope_reference_fog_blur.create("$user$svp_reference_fog_blur");
+		if (!t_scope_reference_scene_source) t_scope_reference_scene_source.create("$user$svp_reference_scene_source");
+		if (!t_scope_reference_particle_display)
+			t_scope_reference_particle_display.create("$user$svp_reference_particle_display");
+		if (!t_scope_reference_main_meter) t_scope_reference_main_meter.create("$user$svp_reference_main_meter");
+	}
+	else if (this == RImplementation.TargetMain && rt_Position)
+	{
+		// the ocular image shares the scene extent; the inside layer is the lens mesh's square UV chart
+		svp_reference_target(rt_scope_reference_ocular, "$user$svp_reference_ocular", rt_Position->dwWidth, rt_Position->dwHeight);
+		svp_reference_target(rt_scope_reference_inside, "$user$svp_reference_inside", svp_reference_chart_size,
+			svp_reference_chart_size);
+		if (!s_scope_reference_glyph) s_scope_reference_glyph.create("scope_reference_glyph");
+		if (!s_scope_reference_mesh) s_scope_reference_mesh.create("scope_reference_mesh");
+		if (!s_scope_reference_tonemap) s_scope_reference_tonemap.create("scope_reference_tonemap");
+		if (!t_scope_reference_ocular) t_scope_reference_ocular.create("$user$svp_reference_ocular_input");
+	}
 }
 
 // Draws the optical image on the lens node selected in scope_reference_packet.

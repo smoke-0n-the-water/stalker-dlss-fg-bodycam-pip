@@ -5,5 +5,5 @@
 #define QUARK_ENGINE_VERSION "Quark Engine v" QUARK_ENGINE_VERSION_STRING
 
 // what this engine calls itself in logs, so crashes are not reported as upstream Quark's
-#define SLOPRAY_ENGINE_VERSION_STRING "0.7.4-dev"
+#define SLOPRAY_ENGINE_VERSION_STRING "0.7.6-dev"
 #define SLOPRAY_ENGINE_VERSION "Slop-Ray Engine v" SLOPRAY_ENGINE_VERSION_STRING " (" QUARK_ENGINE_VERSION " based)"

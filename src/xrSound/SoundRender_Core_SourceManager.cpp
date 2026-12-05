@@ -117,7 +117,7 @@ void save_source_cache(const xr_vector<const FS_File*>& files, const xr_vector<s
 
 void CSoundRender_Core::i_create_all_sources(const u64 minimum_available_mb)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(Audio));
 	CTimer T;
 	T.Start();
 

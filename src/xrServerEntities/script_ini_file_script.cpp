@@ -135,9 +135,9 @@ int get_modded_exes_version() {
 }
 
 LPCSTR get_modded_exes_name() {
-	// Matches the upstream themrdemonized 2026.9.12 base this fork extends:
+	// Matches the upstream themrdemonized 2026.11.27 base this fork extends:
 	// DLSS/FSR3 upscaling + MT branch + Immersive Bodycam PiP scopes.
-	return "2026.9.12 DLSS/FSR3 MT + Immersive Bodycam";
+	return "2026.11.27 DLSS/FSR3 MT + Immersive Bodycam";
 }
 
 // demonized: get modded exes version

@@ -394,7 +394,7 @@ void execUserScript()
 
 void slowdownthread(void*)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(Debug));
 
 	// Sleep (30*1000);
 	for (;;)
@@ -405,6 +405,21 @@ void slowdownthread(void*)
 		if (0 == pInput) return;
 		if (0 == pApp) return;
 	}
+}
+
+void CheckPrivilegySlowdown()
+{
+#ifdef DEBUG
+    if (Core.ParamsData.test(ECoreParams::slowdown))
+    {
+        thread_spawn(slowdownthread, "slowdown", 0, 0);
+    }
+    if (Core.ParamsData.test(ECoreParams::slowdown2x))
+    {
+        thread_spawn(slowdownthread, "slowdown", 0, 0);
+        thread_spawn(slowdownthread, "slowdown", 0, 0);
+    }
+#endif // DEBUG
 }
 
 LPCSTR xr_ToUTF8(LPCSTR input, int max_length)
@@ -448,7 +463,7 @@ LPCSTR xr_ToUTF8(LPCSTR input, int max_length)
 
 void updateDiscordPresence()
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(Network));
 
 	if (!discord_client.Ready())
 		return;
@@ -1502,7 +1517,7 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 	}
 	else if (E == eStart)
 	{
-		PROF_EVENT("CApplication::OnEvent: eStart");
+		PROF_EVENT("CApplication::OnEvent: eStart", PROF_CAT(Scene));
 		LPSTR op_server = LPSTR(P1);
 		LPSTR op_client = LPSTR(P2);
 		Level_Current = u32(-1);
@@ -1605,6 +1620,7 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 
 static CTimer phase_timer;
 ENGINE_API BOOL g_appLoaded = FALSE;
+ENGINE_API int psLoadingScreenEarly = 0;
 //AVO: used by SPAWN_ANTIFREEZE (by alpet)
 extern ENGINE_API BOOL g_bootComplete = FALSE;
 //-AVO
@@ -1625,6 +1641,8 @@ void CApplication::LoadBegin()
 		_InitializeFont(pFontSystem, "ui_font_letterica18_russian", 0);
 
 		m_pRender->LoadBegin();
+		if (psLoadingScreenEarly)
+			m_pRender->setLevelLogo(m_loading_logo);
 #endif
 		phase_timer.Start();
 		load_stage = 0;
@@ -1654,6 +1672,8 @@ void CApplication::LoadEnd()
 		if (g_pGameLevel)
 			EngineErrorLogger::SetContext(EngineErrorLogger::Context::Level, g_pGameLevel->name().c_str());
 		QUARK_DIAGNOSTIC_BREADCRUMB("loading finished");
+		m_loading_logo_level[0] = 0;
+		m_loading_logo[0] = 0;
 		// DUMP_PHASE;
 	}
 }
@@ -1675,7 +1695,7 @@ void CApplication::destroy_loading_shaders()
 
 PROTECT_API void CApplication::LoadDraw()
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(UI));
 
 	// The logical load can finish immediately before precache starts rendering.
 	// Keep the loading overlay drawable while its renderer is registered so the
@@ -1712,7 +1732,7 @@ void CApplication::LoadStage()
 	{
 	Msg("* phase time: %d ms", phase_timer.GetElapsed_ms());
 	phase_timer.Start();
-		Msg("* phase cmem: %lld K", Memory.mem_usage() / 1024);
+	//Msg("* phase cmem: %lld K", Memory.mem_usage() / 1024);
 	}
 
 	if (g_pGamePersistent->GameType() == 1 && !xr_strcmp(g_pGamePersistent->m_game_params.m_alife, "alife"))
@@ -1737,7 +1757,7 @@ void CApplication::LoadSwitch()
 // Sequential
 void CApplication::OnFrame()
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(GameLogic));
 
 	{
 
@@ -1755,7 +1775,7 @@ void CApplication::OnFrame()
 
 void CApplication::Level_Append(LPCSTR folder)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 
 	string_path N1, N2, N3, N4;
 	strconcat(sizeof(N1), N1, folder, "level");
@@ -1778,7 +1798,7 @@ void CApplication::Level_Append(LPCSTR folder)
 
 void CApplication::Level_Scan()
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 	m_levels_scanned = true;
 
 	//SECUROM_MARKER_PERFORMANCE_ON(8)
@@ -1803,7 +1823,7 @@ void CApplication::Level_Scan()
 
 void gen_logo_name(string_path& dest, LPCSTR level_name, int num)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 
 	strconcat(sizeof(dest), dest, "intro\\intro_", level_name);
 
@@ -1816,19 +1836,60 @@ void gen_logo_name(string_path& dest, LPCSTR level_name, int num)
 	xr_strcat(dest, sizeof(dest), itoa(num + 1, buff, 10));
 }
 
+void CApplication::LoadScreenSetLevelLogo(LPCSTR level_name)
+{
+	if (!psLoadingScreenEarly)
+	{
+		m_loading_logo_level[0] = 0;
+		m_loading_logo[0] = 0;
+		return;
+	}
+
+	if (!level_name || !level_name[0])
+		return;
+
+	string_path folder;
+	xr_strcpy(folder, level_name);
+	if (folder[xr_strlen(folder) - 1] != '\\')
+		xr_strcat(folder, "\\");
+	if (!stricmp(m_loading_logo_level, folder))
+		return;
+
+	xr_strcpy(m_loading_logo_level, folder);
+	m_loading_logo[0] = 0;
+	int count = 0;
+	string_path candidate, file;
+	while (true)
+	{
+		gen_logo_name(candidate, folder, count);
+		if (!FS.exist(file, "$game_textures$", candidate, ".dds"))
+			break;
+		++count;
+	}
+	if (count)
+	{
+		// Preview a cosmetic choice; Level_Set retains the original gameplay RNG draw.
+		CRandom preview_random = ::Random;
+		gen_logo_name(m_loading_logo, folder, preview_random.randI(count));
+	}
+	if (ll_dwReference && !g_dedicated_server)
+		m_pRender->setLevelLogo(m_loading_logo);
+}
+
 void CApplication::Level_Set(u32 L)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 
 	//SECUROM_MARKER_PERFORMANCE_ON(9)
 
 	if (L >= Levels.size()) return;
-	FS.get_path("$level$")->_set(Levels[L].folder);
 
 	static string_path path;
 
 	if (Level_Current != L)
 	{
+		// The level_load worker calls this too (IGame_Level::Load), never re-point $level$ for an unchanged level
+		FS.get_path("$level$")->_set(Levels[L].folder);
 		path[0] = 0;
 
 		Level_Current = L;
@@ -1849,9 +1910,20 @@ void CApplication::Level_Set(u32 L)
 			int num = ::Random.randI(count);
 			gen_logo_name(path, Levels[L].folder, num);
 		}
+		else if (psLoadingScreenEarly)
+			path[0] = 0;
 	}
 
-	if (path[0])
+	// Keep the early image through level activation; the legacy selection above
+	// preserves RNG ordering and supports level-local artwork once $level$ changes.
+	if (psLoadingScreenEarly)
+	{
+		LPCSTR logo = path;
+		if (!stricmp(m_loading_logo_level, Levels[L].folder) && m_loading_logo[0])
+			logo = m_loading_logo;
+		m_pRender->setLevelLogo(logo);
+	}
+	else if (path[0])
 		m_pRender->setLevelLogo(path);
 
 	//SECUROM_MARKER_PERFORMANCE_OFF(9)
@@ -1859,7 +1931,7 @@ void CApplication::Level_Set(u32 L)
 
 int CApplication::Level_ID(LPCSTR name, LPCSTR ver, bool bSet)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 
 	if (!m_levels_scanned)
 		Level_Scan();
@@ -1914,7 +1986,7 @@ int CApplication::Level_ID(LPCSTR name, LPCSTR ver, bool bSet)
 
 CInifile* CApplication::GetArchiveHeader(LPCSTR name, LPCSTR ver)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 
 	CLocatorAPI::archives_it it = FS.m_archives.begin();
 	CLocatorAPI::archives_it it_e = FS.m_archives.end();
@@ -1935,7 +2007,7 @@ CInifile* CApplication::GetArchiveHeader(LPCSTR name, LPCSTR ver)
 
 void CApplication::LoadAllArchives()
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(IO));
 
 	if (FS.load_all_unloaded_archives())
 	{

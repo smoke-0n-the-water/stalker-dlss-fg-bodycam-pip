@@ -14,7 +14,7 @@
 
 void CBaseMonster::Think()
 {
-	START_PROFILE("Base Monster/Think")
+	START_PROFILE("Base Monster/Think", PROF_CAT(AI))
 		;
 
 		if (!g_Alive() || getDestroy()) return;
@@ -31,7 +31,7 @@ void CBaseMonster::Think()
 		}
 
 		// Обновить память
-		START_PROFILE("Base Monster/Think/Update Memory")
+		START_PROFILE("Base Monster/Think/Update Memory", PROF_CAT(AI))
 			;
 			CScopedLuaRecordPhase memory_phase(ai().script_engine(), "ai_think", "monster.base.memory",
 				*cName(), static_cast<u32>(ID()));
@@ -39,7 +39,7 @@ void CBaseMonster::Think()
 		STOP_PROFILE;
 
 		// Обновить сквад
-		START_PROFILE("Base Monster/Think/Update Squad")
+		START_PROFILE("Base Monster/Think/Update Squad", PROF_CAT(AI))
 			;
 			CScopedLuaRecordPhase squad_phase(ai().script_engine(), "ai_think", "monster.base.squad",
 				*cName(), static_cast<u32>(ID()));
@@ -47,7 +47,7 @@ void CBaseMonster::Think()
 		STOP_PROFILE;
 
 		// Запустить FSM
-		START_PROFILE("Base Monster/Think/FSM")
+		START_PROFILE("Base Monster/Think/FSM", PROF_CAT(AI))
 			;
 			CScopedLuaRecordPhase fsm_phase(ai().script_engine(), "ai_think", "monster.base.fsm",
 				*cName(), static_cast<u32>(ID()));

@@ -565,6 +565,7 @@ void CCameraManager::UpdatePPEffectors()
 }
 
 extern float psHUD_FOV;
+extern float psCAM_ATTACHED_FOV;
 
 void CCameraManager::ApplyDevice(float _viewport_near)
 {
@@ -607,6 +608,9 @@ void CCameraManager::ApplyDevice(float _viewport_near)
         Device.dwFrame,Device.reference_hud_projection_frame,Device.reference_hud_clip_scale);
     Device.mProjectHud._11*=referenceClipScale;
     Device.mProjectHud._22*=referenceClipScale;
+	Device.mProjectCamAttached.build_projection(deg2rad(psCAM_ATTACHED_FOV * 83.f), Device.fASPECT, R_VIEWPORT_NEAR, m_cam_info.fFar);
+	Device.mProject3DIcons.build_projection_ortho(UI_3D_ICON_ORTHO_HEIGHT / Device.fASPECT,
+		UI_3D_ICON_ORTHO_HEIGHT, UI_3D_ICON_NEAR_PLANE, UI_3D_ICON_FAR_PLANE);
 
 	Device.mInvProject.invert(Device.mProject);
 	Device.mInvProjectHud.invert(Device.mProjectHud);

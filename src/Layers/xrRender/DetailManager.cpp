@@ -610,7 +610,7 @@ void CDetailManager::UpdateVisibleM()
 
 void CDetailManager::Render()
 {
-	PROF_EVENT("Render details");
+	PROF_EVENT("Render details", PROF_CAT(Rendering));
 
 #ifndef _EDITOR
 	if (0 == dtFS) return;
@@ -645,7 +645,7 @@ void CDetailManager::Render()
 
 void __stdcall CDetailManager::MT_CALC()
 {
-	PROF_EVENT("MT_CALC details");
+	PROF_EVENT("MT_CALC details", PROF_CAT(Visibility));
 
 #ifndef _EDITOR
 	if (0 == RImplementation.Details) return; // possibly deleted
@@ -668,6 +668,7 @@ void __stdcall CDetailManager::MT_CALC()
 		if (ps_r__svp_stats && GetCurrentThreadId() == m_mt_calc_registration_tid)
 			++svp_stats_detail_main_thread; // ran on the queuing thread, the worker task never picked it up
 
+		PROF_EVENT("details_cache_update", PROF_CAT(Visibility));
 		Fvector EYE = RDEVICE.vCameraPosition_saved;
 
 		int s_x = iFloor(EYE.x / dm_slot_size + .5f);
@@ -684,7 +685,7 @@ void __stdcall CDetailManager::MT_CALC()
 
 void CDetailManager::details_clear()
 {
-    PROF_EVENT("details_clear");
+    PROF_EVENT("details_clear", PROF_CAT(Rendering));
 
 	// Disable fade, next render will be scene
 	fade_distance = 99999;

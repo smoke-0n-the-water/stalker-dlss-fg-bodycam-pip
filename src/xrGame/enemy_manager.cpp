@@ -98,7 +98,7 @@ int enemy_manager_useful_cache_time = 1000;
 
 bool CEnemyManager::useful_native(const CEntityAlive* entity_alive) const
 {
-	PROF_EVENT("CEnemyManager::useful");
+	PROF_EVENT("CEnemyManager::useful", PROF_CAT(AI));
 	if (!entity_alive->g_Alive())
 		return false;
 
@@ -559,7 +559,7 @@ void CEnemyManager::try_change_enemy()
 
 void CEnemyManager::update()
 {
-	START_PROFILE("Memory Manager/enemies::update")
+	START_PROFILE("Memory Manager/enemies::update", PROF_CAT(AI))
 		if (!m_ready_to_save)
 		{
 			//		Msg						("%6d %s DEcreased enemy counter for player (%d -> %d)",Device.dwTimeGlobal,*m_object->cName(),Level().autosave_manager().not_ready_count(),Level().autosave_manager().not_ready_count()-1);
