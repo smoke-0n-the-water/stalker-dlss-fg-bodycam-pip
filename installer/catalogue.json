@@ -12,6 +12,7 @@
 "077C27BB66FEA3F9F3BE8415318562CFDDD53AD6167BCDA564A23D7DD1F6D913": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/textures/wpn/scope_reticles/cortex/ebr9/cortex.reticle.ini",
 "07D286C306F8117321422AFFD9E6388C12D0FB4BE1C7FC689D9E899324FEEB24": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack.zip:GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 6 - DLSS 5 optional (copy everything into Anomaly-bin)/OptiScaler/D3D12_OptiScaler/D3D12Core.dll",
 "0975A76D484E4FDF0DD22387405635624CA7AA236B0A55C1D92B357710CF9418": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 5)/1 - Bodycam-GAMMA-Patch-1.1.0.zip:gamedata/shaders/r3/scope_custom_reticle.h",
+"09E8A9C5D878CEBA390DB6253256EDD0422B2189577B59DA0EF5D3428815EAFA": "GAMMA v0.7.5-dev + DLSS 0.721 + Frame Gen - Full Pack.zip:SlopRay v0.7.5-dev/STEP 7 - Frame generation (copy the bin folder into Anomaly)/bin/AnomalyDX12.exe",
 "0A562D75B50EF404F8FC71B406621642A1C39BC94464C9A815DF62626AE1D5D5": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 5)/4 - Bodycam 0.3 DLSS Merge (core).zip:gamedata/shaders/r3/scope_defines.h",
 "0A91DD52224B4D65820C30D09D0D5B931F3407CEA97786BBEA04FED58FDB3514": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/scripts/options_modded_exes_ui_hud.script",
 "0BAFB339DDF349857130AD54CA4C365CBBB908B897C4866EA07107D69422C15F": "SlopRay v0.7.3-dev/STEP 3 - Optional MO2 add-ons (only if you use that mod)/Add-on - Atmospherics RC8.2 users.zip:gamedata/shaders/r3/screenspace_shadows.h",
@@ -239,6 +240,7 @@
 "8CE12B356D3D67390773F70A421E2E099A725CE8681590CC4B57C2A97FB1A54A": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 3 - Optional MO2 add-ons (only if you use that mod)/Add-on - Glossy Puddles Overhaul users.zip:gamedata/shaders/r3/deffer_impl_flat.ps",
 "8D59D49B36410DD6B62FEF2503A5871D347415BD85D943FA0848563A95DD50C7": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack.zip:GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 7 - Frame generation (copy the bin folder into Anomaly)/bin/streamline/nvngx_dlssg.dll",
 "8DA0624CB69E92A487ACFC1BFC2AFD5394F6471F65DD5D81F9CBDED4E7342AF2": "GAMMA v0.5.1-dev + DLSS 0.71 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/6 - Bodycam Scope Effects Guard.zip:gamedata/scripts/zzz_pip_scope_effects_off.script",
+"8DC16CAA701187B4EF887067C77E248AD30D41668AA1C4B12A75919CCCCB9DE7": "SlopRay v0.7.5-dev/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/configs/mod_system_zzz_slopray_3dss_save_compat.ltx",
 "8DC735D56CAE5BF27AAB754BA8BF66B5B0E0AC7745F43A7E46DCEDD83637C710": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 5)/1 - Bodycam-GAMMA-Patch-1.1.0.zip:gamedata/scripts/options_modded_exes_gameplay_general.script",
 "8F28C2464070ACEA31909EEEA503FDD4DD924FB4EEDE3E067746E77F94200CC1": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 5)/1 - Bodycam-GAMMA-Patch-1.1.0.zip:README.md",
 "8FD4529CB630D8D11688CD5DC0DED7B18342729CBF023E1D83A575DB983123E2": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 5)/3 - DLSS-FSR3 Compat Patch (m1RAGE5).zip:README.txt",
@@ -272,6 +274,7 @@
 "A1624CC4238FEF046F30C4D80CE3F47BE63FC5F5373F49E3EE9EDB9960F54C78": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack.zip:GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 6 - DLSS 5 optional (copy everything into Anomaly-bin)/OptiScaler/amd_fidelityfx_vk.dll",
 "A20104B5391AA0E9832BAED3A52B4FC0172A6E29A4DFAE5E4F0CCF7B29C3491D": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/shaders/r3/reticle_vector.h",
 "A2248D1DBD3FE12D268D689A5477C1EC112D5B3865BBE0878C7AA1283372E387": "GAMMA v0.5.0-dev + DLSS 0.71 + Frame Gen - Full Pack.zip:GAMMA v0.5.0-dev + DLSS 0.71 + Frame Gen - Full Pack/STEP 7 - Frame generation (copy the bin folder into Anomaly)/bin/AnomalyDX12.exe",
+"A261DD418BB2C970041A17DFB5C512E87DE469061468E592737C4E1B6E18D8DE": "GAMMA v0.7.5-dev + DLSS 0.721 + Frame Gen - Full Pack.zip:SlopRay v0.7.5-dev/STEP 1 - Engine (copy into Anomaly folder)/bin/AnomalyDX11AVX.exe",
 "A335C2BB2BD28184B9A30B6E35B0C7E4AA7826ABD1C388FC2AA02405E9D04F03": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack (OptiScaler 0.8.10 MFG + scope fixes).zip:GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 6 - DLSS 5 optional (copy everything into Anomaly-bin)/Licenses/FidelityFX_v1_LICENSE.md",
 "A3F79BB9EBCBFF97BA3DDD994809BD9B1D829DB7E41B5D96067A89961C470082": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/scripts/lua_help_ex.script",
 "A43C5EB782293C7A61F59496D7E380A6528827DB3D58EE607A5A00C9F77F8746": "GAMMA v0.5.0-dev + DLSS 0.71 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/3 - DLSS-FSR3 Compat Patch remerged (0.71).zip:gamedata/scripts/ssfx_pp_0taa.script",
@@ -337,6 +340,7 @@
 "BBE2EB3BDC262FA7BA0B66058A9B7968CC749F78D8ECDF727BA683F9769E1125": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/scripts/z_3d_scopes_reticle_glow_mcm.script",
 "BBF62594F406251AB0C8795451CD2D69537C6CF1B278C918FAE3F4E353E57603": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/scripts/options_modded_exes_monsters.script",
 "BC621C168CFDCE38B35859DD217BD7960902EBE3A0D19B73264154DD703FE1D2": "GAMMA v0.5.0-dev + DLSS 0.71 + Frame Gen - Full Pack/STEP 3 - Optional MO2 add-ons (only if you use that mod)/Add-on - Atmospherics RC7 users.zip:gamedata/shaders/r3/deffer_impl_flat.ps",
+"BD737DCF0D6DAB16C9D6A7A864B1970B824AFF4136E089301EA739CEB06A3777": "SlopRay v0.7.5-dev/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/scripts/slopray_3dss_console_values.script",
 "BDE5098A366312B66CF905E0C69C62D4EC88D336F342272FA21E897324D1259E": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/4 - Bodycam 0.3 DLSS Merge (core).zip:meta.ini",
 "BE0ACD74321AEC3665A3EBC4D6437F0DE376AA9ABDB83393F3DBADD332E7DD86": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 5)/1 - Bodycam-GAMMA-Patch-1.1.0.zip:gamedata/shaders/r3/models_reflex_reticle_3db.s",
 "BF042485F3EE0E0A775F1EA9D63B5B163FA4DF9607F4CA601DB491E0C2ECE7CF": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/shaders/r3/scope_color_write.ps",
@@ -371,6 +375,7 @@
 "D2030DCD694FDA8F2EC7E044B13E6DB8F0B56D4BA9113A5EFAD334E3F3DED8C7": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack.zip:GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 6 - DLSS 5 optional (copy everything into Anomaly-bin)/OptiScaler/libxell.dll",
 "D212E39F94953451BFE70D7E758D5EBF44D1F7D33FA9BBF7D5E3A73B0FAAFA26": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 5)/5 - DX12 Frame Gen menu.zip:gamedata/scripts/modxml_dlss_options.script",
 "D3FD5361F4CBB10E156C499624278D309311256A048804590F3E4F090A9CFACB": "GAMMA v0.6-dev + SSS24 (private) - Full Pack.zip:GAMMA v0.6-dev + DLSS 0.721 + Frame Gen - Full Pack/STEP 6 - OptiScaler (FG unlock RTX 20-40, optional DLSS 5)/nvngx.dll_dlssnr.dll",
+"D41C1133CC4EA01ABF7F924DE6E2B5620560E21F1C92EFF65949767DE2EEADFD": "SlopRay v0.7.5-dev/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:README.md",
 "D42010244C5D7F777426B6CD0859DB43E9E75FE75E07F9C5F3558EDA422C0BD6": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/6 - Bodycam Scope Effects Guard.zip:gamedata/configs/bodycam_scope_effects_guard.ltx",
 "D4216E39EBEF5F9B50A6712EBB37BEEB5379862A67733A9999C651F21592AAF0": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack (with scope fixes).zip:GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 7 - Frame generation (copy the bin folder into Anomaly)/Licenses-DX12/NVIDIA-DLSS-Runtime.txt",
 "D4A94A7D3A798D2FFD4F79F5B918F1E5AD7F7771A9033F496FFA6FE769738E32": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 5)/2 - Bodycam-Grass-Optimisation-4.1.0.zip:README.md",
@@ -530,6 +535,7 @@
 "GAMMA v0.7.1-dev + DLSS 0.721 + Frame Gen - Full Pack.zip",
 "GAMMA v0.7.2-dev + DLSS 0.721 + Frame Gen - Full Pack.zip",
 "GAMMA v0.7.3-dev + DLSS 0.721 + Frame Gen - Full Pack.zip",
-"GAMMA v0.7.4-dev + DLSS 0.721 + Frame Gen - Full Pack.zip"
+"GAMMA v0.7.4-dev + DLSS 0.721 + Frame Gen - Full Pack.zip",
+"GAMMA v0.7.5-dev + DLSS 0.721 + Frame Gen - Full Pack.zip"
 ]
 }
