@@ -44,9 +44,7 @@ NET_PacketReadScope::~NET_PacketReadScope()
 	s_read_scope = prev;
 }
 
-// Read past the end of the data. Release builds had no check and read whatever followed (another packet's
-// bytes, or past the buffer). Seen on a new game: physic objects whose flags say saved bone data follows
-// when it does not, so this is not always a damaged save.
+// Read past the end of the data. Not always a damaged save: see r_overrun.
 // Logged, rate limited: one line per object inside a NET_PacketReadScope, the first 20 lines,
 // then a running count of all events at 100, 1000, 10000...
 static void log_read_overrun(LPCSTR op, u32 pos, u32 size, u32 wanted)
@@ -59,10 +57,10 @@ static void log_read_overrun(LPCSTR op, u32 pos, u32 size, u32 wanted)
 	if (first_in_scope && lines.fetch_add(1) < 20)
 	{
 		if (scope)
-			Msg("! NET_Packet: %s past the end of the %s data of '%s' [%s] id %u (pos %u, size %u, wanted %u); missing values read as zero",
+			Msg("! NET_Packet: %s past the end of the %s data of '%s' [%s] id %u (pos %u, size %u, wanted %u); reading on in the packet buffer",
 				op, scope->what, scope->name ? scope->name : "", scope->section ? scope->section : "", u32(scope->id), pos, size, wanted);
 		else
-			Msg("! NET_Packet: %s past the end of the data (pos %u, size %u, wanted %u); missing values read as zero",
+			Msg("! NET_Packet: %s past the end of the data (pos %u, size %u, wanted %u); reading on in the packet buffer",
 				op, pos, size, wanted);
 	}
 
@@ -73,24 +71,29 @@ static void log_read_overrun(LPCSTR op, u32 pos, u32 size, u32 wanted)
 		Msg("! NET_Packet: %u reads past the end of the data so far (only the first 20 lines are logged)", n);
 }
 
+// The original engine read on past the end of the data into the buffer, and mods rely on it:
+// utils_stpk STATE_Write()s an object, rewrites only the start of that packet and STATE_Read()s it,
+// leaving the rest to the bytes still there. Zero-filling them instead crashed Hideout Furniture lamp
+// placement ("no renderer type set for hanging-lamp") and wiped saved bone data of physic objects.
+// So the buffer, not B.count, is the hard limit; past the buffer the rest is zero.
 void NET_Packet::r_overrun(void* p, u32 count)
 {
-	// What is there is copied, the rest is zero, and reading stops at the end of the data
-	const u32 avail = r_avail();
 	log_read_overrun("read", r_pos, B.count, count);
-	CopyMemory(p, &B.data[r_pos], avail);
-	ZeroMemory((u8*)p + avail, count - avail);
-	r_pos = r_end();
+	const u32 room = r_room();
+	const u32 copied = count < room ? count : room;
+	CopyMemory(p, &B.data[r_pos], copied);
+	ZeroMemory((u8*)p + copied, count - copied);
+	r_pos += copied;
 }
 
 bool NET_Packet::r_string_len(u32& len)
 {
-	// Length of the string at r_pos, without running past the end of the data. False if it has no terminator there.
-	const u32 avail = r_avail();
-	const void* zero = memchr(&B.data[r_pos], 0, avail);
-	len = zero ? u32((const BYTE*)zero - &B.data[r_pos]) : avail;
-	if (!zero)
-		log_read_overrun("string", r_pos, B.count, avail + 1);
+	// Length of the string at r_pos, without running past the buffer. False if it has no terminator there.
+	const u32 room = r_room();
+	const void* zero = memchr(&B.data[r_pos], 0, room);
+	len = zero ? u32((const BYTE*)zero - &B.data[r_pos]) : room;
+	if (!zero || len + 1 > r_avail())
+		log_read_overrun("string", r_pos, B.count, len + 1);
 	return zero != nullptr;
 }
 
@@ -99,11 +102,8 @@ void NET_Packet::r_seek(u32 pos)
 	//AVO: changed changed condition to <= as all net packet script utils are using r_seek(0) to read the entire packet.
 	//VERIFY(pos < B.count);
 	if (pos > r_end())
-	{
 		log_read_overrun("seek", pos, B.count, 0);
-		pos = r_end();
-	}
-	r_pos = pos;
+	r_pos = pos < NET_PacketSizeLimit ? pos : NET_PacketSizeLimit;
 }
 
 u32 NET_Packet::r_tell()
@@ -118,18 +118,15 @@ BOOL NET_Packet::r_eof()
 
 u32 NET_Packet::r_elapsed()
 {
-	return (B.count - r_pos);
+	return r_avail(); // 0, not a wrap, once a read went past the end of the data
 }
 
 void NET_Packet::r_advance(u32 size)
 {
 	if (size > r_avail())
-	{
 		log_read_overrun("advance", r_pos, B.count, size);
-		r_pos = r_end();
-		return;
-	}
-	r_pos += size;
+	const u32 room = r_room();
+	r_pos += size < room ? size : room;
 }
 
 // reading - utilities
