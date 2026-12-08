@@ -637,7 +637,6 @@ void CTexture::apply_gif(u32 dwStage)
 
 void CTexture::apply_normal(u32 dwStage)
 {
-	PROF_WAIT_LOADING()
 	if (ps_r__tex_nowait && IsLoading() && !must_wait(cName))
 	{
 		// Still loading on a worker: draw this frame without it rather than stall the render thread.
@@ -645,6 +644,7 @@ void CTexture::apply_normal(u32 dwStage)
 		DEV->NoteTextureDeferred();
 		return;
 	}
+	PROF_WAIT_LOADING() // after the no-wait return: in an Optick build it waits, which r__tex_nowait is there to avoid
 	//CHK_DX(HW.pDevice->SetTexture(dwStage,pSurface));
 	Apply(dwStage);
 };

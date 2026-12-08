@@ -1074,6 +1074,9 @@ std::atomic<u32> g_prof_stalker_updates = 0;
 void CAI_Stalker::UpdateCL()
 {
 	PROF_EVENT("CAI_Stalker::UpdateCL");
+#if XRCORE_PROFILER == PROFILER_OPTICK
+	++g_prof_stalker_updates;
+#endif
 	START_PROFILE("stalker")
 		START_PROFILE("stalker/client_update")
 			VERIFY2(PPhysicsShell()||getEnabled(), *cName());
