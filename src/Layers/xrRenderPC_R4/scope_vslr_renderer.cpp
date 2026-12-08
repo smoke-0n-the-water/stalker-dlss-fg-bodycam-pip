@@ -235,6 +235,9 @@ public:
     ScopeVslr();
     ~ScopeVslr();
     bool available() const { return available_; }
+    // Not available because an image could not be created (for example no video memory at that
+    // moment): worth creating again. A light model the wrapper does not compile with is not.
+    bool retryable() const { return retryable_; }
     void render(CRenderTarget& target, bool sphere, bool timed);
     const Fvector4& published() const { return published_; }
     float radius() const { return capture_.settings().radius; }
@@ -290,13 +293,19 @@ private:
     float traverse_ms_ = 0;
     bool anchored_ = false;
     bool available_ = false;
+    bool retryable_ = false;
     bool timed_ = false;
 };
 
 ScopeVslr::ScopeVslr()
 {
     available_ = capture_.create(HW.pDevice, {});
-    if (!available_) return;
+    if (!available_)
+    {
+        Msg("! [VSLR] capture cube maps not created");
+        retryable_ = true;
+        return;
+    }
     timed_ = timing_.create(HW.pDevice) && consumer_timing_.create(HW.pDevice);
     quad_geometry_.create(FVF::F_TL, RCache.Vertex.Buffer(), RCache.QuadIB);
     const u32 size = capture_.settings().resolution;
@@ -336,6 +345,12 @@ ScopeVslr::ScopeVslr()
     VslrBlender blender;
     resolve_.create(&blender, "scope_vslr");
     available_ = position_->pRT && albedo_->pRT && heat_->pRT && motion_->pRT && depth_->pZRT && sky_->pRT && lit_->pRT;
+    if (!available_)
+    {
+        Msg("! [VSLR] capture render targets not created: position %d albedo %d heat %d motion %d depth %d sky %d lit %d",
+            !!position_->pRT, !!albedo_->pRT, !!heat_->pRT, !!motion_->pRT, !!depth_->pZRT, !!sky_->pRT, !!lit_->pRT);
+        retryable_ = true;
+    }
 }
 
 // The texture aliases would otherwise keep the released captures alive.
@@ -710,6 +725,9 @@ void ScopeVslr::render(CRenderTarget& target, bool sphere, bool timed)
 std::unique_ptr<ScopeVslr> reflections;
 u32 last_request_ms = 0;
 bool requested_once = false;
+// A capture that failed to create is created again at this time; the wait doubles per failure.
+u32 retry_ms = 0;
+u32 failed_creations = 0;
 }
 
 bool scope_vslr_active()
@@ -818,6 +836,8 @@ void scope_vslr_destroy()
 {
     reflections.reset();
     requested_once = false;
+    retry_ms = 0;
+    failed_creations = 0;
 }
 
 void scope_vslr_render(CRenderTarget& target)
@@ -833,6 +853,13 @@ void scope_vslr_render(CRenderTarget& target)
         main_view.restore();
         return;
     }
+    if (reflections && !reflections->available() && reflections->retryable() && Device.dwTimeGlobal >= retry_ms)
+    {
+        // Same as switching off above: the destructor resets the bind cache.
+        const DeviceView main_view(target);
+        reflections.reset();
+        main_view.restore();
+    }
     if (!reflections)
     {
         // Created on a level's first frame, not on the first aim: creating it compiles shaders and is a
@@ -841,7 +868,20 @@ void scope_vslr_render(CRenderTarget& target)
         creation.Start();
         reflections = std::make_unique<ScopeVslr>();
         if (reflections->available())
-            Msg("[VSLR] capture created in %.1f ms", elapsed_ms(creation));
+        {
+            if (failed_creations)
+                Msg("[VSLR] capture created in %.1f ms after %u failed attempts", elapsed_ms(creation), failed_creations);
+            else
+                Msg("[VSLR] capture created in %.1f ms", elapsed_ms(creation));
+            failed_creations = 0;
+        }
+        else if (reflections->retryable())
+        {
+            ++failed_creations;
+            const u32 wait_s = std::min(1u << std::min(failed_creations - 1, 5u), 30u); // 1, 2, 4 ... 30 s
+            retry_ms = Device.dwTimeGlobal + wait_s * 1000;
+            Msg("! [VSLR] capture not created (attempt %u); trying again in %u s", failed_creations, wait_s);
+        }
     }
     if (!reflections->available() || (!scope_vslr_active() && !ps_scope_vslr_debug)) return;
     // The debug sphere's display mapping is SDR only.
