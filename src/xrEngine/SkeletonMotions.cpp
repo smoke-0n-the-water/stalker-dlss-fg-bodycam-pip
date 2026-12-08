@@ -22,7 +22,7 @@ u16 CPartition::part_id(const shared_str& name) const
 	return u16(-1);
 }
 
-extern bool force_hands_bone_parts;
+extern thread_local bool force_hands_bone_parts;
 
 void CPartition::load(IKinematics* V, LPCSTR model_name)
 {

@@ -5,6 +5,8 @@ IRender_interface::~IRender_interface()
 {
 };
 
+thread_local bool IRender_interface::hud_loading = false;
+
 //ENGINE_API IRender_interface* Render = NULL;
 
 // resources

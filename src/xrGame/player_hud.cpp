@@ -936,7 +936,8 @@ void IKHandCallback(CBoneInstance* B)
 	B->mTransform = pair->first;
 }
 
-bool force_hands_bone_parts = false;
+// per thread: the spawn prefetch thread loads NPC models while the main thread loads the hands
+thread_local bool force_hands_bone_parts = false;
 
 void player_hud::load(const shared_str& player_hud_sect, bool force)
 {

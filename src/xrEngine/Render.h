@@ -322,7 +322,8 @@ public:
 
 public:
 	// options
-	bool hud_loading;
+	// per thread: the spawn prefetch thread loads models while the main thread holds this up for HUD models
+	static thread_local bool hud_loading;
 	s32 m_MSAASample;
 
 	BENCH_SEC_SCRAMBLEMEMBER1
