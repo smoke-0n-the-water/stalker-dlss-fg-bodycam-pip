@@ -12,6 +12,13 @@
 #include "debug_renderer.h"
 #include "../Layers/xrRender/LightTrack.h"
 
+// find, not operator[]: [] would add a null callback for bone 0, which LoadModel(keep_bc) dereferences
+static bool root_follows_callback(const xr_map<u16, script_attachment_bone_cb*>& callbacks)
+{
+	const auto it = callbacks.find(0);
+	return it != callbacks.end() && it->second && it->second->m_bone_id != BI_NONE;
+}
+
 static void update_visbox_attachment(IKinematics* k)
 {
 	script_attachment* att = static_cast<script_attachment*>(k->GetUpdateCallbackParam());
@@ -567,7 +574,7 @@ void script_attachment::UpdateXFORM(IKinematics* model, Fmatrix* mat)
         return;
     }
 
-    if (!model || (m_bone_callbacks[0] && m_bone_callbacks[0]->m_bone_id != BI_NONE))
+    if (!model || root_follows_callback(m_bone_callbacks))
         renderable.xform = *mat;
     else
         renderable.xform.mul_43(*mat, BoneTransform(model));
@@ -652,7 +659,7 @@ void script_attachment::ForceUpdateXFORM(bool recursive)
 				matrix = &Fidentity;
 			}
 
-			if (!model || (m_bone_callbacks[0] && m_bone_callbacks[0]->m_bone_id != BI_NONE))
+			if (!model || root_follows_callback(m_bone_callbacks))
 				renderable.xform = *matrix;
 			else
 				renderable.xform.mul_43(*matrix, BoneTransform(model));
@@ -661,7 +668,7 @@ void script_attachment::ForceUpdateXFORM(bool recursive)
 			model = m_parent_object->Visual() ? m_parent_object->Visual()->dcast_PKinematics() : nullptr;
 			matrix = m_parent_object->m_instance_holder ? &m_parent_object->m_instance_holder->GetTransform() : & m_parent_object->XFORM();
 
-			if (!model || (m_bone_callbacks[0] && m_bone_callbacks[0]->m_bone_id != BI_NONE))
+			if (!model || root_follows_callback(m_bone_callbacks))
 				renderable.xform = *matrix;
 			else
 				renderable.xform.mul_43(*matrix, BoneTransform(model));
