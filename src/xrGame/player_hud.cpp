@@ -2235,13 +2235,14 @@ void player_hud::set_hand_pose(u8 hand, LPCSTR sect, LPCSTR anm, float accrue, f
 
 	const motion_descr& M = phm->m_animations[Random.randI(phm->m_animations.size())];
 
+	// PlayCycle gives null when the blend pool is full or the hands have no such part (re_sync_hand checks too)
 	switch (hand)
 	{
 	case 0:
 	{
 		if (falloff) set_current_blend_falloff(4, falloff);
 		CBlend* B = m_model->PlayCycle(4, M.mid, mixin);
-		if (accrue)
+		if (accrue && B)
 			B->blendAccrue = accrue;
 		override_hand_pose[1] = true;
 	}
@@ -2250,7 +2251,7 @@ void player_hud::set_hand_pose(u8 hand, LPCSTR sect, LPCSTR anm, float accrue, f
 	{
 		if (falloff) set_current_blend_falloff(3, falloff);
 		CBlend* B = m_model_2->PlayCycle(3, M.mid, mixin);
-		if (accrue)
+		if (accrue && B)
 			B->blendAccrue = accrue;
 		override_hand_pose[0] = true;
 	}
@@ -2259,13 +2260,13 @@ void player_hud::set_hand_pose(u8 hand, LPCSTR sect, LPCSTR anm, float accrue, f
 	{
 		if (falloff) set_current_blend_falloff(4, falloff);
 		CBlend* B = m_model->PlayCycle(4, M.mid, mixin);
-		if (accrue)
+		if (accrue && B)
 			B->blendAccrue = accrue;
 		override_hand_pose[1] = true;
 
 		if (falloff) set_current_blend_falloff(3, falloff);
 		B = m_model_2->PlayCycle(3, M.mid, mixin);
-		if (accrue)
+		if (accrue && B)
 			B->blendAccrue = accrue;
 		override_hand_pose[0] = true;
 	}
@@ -2626,6 +2627,8 @@ void player_hud::re_sync_hand(bool left, float accrue, float falloff)
 //set cycle time (0...1) part: 0 = root; 1 = left hand; 2 = right hand
 void player_hud::set_part_cycle_time(u8 part, float time, float set_time)
 {
+	if (part >= MAX_PARTS) // Lua passes any number; blend_cycles has MAX_PARTS entries
+		return;
 	if (part == 0)
 	{
 		IKinematicsAnimated* target = m_attached_items[0] && m_attached_items[0]->m_model

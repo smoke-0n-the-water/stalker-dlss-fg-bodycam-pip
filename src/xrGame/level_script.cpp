@@ -1879,8 +1879,15 @@ void hud_adj_offs(int off, int idx, float x, float y, float z)
 void set_hud_offset(int type, int idx, float x, float y, float z)
 {
 	attachable_hud_item * hi = g_player_hud->attached_item(0);
-	if (hi)
-		hi->m_measures.m_hands_offset[type][idx].set(x, y, z);
+	if (!hi)
+		return;
+	auto& offsets = hi->m_measures.m_hands_offset; // [2][9]: a wrong index would write over the item's other data
+	if (type < 0 || type >= int(std::size(offsets)) || idx < 0 || idx >= int(std::size(offsets[0])))
+	{
+		Msg("! set_hud_offset: type %d / idx %d out of range", type, idx);
+		return;
+	}
+	offsets[type][idx].set(x, y, z);
 }
 
 void set_hud_offset(int type, int idx, const Fvector& offs)
@@ -2908,8 +2915,13 @@ void clear_hand_pose(u8 hand, float accrue = 0.f, float falloff = 0.f)
 
 ::luabind::object list_hand_motions(LPCSTR section)
 {
-	const player_hud_motion_container* motions = g_player_hud->get_hand_motions(section);
 	::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
+	if (!pSettings->section_exist(section)) // as set_hand_pose: the loader's r_section is a fatal error on a missing section
+	{
+		Msg("! list_hand_motions: section [%s] does not exist", section);
+		return table;
+	}
+	const player_hud_motion_container* motions = g_player_hud->get_hand_motions(section);
 	if (!motions) return table;
 
 	for (const player_hud_motion& motion : motions->m_anims)
