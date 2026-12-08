@@ -19,6 +19,17 @@ static bool root_follows_callback(const xr_map<u16, script_attachment_bone_cb*>&
 	return it != callbacks.end() && it->second && it->second->m_bone_id != BI_NONE;
 }
 
+namespace
+{
+// a motion-end callback that came due in Update(), with its attachment
+struct motion_end_call
+{
+	script_attachment* owner;
+	::luabind::functor<void>* cb;
+};
+xr_vector<motion_end_call> g_motion_end_due;
+}
+
 static void update_visbox_attachment(IKinematics* k)
 {
 	script_attachment* att = static_cast<script_attachment*>(k->GetUpdateCallbackParam());
@@ -532,11 +543,7 @@ void script_attachment::Update()
 		m_bStopAtEndAnimIsRunning = false;
 
         if (m_motion_end_cb)
-        {
-            auto cb = std::exchange(m_motion_end_cb, nullptr);
-            (*cb)();
-            xr_delete(cb);
-        }
+            g_motion_end_due.push_back({ this, std::exchange(m_motion_end_cb, nullptr) });
         else
 		PlayMotion("idle");
 	}
@@ -552,6 +559,27 @@ void script_attachment::Update()
 	{
 		pair.second->Update();
 	}
+}
+
+void script_attachment::RunMotionEndCallbacks()
+{
+	// by index: entries may be added or cleared while callbacks run
+	for (u32 i = 0; i < g_motion_end_due.size(); ++i)
+	{
+		::luabind::functor<void>* cb = std::exchange(g_motion_end_due[i].cb, nullptr);
+		if (!cb)
+			continue; // its attachment was destroyed by an earlier callback
+		(*cb)();
+		xr_delete(cb);
+	}
+	g_motion_end_due.clear();
+}
+
+void script_attachment::ForgetMotionEndCallbacks(script_attachment* owner)
+{
+	for (motion_end_call& call : g_motion_end_due)
+		if (call.owner == owner)
+			xr_delete(call.cb);
 }
 
 void script_attachment::UpdateXFORM(IKinematics* model, Fmatrix* mat)

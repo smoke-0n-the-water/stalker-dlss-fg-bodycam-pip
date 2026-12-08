@@ -1285,6 +1285,7 @@ void CLevel::OnFrame()
 		pair.second->Update();
         pair.second->UpdateXFORM(nullptr, nullptr);
     }
+	script_attachment::RunMotionEndCallbacks();
 
 	for (auto& light : g_pGamePersistent->ScriptLights)
 		light->Update();

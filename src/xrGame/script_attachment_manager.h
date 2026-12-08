@@ -155,6 +155,7 @@ public:
 		xr_delete(m_userdata);
 		xr_delete(m_ph_contact_callback_func);
         xr_delete(m_motion_end_cb);
+		ForgetMotionEndCallbacks(this);
 	}
 
 	virtual void spatial_register();
@@ -187,6 +188,10 @@ public:
 	u16 GetScriptLightBone() { return m_script_light_bone; }
 
 	void Update();
+	// Motion-end callbacks that came due in Update() run here, after the attachment loop: a callback may
+	// remove its own attachment, which Update() and the loop would otherwise go on using
+	static void RunMotionEndCallbacks();
+	static void ForgetMotionEndCallbacks(script_attachment* owner);
 	void UpdateXFORM(IKinematics* model, Fmatrix* mat);
 	void OnUpdateXFORM();
     void ForceUpdateXFORM(bool recursive = false);

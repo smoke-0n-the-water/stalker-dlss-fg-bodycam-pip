@@ -1325,6 +1325,7 @@ void CGameObject::UpdateCL()
 		if (att->GetType() == eSA_World && !m_instance_holder)
 			att->UpdateXFORM(Visual() ? Visual()->dcast_PKinematics() : nullptr, &XFORM());
 	}
+	script_attachment::RunMotionEndCallbacks();
 
 	if (H_Parent())
 		return;
