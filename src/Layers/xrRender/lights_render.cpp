@@ -13,6 +13,9 @@
 
 extern int ps_r2_shadow_omnipart_vischeck;
 
+// Lights render_lights drew without a shadow this call (shadow budget); their bShadow is restored at its end.
+static xr_vector<light*> s_shadow_capped;
+
 bool check_grass_shadow(light* L, CFrustum VB)
 {
 	// Grass shadows are allowed?
@@ -128,6 +131,76 @@ void CRender::render_lights(light_Package& LP)
 			}), source.end());
 			stats.ls_shadowed_after_vis += (u32)source.size();
 			stats.ls_shadowed_peak_after_vis = _max(stats.ls_shadowed_peak_after_vis, (u32)source.size());
+		}
+
+		// Shadow budget. Drawing shadow maps was the main thread's biggest cost in a busy base
+		// (2026-12-08 DX11 capture: ~130 shadow maps a frame, two thirds of the frame, GPU waiting).
+		// Lights keep their shadows nearest first, up to r__light_shadow_budget maps (a point light
+		// needs up to 6); the rest still light the scene this frame through the unshadowed path.
+		if (ps_r__light_shadow_budget > 0 && LP.v_shadowed.size() > u32(ps_r__light_shadow_budget))
+		{
+			struct Caster
+			{
+				light* owner;
+				float dist;
+				u32 maps;
+				bool keep;
+			};
+			static xr_vector<Caster> casters;
+			casters.clear();
+			for (light* L : LP.v_shadowed)
+			{
+				light* owner = L->m_parent ? L->m_parent : L;
+				auto it = std::find_if(casters.begin(), casters.end(), [owner](const Caster& c) { return c.owner == owner; });
+				if (it == casters.end())
+					casters.push_back({ owner, Device.vCameraPosition.distance_to(owner->position), 1, false });
+				else
+					++it->maps;
+			}
+			std::sort(casters.begin(), casters.end(), [](const Caster& a, const Caster& b)
+			{
+				if (a.owner->flags.bHudMode != b.owner->flags.bHudMode)
+					return a.owner->flags.bHudMode > b.owner->flags.bHudMode;
+				return a.dist < b.dist;
+			});
+			const u32 budget = u32(ps_r__light_shadow_budget);
+			u32 used = 0;
+			for (Caster& c : casters)
+			{
+				if (!used || c.owner->flags.bHudMode || used + c.maps <= budget)
+				{
+					c.keep = true;
+					used += c.maps;
+				}
+			}
+			const u32 wanted = (u32)LP.v_shadowed.size();
+			LP.v_shadowed.erase(std::remove_if(LP.v_shadowed.begin(), LP.v_shadowed.end(), [](light* L)
+			{
+				light* owner = L->m_parent ? L->m_parent : L;
+				return std::find_if(casters.begin(), casters.end(), [owner](const Caster& c) { return c.owner == owner && c.keep; }) == casters.end();
+			}), LP.v_shadowed.end());
+			u32 dropped = 0;
+			for (const Caster& c : casters)
+			{
+				if (c.keep)
+					continue;
+				// Cleared for this frame only (restored at the end of render_lights), so accum_point /
+				// accum_spot pick the unshadowed shader. Not set_shadow(): that would delete the omniparts.
+				c.owner->flags.bShadow = FALSE;
+				s_shadow_capped.push_back(c.owner);
+				if (c.owner->flags.type == IRender_Light::POINT)
+					LP.v_point.push_back(c.owner);
+				else
+					LP.v_spot.push_back(c.owner);
+				++dropped;
+			}
+			static u32 s_next_log_ms = 0;
+			if (dropped && Device.dwTimeGlobal >= s_next_log_ms)
+			{
+				Msg("* [ShadowBudget] %u shadow maps wanted, %u drawn; %u farther light(s) drawn without a shadow (r__light_shadow_budget %d)",
+					wanted, (u32)LP.v_shadowed.size(), dropped, ps_r__light_shadow_budget);
+				s_next_log_ms = Device.dwTimeGlobal + 60000;
+			}
 		}
 
 		{
@@ -374,7 +447,9 @@ void CRender::render_lights(light_Package& LP)
 		}
 	}
 
-
+	for (light* L : s_shadow_capped)
+		L->flags.bShadow = TRUE;
+	s_shadow_capped.clear();
 }
 
 void CRender::render_indirect(light* L)

@@ -341,6 +341,9 @@ float ps_r2_dhemi_light_scale = 0.2f;
 float ps_r2_dhemi_light_flow = 0.1f;
 int ps_r2_dhemi_count = 5; // 5
 int ps_r2_shadow_omnipart_vischeck = 1;
+// Shadow maps drawn per frame for point/spot lights (a point light uses up to 6). The nearest lights keep
+// their shadows; the rest still light the scene, without a shadow. 0 = no limit.
+int ps_r__light_shadow_budget = 24;
 int ps_r2_wait_sleep = 0;
 int ps_r2_qsync = 0;
 
@@ -2224,6 +2227,7 @@ void xrRender_initconsole()
 	CMD3(CCC_Mask, "r__optimize_shadow_geom", &psDeviceFlags2, rsOptShadowGeom);
 
 	CMD4(CCC_Integer, "r2_shadow_omnipart_vischeck", &ps_r2_shadow_omnipart_vischeck, 0, 1);
+	CMD4(CCC_Integer, "r__light_shadow_budget", &ps_r__light_shadow_budget, 0, 512);
 	CMD4(CCC_Integer, "r2_wait_sleep", &ps_r2_wait_sleep, 0, 1);
 	CMD4(CCC_Integer, "r2_qsync", &ps_r2_qsync, 0, 1);
 
