@@ -76,6 +76,44 @@ static void sun_sub_begin(u32) {}
 static void sun_sub_end(u32) {}
 #endif
 
+#if RENDER == R_R4
+// Sun cascade refresh cache. The middle and far cascades cost ~4 and ~5 ms of main-thread draw calls
+// a frame in a busy base (2026-12-08 capture), redrawing every NPC and object far away. Each one keeps a
+// copy of its last shadow map and light transform; on frames it skips, the copy goes back into the
+// shared shadow map before the accumulate, so the scope view, minmax, sun shafts and rain read the
+// same target as always. Any camera turn, move or sun change past a small threshold redraws at once.
+namespace
+{
+struct SunCascadeCache
+{
+	ID3DTexture2D* copy = nullptr;  // the cascade's last shadow map
+	ID3DTexture2D* source = nullptr; // shadow map it was copied from; a new one (vid_restart) drops the cache
+	Fmatrix xform;
+	Fvector cam_dir, cam_pos, sun_dir;
+	u32 next_frame = 0;
+	bool valid = false;
+};
+SunCascadeCache s_sun_cache[8];
+
+u32 sun_cache_delay(u32 cascade_ind, u32 count)
+{
+	if (cascade_ind == 0 || cascade_ind >= 8)
+		return 0;
+	return u32(cascade_ind == count - 1 ? ps_r__sun_cache_far : ps_r__sun_cache_mid);
+}
+}
+
+void sun_cascade_cache_release()
+{
+	for (SunCascadeCache& c : s_sun_cache)
+	{
+		_RELEASE(c.copy);
+		c.source = nullptr;
+		c.valid = false;
+	}
+}
+#endif
+
 #if defined(USE_DX10) || defined(USE_DX11)
 // depth only caster raster arming, the dx9 backend has no null shader path
 static void smap_null_arm(bool on) { RCache.arm_smap_null_ps(on); }
@@ -314,6 +352,35 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 		}
 	}
 
+#if RENDER == R_R4
+	// Reuse this cascade's last shadow map on its off frames (see SunCascadeCache above)
+	const u32 cache_delay = Target == TargetMain ? sun_cache_delay(cascade_ind, (u32)m_sun_cascades.size()) : 0;
+	ID3DTexture2D* smap_surface = Target->rt_smap_depth ? (ID3DTexture2D*)Target->rt_smap_depth->pSurface : nullptr;
+	SunCascadeCache* cache = cascade_ind < 8 ? &s_sun_cache[cascade_ind] : nullptr;
+	if (cache && cache->source != smap_surface)
+	{
+		_RELEASE(cache->copy);
+		cache->source = nullptr;
+		cache->valid = false;
+	}
+	bool reuse = false;
+	if (cache_delay && smap_surface && cache->valid && Device.dwFrame < cache->next_frame)
+	{
+		// cos 3 deg for the camera (the cascade is fitted to the view), cos 0.5 deg for the sun
+		reuse = Device.vCameraDirection.dotproduct(cache->cam_dir) > 0.99863f &&
+			Device.vCameraPosition.distance_to_sqr(cache->cam_pos) < 1.f &&
+			fuckingsun->direction.dotproduct(cache->sun_dir) > 0.99996f;
+	}
+	if (reuse)
+	{
+		PROF_EVENT("Render Cascade: reuse cached");
+		cascade.xform = cache->xform;
+		fuckingsun->X.D.combine = cache->xform;
+		HW.pContext->CopyResource(smap_surface, cache->copy);
+	}
+	else
+#endif
+	{
 	// Begin SMAP-render
     {
         PROF_EVENT("Render Cascade: SMAP traverse");
@@ -383,6 +450,33 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 
         // End SMAP-render
     }	
+
+#if RENDER == R_R4
+	if (cache_delay && smap_surface)
+	{
+		if (!cache->copy)
+		{
+			D3D_TEXTURE2D_DESC desc;
+			smap_surface->GetDesc(&desc);
+			if (FAILED(HW.pDevice->CreateTexture2D(&desc, nullptr, &cache->copy)))
+				cache->copy = nullptr;
+		}
+		if (cache->copy)
+		{
+			HW.pContext->CopyResource(cache->copy, smap_surface);
+			cache->source = smap_surface;
+			cache->xform = cascade.xform;
+			cache->cam_dir = Device.vCameraDirection;
+			cache->cam_pos = Device.vCameraPosition;
+			cache->sun_dir = fuckingsun->direction;
+			cache->next_frame = Device.dwFrame + cache_delay + 1;
+			cache->valid = true;
+		}
+	}
+	else if (cache)
+		cache->valid = false;
+#endif
+	}
 
 	// Accumulate
 	PROF_EVENT("Render Cascade: Accumulate");

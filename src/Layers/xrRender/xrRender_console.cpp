@@ -344,6 +344,10 @@ int ps_r2_shadow_omnipart_vischeck = 1;
 // Shadow maps drawn per frame for point/spot lights (a point light uses up to 6). The nearest lights keep
 // their shadows; the rest still light the scene, without a shadow. 0 = no limit.
 int ps_r__light_shadow_budget = 24;
+// Sun shadow cascade refresh: frames each far cascade reuses its last shadow map before drawing it again
+// (0 = every frame). The near cascade always redraws. A camera turn, move or sun change redraws at once.
+int ps_r__sun_cache_mid = 1;
+int ps_r__sun_cache_far = 2;
 int ps_r2_wait_sleep = 0;
 int ps_r2_qsync = 0;
 
@@ -2228,6 +2232,8 @@ void xrRender_initconsole()
 
 	CMD4(CCC_Integer, "r2_shadow_omnipart_vischeck", &ps_r2_shadow_omnipart_vischeck, 0, 1);
 	CMD4(CCC_Integer, "r__light_shadow_budget", &ps_r__light_shadow_budget, 0, 512);
+	CMD4(CCC_Integer, "r__sun_cache_mid", &ps_r__sun_cache_mid, 0, 3);
+	CMD4(CCC_Integer, "r__sun_cache_far", &ps_r__sun_cache_far, 0, 3);
 	CMD4(CCC_Integer, "r2_wait_sleep", &ps_r2_wait_sleep, 0, 1);
 	CMD4(CCC_Integer, "r2_qsync", &ps_r2_qsync, 0, 1);
 
