@@ -265,8 +265,8 @@ HUD_SOUND_COLLECTION_LAYERED::~HUD_SOUND_COLLECTION_LAYERED()
 
 void HUD_SOUND_COLLECTION_LAYERED::StopAllSounds()
 {
-	xr_vector<HUD_SOUND_COLLECTION>::iterator it = m_sound_items.begin();
-	xr_vector<HUD_SOUND_COLLECTION>::iterator it_e = m_sound_items.end();
+	auto it = m_sound_items.begin();
+	auto it_e = m_sound_items.end();
 
 	for (; it != it_e; ++it)
 	{
@@ -276,8 +276,8 @@ void HUD_SOUND_COLLECTION_LAYERED::StopAllSounds()
 
 void HUD_SOUND_COLLECTION_LAYERED::StopSound(LPCSTR alias)
 {
-	xr_vector<HUD_SOUND_COLLECTION>::iterator it = m_sound_items.begin();
-	xr_vector<HUD_SOUND_COLLECTION>::iterator it_e = m_sound_items.end();
+	auto it = m_sound_items.begin();
+	auto it_e = m_sound_items.end();
 
 	for (; it != it_e; ++it)
 	{
@@ -288,8 +288,8 @@ void HUD_SOUND_COLLECTION_LAYERED::StopSound(LPCSTR alias)
 
 void HUD_SOUND_COLLECTION_LAYERED::SetPosition(LPCSTR alias, const Fvector& pos)
 {
-	xr_vector<HUD_SOUND_COLLECTION>::iterator it = m_sound_items.begin();
-	xr_vector<HUD_SOUND_COLLECTION>::iterator it_e = m_sound_items.end();
+	auto it = m_sound_items.begin();
+	auto it_e = m_sound_items.end();
 
 	for (; it != it_e; ++it)
 	{
@@ -415,8 +415,8 @@ void HUD_SOUND_COLLECTION_LAYERED::PlaySound(LPCSTR alias, const Fvector& positi
 		}
 	}
 
-	xr_vector<HUD_SOUND_COLLECTION>::iterator it = m_sound_items.begin();
-	xr_vector<HUD_SOUND_COLLECTION>::iterator it_e = m_sound_items.end();
+	auto it = m_sound_items.begin();
+	auto it_e = m_sound_items.end();
 
 	for (; it != it_e; ++it)
 	{
@@ -428,8 +428,8 @@ void HUD_SOUND_COLLECTION_LAYERED::PlaySound(LPCSTR alias, const Fvector& positi
 
 HUD_SOUND_ITEM* HUD_SOUND_COLLECTION_LAYERED::FindSoundItem(LPCSTR alias, bool b_assert)
 {
-	xr_vector<HUD_SOUND_COLLECTION>::iterator it = m_sound_items.begin();
-	xr_vector<HUD_SOUND_COLLECTION>::iterator it_e = m_sound_items.end();
+	auto it = m_sound_items.begin();
+	auto it_e = m_sound_items.end();
 
 	for (; it != it_e; ++it)
 	{
@@ -478,6 +478,24 @@ void HUD_SOUND_COLLECTION_LAYERED::LoadSound(CInifile const* ini, LPCSTR section
 		HUD_SOUND_COLLECTION& snd_item = m_sound_items.back();
 		snd_item.LoadSound(section, line, alias, exclusive, type);
 		snd_item.m_alias = alias;
+	}
+}
+
+// empties the layers in place so the other layers never shift
+void HUD_SOUND_COLLECTION_LAYERED::UnLoadSound(LPCSTR alias)
+{
+	for (HUD_SOUND_COLLECTION& layer : m_sound_items)
+	{
+		if (layer.m_alias != alias)
+			continue;
+
+		for (HUD_SOUND_ITEM& item : layer.m_sound_items)
+		{
+			HUD_SOUND_ITEM::StopSound(item);
+			HUD_SOUND_ITEM::DestroySound(item);
+		}
+		layer.m_sound_items.clear();
+		layer.m_alias = shared_str();
 	}
 }
 //-Alundaio

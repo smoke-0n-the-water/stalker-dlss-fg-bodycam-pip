@@ -234,6 +234,10 @@ public:
 	void PrepareHudResources(bool imminent = false);
 	const HudMaterialState* DeferredHudMaterials();
 	bool DeferHudMaterialChange(int id, LPCSTR shader, LPCSTR texture, bool reset);
+	// Like HudItemData, but returns nullptr instead of loading the HUD model when the actor doesn't hold the item
+	attachable_hud_item* HudItemDataIfActor();
+	// Called by HudItemData right after the HUD model is loaded
+	virtual void on_hud_item_data_loaded() {}
 	bool IsAttachedToHUD();
 	virtual bool ParentIsActor();
 	virtual float GetNearWallRange();

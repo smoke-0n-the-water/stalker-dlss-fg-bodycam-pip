@@ -70,6 +70,7 @@ private:
 	// always enumerate the filesystem afresh.
 	struct StartupScanCache;
 	StartupScanCache* m_startup_scan_cache = nullptr;
+	xr_map<xr_string, size_t> m_init_scanned; // FS init only: recursively scanned folder -> archive count when its scan began
 
 	int m_iLockRescan;
 	void check_pathes();
@@ -106,6 +107,7 @@ private:
 	void ProcessArchive(LPCSTR path);
 	void ProcessOne(LPCSTR path, const _finddata_t& entry);
 	bool Recurse(LPCSTR path);
+	bool archives_touch(LPCSTR path, size_t first_archive);
 
 	files_it file_find_it(LPCSTR n);
 	// Caller must hold m_files_lock (shared for reads, exclusive if it mutates)

@@ -137,6 +137,7 @@ SSpecificCharacterData::SSpecificCharacterData()
 	m_sBioText = NULL;
 	m_sVisual.clear();
 	m_sSupplySpawn.clear();
+	m_pSupplyIni = NULL;
 	m_sNpcConfigSect.clear();
 
 
@@ -166,6 +167,7 @@ SSpecificCharacterData::SSpecificCharacterData()
 
 SSpecificCharacterData::~SSpecificCharacterData()
 {
+	xr_delete(m_pSupplyIni);
 }
 
 #endif
@@ -325,7 +327,6 @@ void CSpecificCharacter::Load(shared_str id)
 	m_OwnId = id;
 	inherited_shared::load_shared(m_OwnId, NULL);
 }
-
 
 void CSpecificCharacter::load_shared(LPCSTR)
 {
@@ -711,6 +712,22 @@ const CHARACTER_COMMUNITY& CSpecificCharacter::Community() const
 LPCSTR CSpecificCharacter::SupplySpawn() const
 {
 	return data()->m_sSupplySpawn.c_str();
+}
+
+CInifile& CSpecificCharacter::SupplyIni()
+{
+	if (!data()->m_pSupplyIni)
+#pragma warning(push)
+#pragma warning(disable:4238)
+		data()->m_pSupplyIni = xr_new<CInifile>(
+			&IReader(
+				(void*)SupplySpawn(),
+				xr_strlen(SupplySpawn())
+			),
+			FS.get_path("$game_config$")->m_Path
+		);
+#pragma warning(pop)
+	return (*data()->m_pSupplyIni);
 }
 
 LPCSTR CSpecificCharacter::NpcConfigSect() const

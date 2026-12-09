@@ -22,6 +22,8 @@ struct ITEM_DATA
 	int pos_in_file;
 	CUIXml* _xml;
 	XML_NODE* _node;
+	//loaded shared data of the item, NULL until the owner class caches it
+	mutable void* _shared_data = NULL;
 };
 
 typedef xr_vector<ITEM_DATA> T_VECTOR;

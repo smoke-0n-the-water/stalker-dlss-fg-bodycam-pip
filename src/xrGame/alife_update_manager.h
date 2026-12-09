@@ -31,6 +31,8 @@ protected:
 	float m_process_time_seconds;
 	float m_update_monster_factor;
 	u32 m_objects_per_update;
+	u32 m_scheduled_time_limit;
+	u32 m_switch_time;
 	bool m_changing_level;
 
 public:
@@ -57,6 +59,8 @@ public:
 	bool change_level(NET_Packet& net_packet);
 	void set_process_time(int microseconds);
 	void objects_per_update(const u32& objects_per_update);
+	void scheduled_time_limit(const u32& microseconds);
+	u32 scheduled_time_limit() const { return m_scheduled_time_limit; }
 	void set_switch_online(ALife::_OBJECT_ID id, bool value);
 	void set_switch_offline(ALife::_OBJECT_ID id, bool value);
 	void set_interactive(ALife::_OBJECT_ID id, bool value);

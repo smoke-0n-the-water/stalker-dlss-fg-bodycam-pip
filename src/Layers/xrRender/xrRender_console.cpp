@@ -662,6 +662,7 @@ float dm_current_fade = 47.5; //float(2*dm_current_size)-.5f;
 #endif
 float ps_current_detail_density = 0.6f;
 float ps_current_detail_height = 1.0f;
+bool details_reload_pending = false;
 xr_token ext_quality_token[] = {
 	{"qt_off", 0},
 	{"qt_low", 1},
@@ -914,6 +915,23 @@ public:
 
 //-AVO
 #endif
+
+// Rebuild details on next frame
+class CCC_DetailsReload : public IConsole_Command
+{
+public:
+	CCC_DetailsReload(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+
+	virtual void Execute(LPCSTR args)
+	{
+		if (!RImplementation.b_loaded)
+		{
+			Log("! details_reload: no level loaded");
+			return;
+		}
+		details_reload_pending = true;
+	}
+};
 
 class CCC_tf_Aniso : public CCC_Integer
 {
@@ -1794,6 +1812,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__tree_ib_reorder", &ps_r__tree_ib_reorder, 0, 1);
 	CMD4(CCC_Integer, "r__shader_prewarm", &ps_r__shader_prewarm, 0, 1);
 	CMD4(CCC_Integer, "r__tex_holder_diag", &ps_r__tex_holder_diag, 0, 1);
+	CMD1(CCC_DetailsReload, "details_reload");
 
 #ifdef DEBUG
 	CMD4(CCC_Float,		"r__detail_l_ambient",	&ps_r__Detail_l_ambient,	.5f,	.95f	);

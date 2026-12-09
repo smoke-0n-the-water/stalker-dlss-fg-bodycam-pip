@@ -150,6 +150,12 @@ void xrLogger::Msg(LPCSTR Msg, va_list argList)
 
 	formattedMessage[MsgSize] = 0;
 
+	if (IsDebuggerPresent())
+	{
+		OutputDebugStringA(formattedMessage);
+		OutputDebugStringA("\n");
+	}
+
 	SimpleMessage(formattedMessage, MsgSize);
 }
 

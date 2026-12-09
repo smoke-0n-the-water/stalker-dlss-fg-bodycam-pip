@@ -1091,9 +1091,18 @@ attachable_hud_item* CHudItem::HudItemData()
 			}
 			xr_delete(m_hud_materials);
 		}
+		on_hud_item_data_loaded();
 	}
 
 	return m_attachable;
+}
+
+attachable_hud_item* CHudItem::HudItemDataIfActor()
+{
+	if (!m_attachable && !ParentIsActor())
+		return nullptr;
+
+	return HudItemData();
 }
 
 bool CHudItem::IsAttachedToHUD()

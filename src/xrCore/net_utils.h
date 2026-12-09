@@ -69,7 +69,6 @@ public:
 		}
 		CopyMemory(&B.data[B.count], p, count);
 		B.count += count;
-		VERIFY(B.count < NET_PacketSizeLimit);
 	}
 
 	void w_seek(u32 pos, const void* p, u32 count);

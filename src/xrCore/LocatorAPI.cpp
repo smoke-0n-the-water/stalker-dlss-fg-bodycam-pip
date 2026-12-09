@@ -416,6 +416,7 @@ void CLocatorAPI::Register(LPCSTR name, u32 vfs, u32 crc, u32 ptr, u32 size_real
 	string_path path;
 	string_path folder;
 	u32 vfs_id = vfs;
+	const bool init = !m_Flags.is(flReady);
 	while (temp[0] && temp[1])
 	{
 		_splitpath(temp, path, folder, 0, 0);
@@ -438,6 +439,9 @@ void CLocatorAPI::Register(LPCSTR name, u32 vfs, u32 crc, u32 ptr, u32 size_real
 			if (m_Flags.test(flReady))
 				erase_negative_file_lookup(desc.name);
 		}
+		// during FS init every registered folder already has its parents (later, file_rename and unloads can break that)
+		else if (init && xr_strcmp(path, temp_file_name))
+			break;
 		xr_strcpy(temp, sizeof(temp), path);
 		if (xr_strlen(temp)) temp[xr_strlen(temp) - 1] = 0;
 		vfs_id = 0xffffffff;
@@ -763,6 +767,7 @@ bool ignore_path(const char* _path)
 
 bool CLocatorAPI::Recurse(const char* path)
 {
+	const size_t archives = m_archives.size();
     // Pin the listing across recursive cache rehashes and capacity fallback.
     std::shared_ptr<StartupScanCache::Directory> directory;
     if (m_startup_scan_cache)
@@ -780,7 +785,27 @@ bool CLocatorAPI::Recurse(const char* path)
         ProcessOne(path, entry);
 	if (path && path[0] != 0)
 		Register(path, 0xffffffff, 0, 0, 0, 0, 0);
+	if (!bNoRecurse && !m_Flags.is(flReady))
+		m_init_scanned[path] = archives;
 	return true;
+}
+
+// true if an archive with index >= first_archive registered a file or folder under path (loose files then need a rescan to win again)
+bool CLocatorAPI::archives_touch(LPCSTR path, size_t first_archive)
+{
+	if (first_archive >= m_archives.size())
+		return false;
+	string_path prefix;
+	xr_strcpy(prefix, sizeof(prefix), path);
+	xr_strlwr(prefix);
+	const size_t len = xr_strlen(prefix);
+	file desc;
+	desc.name = prefix;
+	xrSRWLockGuard guard(m_files_lock, true);
+	for (files_it it = m_files.lower_bound(desc); it != m_files.end() && 0 == strncmp(it->name, prefix, len); ++it)
+		if (it->vfs != 0xffffffff && it->vfs >= first_archive)
+			return true;
+	return false;
 }
 
 bool file_handle_internal(LPCSTR file_name, u32& size, int& file_handle);
@@ -979,7 +1004,10 @@ void CLocatorAPI::_initialize(u32 flags, LPCSTR target_folder, LPCSTR fs_name)
 
 			FS_Path* P = new FS_Path((p_it != pathes.end()) ? p_it->second->m_Path : root, lp_add, lp_def, lp_capt, fl);
 			bNoRecurse = !(fl & FS_Path::flRecurse);
-			Recurse(P->m_Path);
+			// a folder already scanned recursively is not scanned again, unless an archive registered since its scan began has entries under it
+			auto scanned = m_init_scanned.find(P->m_Path);
+			if (scanned == m_init_scanned.end() || archives_touch(P->m_Path, scanned->second))
+				Recurse(P->m_Path);
 			auto I = pathes.insert(std::make_pair(xr_strdup(id), P));
 #ifndef DEBUG
 			m_Flags.set(flCacheFiles, FALSE);
@@ -990,6 +1018,7 @@ void CLocatorAPI::_initialize(u32 flags, LPCSTR target_folder, LPCSTR fs_name)
 		r_close(pFSltx);
 		R_ASSERT(path_exist("$app_data_root$"));
 	};
+	m_init_scanned.clear();
 
 
     // A runtime rescan must see changes made after startup. Drop metadata and

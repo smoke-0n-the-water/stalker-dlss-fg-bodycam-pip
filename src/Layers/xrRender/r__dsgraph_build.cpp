@@ -144,10 +144,19 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
         {
             Fbox world_bb;
             world_bb.xform(pVisual->vis.box, *xform);
-            if (!RImplementation.HOM.visible(world_bb))
+            if (!RImplementation.HOM.visible(world_bb) && !(bus_layer_bits && ((val_busTag & bus_layer_bits) || ShaderBus::layer_root(val_pObject))
+                && !pVisual->dcast_ParticleCustom()))
                 return;
         }
     }
+
+	// an object the game does not draw goes to the object mask alone
+	if (bus_mask_only)
+	{
+		if (ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ))
+			bus_hidden.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh, false, IDSGraphManager::hud_unknown, val_fCustomFOV, val_busTag);
+		return;
+	}
 
 	// Distortive geometry should be marked and R2 special-cases it
 	// a) Allow to optimize RT order
@@ -320,7 +329,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 
 		case 1: {
 			(get_CamAttached() ? RGraph.mapCamAttached : RGraph.mapHUD).emplace_back(EPS, SSA, val_pObject, pVisual, xform, sh,
-				i_mask[CDSGraphManager::fl_hud], val_hud_role, val_fCustomFOV);
+				i_mask[CDSGraphManager::fl_hud], val_hud_role, val_fCustomFOV, val_busTag | (get_HUD() ? ShaderBus::hud_lens : 0));
 
 			// SSS: Deprecated
 			/*if (!sh->passes[0]->ps->hud_disabled)
@@ -337,7 +346,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 
 		case 2: {
 			(get_CamAttached() ? RGraph.mapScopeCamAttached : RGraph.mapScopeHUD).emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh,
-				i_mask[CDSGraphManager::fl_hud], val_hud_role, val_fCustomFOV);
+				i_mask[CDSGraphManager::fl_hud], val_hud_role, val_fCustomFOV, val_busTag | (get_HUD() ? ShaderBus::hud_lens : 0));
 			return;
 		}
 
@@ -366,7 +375,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
         if (sh->flags.bStrictB2F)
             RGraph.mapCustomFOVSorted.Sorted.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh, false, val_hud_role, val_fCustomFOV);
         else
-            RGraph.mapCustomFOV.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh, false, val_hud_role, val_fCustomFOV);
+            RGraph.mapCustomFOV.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh, false, val_hud_role, val_fCustomFOV, val_busTag);
 #if RENDER != R_R1
         if (sh->flags.bEmissive)
             RGraph.mapCustomFOVSorted.Emissive.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh_d, false, val_hud_role, val_fCustomFOV);
@@ -399,10 +408,10 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 		else
 		{
 			if (i_mask[CDSGraphManager::fl_cam])
-				RGraph.mapCamAttached.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh, i_mask[CDSGraphManager::fl_cam]);
+				RGraph.mapCamAttached.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh, i_mask[CDSGraphManager::fl_cam], IDSGraphManager::hud_unknown, 0.f, val_busTag);
 			else
 				RGraph.mapHUD.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh,
-					i_mask[CDSGraphManager::fl_hud], val_hud_role);
+					i_mask[CDSGraphManager::fl_hud], val_hud_role, 0.f, val_busTag);
 
 			/*
 #if RENDER==R_R4
@@ -446,7 +455,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	if (sh->flags.bStrictB2F && !pVisual->dcast_ParticleCustom())
 	{
 		auto& graph = val_fCustomFOV != 0.f ? RGraph.mapCustomFOVSorted.Sorted : RGraph.mapDynamicSorted.Sorted;
-		graph.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh, get_HUD(), val_hud_role, val_fCustomFOV);
+		graph.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh, get_HUD(), val_hud_role, val_fCustomFOV, val_busTag);
 		return;
 	}
 
@@ -500,7 +509,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 #if RENDER==R_R1
 		AddToRenderQueue(RGraph.mapDynamicPasses[shader_priority][iPass], item, pass);
 #else
-		AddToRenderQueue(RGraph.mapDynamicPasses[shader_priority][iPass], { 0, SSA, val_pObject, pVisual, xform, nullptr, get_HUD(), val_hud_role, val_fCustomFOV }, pass);
+		AddToRenderQueue(RGraph.mapDynamicPasses[shader_priority][iPass], { 0, SSA, val_pObject, pVisual, xform, sh, get_HUD(), val_hud_role, val_fCustomFOV, val_busTag }, pass);
 #endif
 	}
 }
@@ -719,10 +728,9 @@ void CDSGraphManager::add_Dynamic(IRenderVisual* piVisual, Fmatrix* xform)
 			add_Dynamic(pV->m_lod, xform);
 		else
 		{
-			//pV->CalculateBones(TRUE);
-			if (get_UI3D())
+			if (get_UI3D() || ((val_busTag & ~ShaderBus::hud_mask_bits) && bus_mask_runs()))
 				pV->CalculateBones(TRUE);
-			else if (main_occlusion())
+			if (!get_UI3D() && main_occlusion() && !bus_mask_only)
 				pV->CalculateWallmarks();
 			add_leafs_Dynamic(pV->children, xform);
 		}
@@ -788,10 +796,9 @@ void CDSGraphManager::add_Dynamic(dxRender_Visual* pVisual, Fmatrix* xform)
 			add_Dynamic(pV->m_lod, xform);
 		else
 		{
-			//pV->CalculateBones(TRUE);
-			if (get_UI3D())
+			if (get_UI3D() || ((val_busTag & ~ShaderBus::hud_mask_bits) && bus_mask_runs()))
 				pV->CalculateBones(TRUE);
-			else if (main_occlusion())
+			if (!get_UI3D() && main_occlusion() && !bus_mask_only)
 				pV->CalculateWallmarks();
 			add_leafs_Dynamic(pV->children, xform);
 		}
