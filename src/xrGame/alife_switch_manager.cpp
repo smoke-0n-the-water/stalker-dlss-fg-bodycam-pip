@@ -7,6 +7,7 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "stdafx.h"
+#include "../xrCore/perf_slow_event.h"
 
 int g_dbg_log_spawns = 0; // console dbg_log_spawns, see CALifeSwitchManager::add_online
 #include "alife_switch_manager.h"
@@ -232,6 +233,10 @@ void CALifeSwitchManager::try_switch_offline(CSE_ALifeDynamicObject* I)
 
 void CALifeSwitchManager::switch_object(CSE_ALifeDynamicObject* I)
 {
+    shared_str perf_name;
+    if (perf_capture::enabled()) perf_name = I->s_name;
+    // Hold the section name across release(I) paths; never inspect I afterward.
+    PERF_SCOPE("alife_object_switch", perf_name.c_str(), I->ID);
 	if (I->redundant())
 	{
 		release(I);

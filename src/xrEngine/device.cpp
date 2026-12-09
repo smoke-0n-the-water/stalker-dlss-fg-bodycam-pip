@@ -145,6 +145,21 @@ void CRenderDevice::End(void)
 #endif // #ifdef INGAME_EDITOR
 	if (dwPrecacheFrame)
 	{
+		// Finish precache once 12 frames in a row took under 25 ms: the rest only repeat finished warm-up.
+		// -precache_full keeps the whole count. From Bodycam V0.4.
+		static const bool precache_full = strstr(Core.Params, "-precache_full") != nullptr;
+		static CTimer precache_frame_timer;
+		static u32 cheap_frames = 0;
+		if (dwPrecacheFrame == dwPrecacheTotal)
+			cheap_frames = 0;
+		else
+			cheap_frames = precache_frame_timer.GetElapsed_ms() < 25 ? cheap_frames + 1 : 0;
+		precache_frame_timer.Start();
+		// Stop at 6, not 1: CGamePersistent binds game_loaded() at frame 5 (loading-screen script
+		// callbacks, crash saving, tutorial XML), and jumping past it skipped all of that.
+		if (!precache_full && cheap_frames >= 12 && dwPrecacheFrame > 6)
+			dwPrecacheFrame = 6;
+
 		::Sound->set_master_volume(0.f);
 		dwPrecacheFrame--;
 

@@ -1,4 +1,5 @@
 #include "pch_script.h"
+#include "../xrCore/perf_slow_event.h"
 #include "xrServer_Objects_ALife_All.h"
 #include "level.h"
 #include "game_cl_base.h"
@@ -33,6 +34,7 @@ void CLevel::cl_Process_Spawn(NET_Packet& P)
 	P.r_stringZ(s_name);
 	PROF_EVENT("CLevel::cl_Process_Spawn", PROF_CAT(GameLogic));
 	spawn_cost::Owner spawn_timer("SpawnTime", s_name.c_str(), g_bootComplete ? spawn_time_log : 0);
+	PERF_SCOPE("client_spawn", s_name.c_str(), Device.dwFrame);
 
 	CSE_Abstract* E = nullptr;
 	{
@@ -119,6 +121,8 @@ void CLevel::g_cl_Spawn(LPCSTR name, u8 rp, u16 flags, Fvector pos)
 
 void CLevel::g_sv_Spawn(CSE_Abstract* E)
 {
+	const shared_str perf_spawn_name = perf_capture::enabled() ? E->s_name : shared_str();
+	PERF_SCOPE("client_spawn_apply", perf_spawn_name.c_str(), Device.dwFrame);
 #ifdef DEBUG_MEMORY_MANAGER
 	size_t							E_mem = 0;
 	if (g_bMEMO)	{
@@ -144,7 +148,7 @@ void CLevel::g_sv_Spawn(CSE_Abstract* E)
 	const EngineErrorLogger::ObjectScope diagnostic_object("net_Spawn", E, &describe_spawn);
 	CObject* O = nullptr;
 	{
-
+		PERF_SCOPE("client_spawn_create", perf_spawn_name.c_str(), Device.dwFrame);
 		O = Objects.Create(*E->s_name);
 	}
 	// Msg				("--spawn--CREATE: %f ms",1000.f*T.GetAsync());
@@ -160,7 +164,12 @@ void CLevel::g_sv_Spawn(CSE_Abstract* E)
         return;
     }
 
-	if (!O->net_Spawn(E))
+	const bool spawned = [&]()
+	{
+		PERF_SCOPE("client_spawn_net", perf_spawn_name.c_str(), Device.dwFrame);
+		return O->net_Spawn(E);
+	}();
+	if (!spawned)
 	{
         Msg("! Failed to spawn entity '%s', net_Spawn failed", *E->s_name);
 		O->net_Destroy();

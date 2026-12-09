@@ -135,8 +135,9 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
     }
     
 
-	// HOM occlusion culling for dynamic objects
-    if (ps_r__common_flags.test(RFLAG_HOM_DYNAMIC))
+	// HOM occlusion culling for dynamic objects; HUD meshes draw over the world, so nothing in it hides them
+	// (a weapon's laser dot is a quad tens of metres ahead, inside the wall it lights). From Bodycam V0.4.
+    if (ps_r__common_flags.test(RFLAG_HOM_DYNAMIC) && !get_HUD())
     {
 #if RENDER!=R_R1
         if (main_occlusion())

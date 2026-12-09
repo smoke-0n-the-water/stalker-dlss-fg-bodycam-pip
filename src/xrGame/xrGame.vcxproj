@@ -1304,6 +1304,7 @@
     <ClInclude Include="holder_custom.h" />
     <ClInclude Include="HUDCrosshair.h" />
     <ClInclude Include="HudItem.h" />
+    <ClInclude Include="hud_model_prefetch.h" />
     <ClInclude Include="HUDManager.h" />
     <ClInclude Include="HUDRecon.h" />
     <ClInclude Include="HudSound.h" />
@@ -3660,6 +3661,10 @@
     </ClCompile>
     <ClCompile Include="HUDCrosshair.cpp" />
     <ClCompile Include="HudItem.cpp" />
+    <ClCompile Include="hud_model_prefetch.cpp">
+      <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
+    </ClCompile>
     <ClCompile Include="HUDManager.cpp" />
     <ClCompile Include="HUDRecon.cpp" />
     <ClCompile Include="HudSound.cpp" />

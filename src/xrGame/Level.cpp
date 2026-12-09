@@ -1,4 +1,5 @@
 #include "pch_script.h"
+#include "../xrCore/perf_slow_event.h"
 #include "xrEngine/FDemoRecord.h"
 #include "xrEngine/FDemoPlay.h"
 #include "xrEngine/Environment.h"
@@ -70,6 +71,7 @@
 #include "PHDebug.h"
 #include "debug_text_tree.h"
 #endif
+#include "hud_model_prefetch.h"
 extern ENGINE_API bool g_dedicated_server;
 extern ENGINE_API BOOL	g_bootComplete;
 extern CUISequencer* g_tutorial;
@@ -301,6 +303,7 @@ CLevel::~CLevel()
     PROF_EVENT("CLevel::~CLevel");
     //crash_saving::save_impl = nullptr; // CLevel not available, disable crash save
     FirstPerson::Reset();
+    hud_model_prefetch_wait();
     xr_delete(g_player_hud);
     delete_data(m_script_attachments);
     delete_data(hud_zones_list);
@@ -561,17 +564,22 @@ int CLevel::GetSpawnEventPriority(const NET_Event& e) const
     return 0;
 }
 
-bool CLevel::SpawnEventCompare(const NET_Event& a, const NET_Event& b) const
-{
-    return GetSpawnEventPriority(a) > GetSpawnEventPriority(b);
-}
-
-// demonized: If called manually, be aware of ProcessPrefetchEvents thread, which may modify spawn_events queue at the same time, maybe fix later
+// Stable sort by descending priority. Each priority is parsed once: a deferred spawn burst stays
+// queued for several frames and this runs every frame, so comparator parsing would cost milliseconds.
 void CLevel::SortSpawnEventsQueue()
 {
     xrSRWLockGuard g(prefetch_lock);
     auto& queue = spawn_events->queue;
-    std::stable_sort(queue.begin(), queue.end(), [this](const NET_Event& a, const NET_Event& b) { return SpawnEventCompare(a, b); });
+    xr_vector<std::pair<int, u32>> order;
+    order.reserve(queue.size());
+    for (u32 i = 0; i < queue.size(); ++i)
+        order.emplace_back(GetSpawnEventPriority(queue[i]), i);
+    std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    xr_vector<NET_Event> sorted;
+    sorted.reserve(queue.size());
+    for (const auto& o : order)
+        sorted.push_back(std::move(queue[o.second]));
+    queue.swap(sorted);
 }
 
 void CLevel::ProcessPrefetchEvents(void* args)
@@ -640,6 +648,10 @@ void CLevel::ProcessPrefetchEvents(void* args)
                     }
                 }
             }
+            for (const auto& model : E.hud_models)
+            {
+                hud_model_load(model.c_str()); // returns at once when the base is already registered
+            }
         }
 
         if (*closeSignal)
@@ -677,8 +689,19 @@ void CLevel::ProcessSpawnEvents()
         }
 	}
 
-	for (const auto& E : events_to_process)
+	// In play, spread a burst over frames: one stalker with its script binder costs about 13 ms,
+	// and A-Life often brings a squad online at once. The queue order (parentless objects first,
+	// then their items) is kept, so an item never runs before its deferred parent. Loading
+	// screens spawn everything at once.
+	const bool spread = !Device.dwPrecacheFrame && !load_screen_renderer.b_registered;
+	CTimer budget;
+	budget.Start();
+	size_t next = 0;
+	for (; next < events_to_process.size(); ++next)
 	{
+		if (spread && next && budget.GetElapsed_ms_f() > 4.f)
+			break;
+		const auto& E = events_to_process[next];
 		auto data = make_intrusive<ProcessNetPacket>();
 		u16 ID, dest, type;
 		NET_Packet& P = data->P;
@@ -773,6 +796,28 @@ void CLevel::ProcessSpawnEvents()
 		P.r_begin(dummy16);
 		cl_Process_Spawn(P);
 	}
+	deferred_spawn_ids.clear();
+	if (next < events_to_process.size())
+	{
+		xrSRWLockGuard g(prefetch_lock);
+		// the deferred events keep their prefetch data; the prefetch thread may have added newer entries
+		for (size_t i = next; i < events_to_process.size(); ++i)
+		{
+			NET_Packet P;
+			events_to_process[i].implication(P);
+			u16 parent_id;
+			shared_str section;
+			const u16 obj_id = GetSpawnInfo(P, parent_id, section);
+			deferred_spawn_ids.push_back(obj_id);
+			const auto it = spawn_events_data_copy.find(obj_id);
+			if (it != spawn_events_data_copy.end())
+				spawn_events_data->emplace(it->first, it->second);
+		}
+		std::sort(deferred_spawn_ids.begin(), deferred_spawn_ids.end());
+		auto& queue = spawn_events->queue;
+		queue.insert(queue.begin(), std::make_move_iterator(events_to_process.begin() + next),
+			std::make_move_iterator(events_to_process.end()));
+	}
 }
 #endif
 
@@ -789,6 +834,10 @@ void CLevel::ProcessGameEvents()
 			events_to_process.swap(game_events->queue);
 		}
 	}
+#ifdef SPAWN_ANTIFREEZE
+	// events for an object whose spawn was deferred run after it spawns, in their original order
+	xr_vector<NET_Event> events_to_postpone;
+#endif
 
 	// Game events
 	{
@@ -805,6 +854,13 @@ void CLevel::ProcessGameEvents()
 
 //AVO: spawn antifreeze implementation, originally by alpet, reritten by demonized
 #ifdef SPAWN_ANTIFREEZE
+			if (!deferred_spawn_ids.empty() && M_EVENT == ID &&
+				std::binary_search(deferred_spawn_ids.begin(), deferred_spawn_ids.end(), dest))
+			{
+				events_to_postpone.push_back(*it);
+				it++;
+				continue;
+			}
 			if (spawn_antifreeze && g_bootComplete)
 			{
 				// Postpone M_EVENT for postponed spawns
@@ -891,11 +947,17 @@ void CLevel::ProcessGameEvents()
 							safe_insert(models, obj->visual()->get_visual());
 						}
 
+						// First-person model of an item spawned into the actor's inventory
+						models_set hud_models;
+						if (Actor() && parent_id == Actor()->ID())
+							safe_insert(hud_models, hud_model_of(section));
+
 						if (!models.empty())
 						{
 							auto& E = data->E;
 							E.p = P;
 							E.models = models;
+							E.hud_models = hud_models;
                             E.id = obj_id;
                             E.hasAlifeObject = obj != nullptr;
 
@@ -1007,6 +1069,12 @@ void CLevel::ProcessGameEvents()
 		prefetch_events->insert(prefetch_events->end(), events_to_prefetch.begin(), events_to_prefetch.end());
 		unpausePrefetchThreadSignal();
 	}
+	if (!events_to_postpone.empty())
+	{
+		xrSRWLockGuard g(prefetch_lock);
+		auto& queue = game_events->queue;
+		queue.insert(queue.begin(), std::make_move_iterator(events_to_postpone.begin()), std::make_move_iterator(events_to_postpone.end()));
+	}
 #endif
 
 	if (OnServer() && GameID() != eGameIDSingle)
@@ -1069,6 +1137,7 @@ extern std::atomic<u32> g_prof_binder_updates;
 void CLevel::OnFrame()
 {
 	PROF_EVENT("CLevel::OnFrame()", PROF_CAT(GameLogic));
+    PERF_SCOPE("main_level_frame", "CLevel::OnFrame", Device.dwFrame);
 
     // demonized: update wallmarks before rendering
     ::Render->update_Wallmarks();
@@ -1108,11 +1177,17 @@ void CLevel::OnFrame()
 	else
 	{
 		Device.Statistic->netClient1.Begin();
-		ClientReceive();
+		{
+			PERF_SCOPE("load_tail_level", "client receive", Device.dwFrame);
+			ClientReceive();
+		}
 		Device.Statistic->netClient1.End();
 	}
 	
-	ProcessGameEvents();
+	{
+		PERF_SCOPE("load_tail_level", "game events", Device.dwFrame);
+		ProcessGameEvents();
+	}
 #ifdef SPAWN_ANTIFREEZE
 	{
 		bool queueEmpty = false;
@@ -1120,10 +1195,18 @@ void CLevel::OnFrame()
 			xrSRWLockGuard g(prefetch_lock);
 			queueEmpty = spawn_events->queue.empty();
 		}
-		if (!queueEmpty)
+		if (queueEmpty)
+			deferred_spawn_ids.clear(); // deferred spawns live in the queue; none left, nothing to wait for
+		else
 		{
-			SortSpawnEventsQueue();
-			ProcessSpawnEvents();
+			{
+				PERF_SCOPE("load_tail_level", "sort spawn queue", Device.dwFrame);
+				SortSpawnEventsQueue();
+			}
+			{
+				PERF_SCOPE("load_tail_level", "spawn events", Device.dwFrame);
+				ProcessSpawnEvents();
+			}
 		}
 	}
 #endif
@@ -1133,19 +1216,28 @@ void CLevel::OnFrame()
 	if (!g_dedicated_server)
 	{
 		// the map update may run on the parallel thread so removals are reported to script from here
-		MapManager().FlushRemovedNotify();
+		{
+			PERF_SCOPE("load_tail_level", "map removal callbacks", Device.dwFrame);
+			MapManager().FlushRemovedNotify();
+		}
 
 		if (g_mt_config.test(mtMap))
 			Device.seqParallel.push_back(xr_make_delegate(m_map_manager, &CMapManager::Update));
 		else
+		{
+			PERF_SCOPE("load_tail_level", "map manager update", Device.dwFrame);
 			MapManager().Update();
+		}
 
         if (!mt_TaskManager && Device.dwPrecacheFrame == 0)
             GameTaskManager().UpdateTasks();
 	}
 
 	// Inherited update
-	inherited::OnFrame();
+	{
+		PERF_SCOPE("load_tail_level", "level object update", Device.dwFrame);
+		inherited::OnFrame();
+	}
 #if XRCORE_PROFILER == PROFILER_OPTICK
 	PROF_TAG("stalker UpdateCL", g_prof_stalker_updates.exchange(0));
 	PROF_TAG("binder updates", g_prof_binder_updates.exchange(0));
@@ -1237,10 +1329,13 @@ void CLevel::OnFrame()
 #endif
 	g_pGamePersistent->Environment().SetGameTime(GetEnvironmentGameDayTimeSec(),
 	                                             game->GetEnvironmentGameTimeFactor());
-	if (!mt_ph_commander)
+	// Never run Lua script processors or physics commanders on Device.seqParallel when mtLUA_GC is enabled.
+	const bool defer_ph_commander = mt_ph_commander && !g_mt_config.test(mtLUA_GC);
+	if (!defer_ph_commander)
 	{
 		PROF_EVENT("m_ph_commander", PROF_CAT(Script));
-		ai().script_engine().script_process(ScriptEngine::eScriptProcessorLevel)->update();
+		if (CScriptProcess* sp = ai().script_engine().script_process(ScriptEngine::eScriptProcessorLevel))
+			sp->update();
 
 		{
 			PROF_EVENT("ph_commander", PROF_CAT(Physics));
@@ -1302,24 +1397,33 @@ extern BOOL psLua_ParallelGC_debug;
 void CLevel::script_gc()
 {
 	PROF_TAG("lua KB", lua_gc(ai().script_engine().lua(), LUA_GCCOUNT, 0));
-	if (mt_ph_commander)
+	if (mt_ph_commander && !g_mt_config.test(mtLUA_GC))
 	{
 		PROF_EVENT("m_ph_commander", PROF_CAT(Script));
-		ai().script_engine().script_process(ScriptEngine::eScriptProcessorLevel)->update();
+		{
+			PERF_SCOPE("script_process", "CLevel::script_gc");
+			if (CScriptProcess* sp = ai().script_engine().script_process(ScriptEngine::eScriptProcessorLevel))
+				sp->update();
+		}
 
 		{
 			PROF_EVENT("ph_commander", PROF_CAT(Physics));
+			PERF_SCOPE("physics_commander", "CLevel::script_gc");
 			m_ph_commander->update();
 		}
 		{
 			PROF_EVENT("ph_commander_scripts", PROF_CAT(Script));
+			PERF_SCOPE("physics_script_commander", "CLevel::script_gc");
 			m_ph_commander_scripts->update();
 		}
 	}
 	if (!(psLua_ParallelGC && Device.LuaGC))
 	{
 		PROF_EVENT("CLevel::script_gc", PROF_CAT(Script));
-		lua_gc(ai().script_engine().lua(), LUA_GCSTEP, psLUA_GCSTEP);
+		{
+			PERF_SCOPE("lua_gc_step", "CLevel::script_gc");
+			lua_gc(ai().script_engine().lua(), LUA_GCSTEP, psLUA_GCSTEP);
+		}
 	}
 	
 }
@@ -1451,15 +1555,19 @@ void CLevel::OnRender()
 		ScriptDebugRender();
 	}
 
-	for (u32 I = 0; I < Level().Objects.o_count(); I++)
+	// both draws do nothing unless one of these flags is set; skip the per-object casts otherwise
+	if (psDeviceFlags2.test(rsDBGDrawPHShapes | rsDBGDrawPHBones))
 	{
-		CObject* _O = Level().Objects.o_get_by_iterator(I);
-		CGameObject* obj = smart_cast<CGameObject*>(_O);
-		if (obj) obj->DBGDrawPhysicsShell();
-	}
+		for (u32 I = 0; I < Level().Objects.o_count(); I++)
+		{
+			CObject* _O = Level().Objects.o_get_by_iterator(I);
+			CGameObject* obj = smart_cast<CGameObject*>(_O);
+			if (obj) obj->DBGDrawPhysicsShell();
+		}
 
-	for (auto& pair : m_script_attachments)
-		pair.second->DBGDrawPhysicsShell();
+		for (auto& pair : m_script_attachments)
+			pair.second->DBGDrawPhysicsShell();
+	}
 
 #ifdef DEBUG
     draw_wnds_rects();

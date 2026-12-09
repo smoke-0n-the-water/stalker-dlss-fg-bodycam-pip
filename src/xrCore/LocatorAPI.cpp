@@ -16,6 +16,7 @@
 #include "FS_internal.h"
 #include "stream_reader.h"
 #include "file_stream_reader.h"
+#include "perf_slow_event.h"
 
 const u32 BIG_FILE_READER_WINDOW_SIZE = 1024 * 1024;
 
@@ -53,61 +54,6 @@ struct _open_file
 	}
 };
 
-template <typename T>
-struct eq_pointer;
-
-template <>
-struct eq_pointer<IReader>
-{
-	IReader* _val;
-
-	eq_pointer(IReader* p) : _val(p)
-	{
-	}
-
-	bool operator ()(const _open_file& itm) const
-	{
-		return (_val == itm._reader);
-	}
-};
-
-template <>
-struct eq_pointer<CStreamReader>
-{
-	CStreamReader* _val;
-
-	eq_pointer(CStreamReader* p) : _val(p)
-	{
-	}
-
-	bool operator ()(const _open_file& itm) const
-	{
-		return (_val == itm._stream_reader);
-	}
-};
-
-struct eq_fname_free
-{
-	shared_str _val;
-	eq_fname_free(shared_str s) { _val = s; }
-
-	bool operator ()(const _open_file& itm) const
-	{
-		return (_val == itm._fn && itm._reader == NULL);
-	}
-};
-
-struct eq_fname_check
-{
-	shared_str _val;
-	eq_fname_check(shared_str s) { _val = s; }
-
-	bool operator ()(const _open_file& itm) const
-	{
-		return (_val == itm._fn && itm._reader != NULL);
-	}
-};
-
 XRCORE_API xr_vector<_open_file> g_open_files;
 
 #ifdef PROFILE_CRITICAL_SECTIONS
@@ -116,20 +62,13 @@ static xrCriticalSection g_open_files_lock(MUTEX_PROFILE_ID(g_open_files));
 static xrCriticalSection g_open_files_lock;
 #endif
 
-// Caller must hold g_open_files_lock.
-static _open_file& find_free_item_locked(const shared_str& _fname)
-{
-	xr_vector<_open_file>::iterator it = std::find_if(g_open_files.begin(), g_open_files.end(), eq_fname_free(_fname));
-	if (it == g_open_files.end())
-	{
-		g_open_files.resize(g_open_files.size() + 1);
-		_open_file& _of = g_open_files.back();
-		_of._fn = _fname;
-		_of._used = 0;
-		return _of;
-	}
-	return *it;
-}
+// Indexes beside g_open_files (which keeps its order for _dump_open_files; entries are never removed), so opens
+// and closes do not scan the whole list: positions per file name, and the position holding each open reader.
+// Both are guarded by g_open_files_lock. From Bodycam V0.4.
+static xr_unordered_map<const void*, xr_vector<u32>> g_open_files_by_name;
+static xr_unordered_map<const void*, u32> g_open_files_by_reader;
+
+static const void* open_file_key(const shared_str& name) { return name.c_str(); }
 
 static void setup_reader(CStreamReader* _r, _open_file& _of)
 {
@@ -153,11 +92,28 @@ void _register_open_file(T* _r, LPCSTR _fname)
 		xrCriticalSectionGuard guard(g_open_files_lock);
 		shared_str f = filename.c_str();
 
-		already_open = std::find_if(g_open_files.begin(), g_open_files.end(), eq_fname_check(f)) != g_open_files.end();
+		xr_vector<u32>& positions = g_open_files_by_name[open_file_key(f)];
+		u32 free_position = u32(-1);
+		for (u32 position : positions)
+		{
+			if (g_open_files[position]._reader != NULL)
+				already_open = true;
+			else if (free_position == u32(-1))
+				free_position = position;
+		}
+		if (free_position == u32(-1))
+		{
+			free_position = u32(g_open_files.size());
+			g_open_files.resize(g_open_files.size() + 1);
+			g_open_files.back()._fn = f;
+			g_open_files.back()._used = 0;
+			positions.push_back(free_position);
+		}
 
-		_open_file& _of = find_free_item_locked(f);
-	setup_reader(_r, _of);
-	_of._used += 1;
+		_open_file& _of = g_open_files[free_position];
+		setup_reader(_r, _of);
+		_of._used += 1;
+		g_open_files_by_reader[_r] = free_position;
 	}
 
 	// Do not call the logging subsystem while holding the file tracking lock.
@@ -175,10 +131,11 @@ void _unregister_open_file(T* _r)
 	{
 		xrCriticalSectionGuard guard(g_open_files_lock);
 
-	xr_vector<_open_file>::iterator it = std::find_if(g_open_files.begin(), g_open_files.end(), eq_pointer<T>(_r));
-		if (it != g_open_files.end())
+		auto it = g_open_files_by_reader.find(_r);
+		if (it != g_open_files_by_reader.end())
 		{
-			it->_reader = NULL;
+			g_open_files[it->second]._reader = NULL;
+			g_open_files_by_reader.erase(it);
 			found = true;
 		}
 	}
@@ -1536,6 +1493,7 @@ bool CLocatorAPI::check_for_file(LPCSTR path, LPCSTR _fname, string_path& fname,
 template <typename T>
 T* CLocatorAPI::r_open_impl(LPCSTR path, LPCSTR _fname)
 {
+	PERF_SCOPE("file_open", _fname);
 	PROF_EVENT("r_open_impl");
 	T* R = 0;
 	string_path fname;

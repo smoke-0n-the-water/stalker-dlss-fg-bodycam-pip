@@ -594,6 +594,7 @@ void CGamePersistent::game_loaded()
 				 )
 		{
 			Msg("intro_start game_loaded");
+			CUISequencer::PreloadXml();
 
             // demonized: Reset mouse state on loading the game
             pInput->resetMouseState();

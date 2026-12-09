@@ -499,14 +499,17 @@ void CWallmarksEngine::Render()
             FVF::LIT* w_verts, * w_start;
             BeginStream(hGeom, w_offset, w_verts, w_start);
 
-            // A mark can have more vertices than one lock (static marks are uncapped and can reach 22k
-            // triangles on dense geometry), so write it in chunks that fit, flushing between them.
+            // A mark can hold more vertices than one lock (uncapped marks reach 22k triangles on dense level
+            // geometry): write it in whole triangles, flushing and relocking whenever the lock is full.
+            // write(first, count) emits vertices [first, first + count) of the mark and returns false to stop.
             auto write_bounded = [&](u32 total, BOOL suppress_cull, auto&& write)
             {
+                const u32 lock_cap = (max_verts - 1) / 3 * 3; // the stream is flushed at max_verts
                 for (u32 first = 0; first < total;)
                 {
-                    const u32 count = _min(total - first, max_verts);
-                    if (u32(w_verts - w_start) + count > max_verts)
+                    const u32 room = (max_verts - 1 - u32(w_verts - w_start)) / 3 * 3;
+                    const u32 count = _min(total - first, lock_cap);
+                    if (room < count)
                     {
                         FlushStream(hGeom, slot->shader, w_offset, w_verts, w_start, suppress_cull);
                         BeginStream(hGeom, w_offset, w_verts, w_start);

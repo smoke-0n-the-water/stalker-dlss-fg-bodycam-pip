@@ -24,6 +24,7 @@
 #include "HudMaterialState.h"
 
 #include "script_attachment_manager.h"
+#include "hud_model_prefetch.h"
 
 ENGINE_API extern float psHUD_FOV_def;
 int g_nearwall = NW_FOV;
@@ -623,12 +624,16 @@ extern ENGINE_API BOOL g_bootComplete;
 
 void CHudItem::OnH_A_Chield()
 {
+	if (m_attachable || !smart_cast<CActor*>(object().H_Parent()))
+		return;
+	// Pickups during play: the first-person model loads on a worker before its first use (Bodycam V0.4).
+	if (g_bootComplete)
+	{
+		hud_model_prefetch_async(object().cNameSect());
+		return;
+	}
 	// Items the actor carries at a save or level load: build the HUD model now, behind the loading
 	// screen, instead of on the first draw ([HudTime] measured 50-90 ms of model load per weapon).
-	// Not on a worker: hud_loading is a global that also steers world models loading on this thread.
-	// Pickups during play are left alone so the cost does not just move to the pickup.
-	if (g_bootComplete || !smart_cast<CActor*>(object().H_Parent()))
-		return;
 	LPCSTR visual = READ_IF_EXISTS(pSettings, r_string, hud_sect, "item_visual", nullptr);
 	if (!visual)
 		return;
@@ -1065,6 +1070,8 @@ attachable_hud_item* CHudItem::HudItemData()
 	if (!m_attachable)
 	{
 		current_player_hud_sect = hud_sect;
+		// a pickup prefetch may still be loading this model on a worker: let it finish, then use its base
+		hud_model_prefetch_wait_for(READ_IF_EXISTS(pSettings, r_string, hud_sect, "item_visual", nullptr));
 		m_attachable = xr_new<attachable_hud_item>(g_player_hud);
 		m_attachable->m_parent_hud_item = this;
 		m_attachable->load(hud_sect);

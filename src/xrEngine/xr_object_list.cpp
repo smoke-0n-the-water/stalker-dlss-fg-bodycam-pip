@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "../xrCore/engine_error_logger.h"
+#include "../xrCore/perf_slow_event.h"
 #include "igame_level.h"
 #include "igame_persistent.h"
 
@@ -260,6 +261,7 @@ void CObjectList::Update(bool bForce)
 				PROF_EVENT("CObjectList::Update/SingleUpdate", PROF_CAT(GameLogic));
 				for (const auto obj : workload)
 				{
+					PERF_SCOPE(perf_capture::enabled() ? typeid(*obj).name() : "", "client update"); // frame breakdown by class
 					SingleUpdate(obj);
 				}
 			}
