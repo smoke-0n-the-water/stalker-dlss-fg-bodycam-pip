@@ -793,6 +793,8 @@
     <ClInclude Include="diagnostic_privacy.h" />
     <ClInclude Include="crash_bundle.h" />
     <ClInclude Include="engine_error_logger.h" />
+    <ClInclude Include="perf_capture.h" />
+    <ClInclude Include="perf_slow_event.h" />
     <ClInclude Include="job_system.h" />
   </ItemGroup>
   <ItemGroup>
