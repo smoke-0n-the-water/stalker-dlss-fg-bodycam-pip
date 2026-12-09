@@ -14,7 +14,15 @@ The installer has its own glossary in `installer/CONTEXT.md`. This file covers t
 
 **Present Timeout**: `Present` returned `0x80070102` (wait timed out). Different error from Device Removed, same symptom for the player.
 
-**Texture Residency**: the engine feature that demotes and promotes texture mip levels to stay under a VRAM target. Master switch `r__tex_res_budget_target` (0 = off). Pack Mod 7 only adds class rules; it is not the switch.
+**Texture Residency**: the engine feature that demotes and promotes texture mip levels to stay under a VRAM target. Master switch `r__tex_res_budget_target` (0 = off). Pack Mod 7 only adds class rules; it is not the switch. Retired in v0.7.7 in favour of Texture Streaming.
+
+**Texture Streaming**: Bodycam's feature that loads a texture at low detail first and adds the detail it needs on screen (`r__tex_stream`). Ported from Bodycam in v0.7.7 and replaces Texture Residency. Not another name for Texture Residency, and not the older Texture Eviction (`r__tex_evict_*`), which unloads textures nothing has used for a while.
+
+**Native Upscaler**: our DLSS / FSR3 / FSR4 path (`r_upscaler`), the one frame generation and the Present Bridge work with. **Bodycam Upscaler**: Bodycam's own DLSS path (`r__upscaler`). Not in our engine. "The upscaler" with no qualifier means the Native Upscaler.
+
+**Upstream Sync**: merging new commits from the X-Ray Monolith MT engine (themrdemonized `dev-mt`) into our line, with real git history.
+
+**Bodycam Port**: bringing Bodycam features into our line one area at a time. Bodycam releases are squashed snapshots with no shared history, so they are ported, never merged.
 
 **Offline A-Life**: simulation of squads and smart terrains away from the player. Frozen from v0.5.0-dev to v0.6, fixed in v0.7-dev.
 
