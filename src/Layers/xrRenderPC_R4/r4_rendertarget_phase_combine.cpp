@@ -907,6 +907,7 @@ void CRenderTarget::phase_combine()
 		Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && !svp_dlss_skip_aa)
 	{
 		phase_ssfx_taa();
+		scope_reference_capture_taa(); // the Reference capture was taken before this TAA
 	}
 
 	// pip r__svp_skip_motionblur drops motion blur on the scope pass, magnified blur is an artifact

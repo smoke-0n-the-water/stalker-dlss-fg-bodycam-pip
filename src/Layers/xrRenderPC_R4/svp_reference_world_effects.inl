@@ -64,6 +64,51 @@ void CRenderTarget::scope_reference_capture_particles()
     u_setrt(rt_Generic_0, rt_Heat, rt_ssfx_motion_vectors, baseZB);
 }
 
+// The Reference capture is taken before the scope view's TAA. With an upscaler on, it reached the
+// main reconstruction without anti-aliasing and smeared while moving (Walter 2026-12-10), the same
+// symptom r__svp_taa fixed for the plain scope image on 2026-11-15. It gets its own resolve here,
+// in HDR, right after the scope view's TAA, using the motion that TAA prepared this frame.
+void CRenderTarget::scope_reference_capture_taa()
+{
+    auto* main = RImplementation.TargetMain;
+    if (this != RImplementation.TargetSVP || !main || !rt_scope_reference_raw
+        || scope_reference_raw_frame != Device.dwFrame
+        || scope_reference_raw_stamp != main->scope_reference_packet.Stamp())
+        return;
+    // The shader ships in the engine gamedata archive; an older archive lacks it.
+    if (!scope_reference_taa_shader_checked)
+    {
+        string_path fn;
+        scope_reference_taa_shader_checked = true;
+        scope_reference_taa_shader_present = FS.exist(fn, "$game_shaders$", "r3\\scope_reference_taa", ".ps")
+            && FS.exist(fn, "$game_shaders$", "r3\\scope_reference_taa", ".s");
+        if (!scope_reference_taa_shader_present)
+            Msg("! [SVP-REF] scope_reference_taa shader missing (old engine gamedata archive): the Reference capture keeps no TAA");
+    }
+    if (!scope_reference_taa_shader_present)
+        return;
+    if (!s_scope_reference_taa) s_scope_reference_taa.create("scope_reference_taa");
+    svp_reference_target(rt_scope_reference_scene_temp, "$user$svp_reference_scene_temp", Width, Height);
+    const bool sized = rt_scope_reference_taa_history && rt_scope_reference_taa_history->dwWidth == Width
+        && rt_scope_reference_taa_history->dwHeight == Height;
+    svp_reference_target(rt_scope_reference_taa_history, "$user$svp_reference_taa_history", Width, Height);
+    const u32 session = Device.m_SecondViewport.GetSVPSession();
+    // A new target, a skipped frame or a new scope session: the history starts as this frame.
+    if (!sized || scope_reference_taa_frame + 1 != Device.dwFrame || scope_reference_taa_session != session)
+        HW.pContext->CopyResource(rt_scope_reference_taa_history->pSurface, rt_scope_reference_raw->pSurface);
+    svp_reference_unbind();
+    u_setrt(rt_scope_reference_scene_temp, nullptr, nullptr, nullptr);
+    set_viewport_size(HW.pContext, float(Width), float(Height));
+    RCache.set_Element(s_scope_reference_taa->E[0]);
+    svp_reference_fullscreen(g_combine);
+    svp_reference_unbind();
+    HW.pContext->CopyResource(rt_scope_reference_raw->pSurface, rt_scope_reference_scene_temp->pSurface);
+    HW.pContext->CopyResource(rt_scope_reference_taa_history->pSurface, rt_scope_reference_scene_temp->pSurface);
+    scope_reference_taa_frame = Device.dwFrame;
+    scope_reference_taa_session = session;
+    SetActive(true);
+    u_setrt(rt_Generic_0, nullptr, nullptr, nullptr);
+}
 void CRenderTarget::scope_reference_capture_distortion()
 {
     if (!scope_reference_capture_begin()) return;

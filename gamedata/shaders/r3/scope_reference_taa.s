@@ -1,0 +1,10 @@
+function normal(shader, t_base, t_second, t_detail)
+    shader:begin("scope_reference_world", "scope_reference_taa")
+        :zb(false, false):blend(false, blend.one, blend.zero)
+    shader:dx10texture("s_current", "$user$svp_reference_raw")
+    shader:dx10texture("s_previous", "$user$svp_reference_taa_history")
+    shader:dx10texture("s_taa_motion", "$user$ssfx_taa")
+    shader:dx10texture("s_mv", "$user$ssfx_motion_vectors")
+    shader:dx10sampler("smp_rtlinear")
+    shader:dx10sampler("smp_nofilter")
+end

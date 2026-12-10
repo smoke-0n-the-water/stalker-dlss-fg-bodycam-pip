@@ -294,6 +294,13 @@ public:
     ref_rt rt_scope_reference_fog[2];
     ref_texture t_scope_reference_fog_blur;
     ref_rt rt_scope_reference_scene_temp;
+    // TAA of the Reference capture (scope_reference_capture_taa): its HDR history and the frame and
+    // scope session it was written in, so a gap or a new scope starts it from the current image.
+    ref_rt rt_scope_reference_taa_history;
+    ref_shader s_scope_reference_taa;
+    u32 scope_reference_taa_frame = u32(-1);
+    u32 scope_reference_taa_session = 0;
+    bool scope_reference_taa_shader_checked = false, scope_reference_taa_shader_present = false;
     ref_texture t_scope_reference_scene_source;
     ref_texture t_scope_reference_particle_display;
     ref_shader s_scope_reference_reticle;
@@ -679,6 +686,7 @@ public:
     bool scope_reference_sky_qualified();
     void scope_reference_capture_end();
     void scope_reference_capture_particles();
+    void scope_reference_capture_taa();
     void scope_reference_capture_fog();
     void scope_reference_capture_volumetric(u32 offset);
     void scope_reference_capture_distortion();
