@@ -1,8 +1,12 @@
 #include "pch_script.h"
+#include "../xrEngine/device.h"
 #include "script_imgui.h"
 #include "script_imgui_inline.h"
 #include "imgui/imgui.h"
 #include "imgui/imgui_internal.h"
+
+// Overlay visibility is independent of an individual window's open flag.
+static bool ImGui_IsOverlayVisible() { return Device.imgui_shown(); }
 
 using namespace luabind;
 #pragma optimize("s",on)
@@ -11,6 +15,7 @@ void ScriptImGui::script_register(::lua_State* L)
 	module(L, "ImGui")
 	[
 		def("GetVersion", &ImGui_GetVersion),
+		def("IsOverlayVisible", &ImGui_IsOverlayVisible),
 
 		def("Begin", &ImGui::Begin, out_value<2>()),
 		def("End", &ImGui::End),
@@ -23,6 +28,7 @@ void ScriptImGui::script_register(::lua_State* L)
 		def("GetWindowDpiScale", &ImGui::GetWindowDpiScale),
 		def("GetWindowPos", &ImGui_GetWindowPos),
 		def("GetWindowSize", &ImGui_GetWindowSize),
+        def("GetDisplaySize", &ImGui_GetDisplaySize),
 		def("GetWindowWidth", &ImGui::GetWindowWidth),
 		def("GetWindowHeight", &ImGui::GetWindowHeight),
 
@@ -308,7 +314,8 @@ void ScriptImGui::script_register(::lua_State* L)
 		def("GetClipboardText", &ImGui_GetClipboardText),
 		def("SetClipboardText", &ImGui::SetClipboardText),
 
-		def("BeginChild", &ImGui_BeginChild),
+		def("BeginChild", (bool (*)(LPCSTR, Fvector2, bool)) &ImGui_BeginChild),
+		def("BeginChild", (bool (*)(LPCSTR, Fvector2, ImGuiChildFlags, ImGuiWindowFlags)) &ImGui_BeginChild),
 		def("EndChild", &ImGui::EndChild),
 
 		def("DrawLine", &ImGui_DrawLine),

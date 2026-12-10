@@ -2,6 +2,17 @@
 #include "stdafx.h"
 #include "imgui/imgui.h"
 
+IC Fvector2 ImGui_GetDisplaySize()
+{
+    const auto size = ImGui::GetIO().DisplaySize;
+    return Fvector2().set(size.x, size.y);
+}
+
+IC bool ImGui_BeginChild(LPCSTR id, Fvector2 size, bool border)
+{
+    return ImGui::BeginChild(id, ImVec2(size.x, size.y), border ? ImGuiChildFlags_Borders : 0);
+}
+
 static bool ugly_hack = false;
 static ::std::string imgui_text_buffer;
 
@@ -127,27 +138,27 @@ IC void ImGui_Dummy(Fvector2& size)
 
 IC void ImGui_TextDisabled(LPCSTR text)
 {
-	ImGui::TextDisabled(text, 0);
+	ImGui::TextDisabled("%s", text ? text : "");
 }
 
 IC void ImGui_TextWrapped(LPCSTR text)
 {
-	ImGui::TextWrapped(text, 0);
+	ImGui::TextWrapped("%s", text ? text : "");
 }
 
 IC void ImGui_TextColored(Fcolor& col, LPCSTR text)
 {
-	ImGui::TextColoredV(ImVec4{ col.r, col.g, col.b, col.a }, text, 0);
+	ImGui::TextColored(ImVec4{ col.r, col.g, col.b, col.a }, "%s", text ? text : "");
 }
 
 IC void ImGui_LabelText(LPCSTR label, LPCSTR text)
 {
-	ImGui::LabelText(label, text, 0);
+	ImGui::LabelText(label, "%s", text ? text : "");
 }
 
 IC void ImGui_BulletText(LPCSTR text)
 {
-	ImGui::BulletText(text, 0);
+	ImGui::BulletText("%s", text ? text : "");
 }
 
 IC bool ImGui_Button(LPCSTR label)
