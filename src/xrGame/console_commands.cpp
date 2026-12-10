@@ -2709,7 +2709,7 @@ public:
             return;
 
         collide::rq_result l_rq;
-        if (Level().ObjectSpace.RayPick(Device.vCameraPosition, Device.vCameraDirection, 1000.f, collide::rqtBoth, l_rq, Level().CurrentControlEntity()))
+        if (Level().ObjectSpace.RayPick(Device.frame_camera.position, Device.frame_camera.direction, 1000.f, collide::rqtBoth, l_rq, Level().CurrentControlEntity()))
         {
             int count = 1;
             string256 string;
@@ -2724,7 +2724,7 @@ public:
                 pos.identity();
                 pos.k.set(Level().CurrentControlEntity()->XFORM().k);
                 Fvector::generate_orthonormal_basis_normalized(pos.k, pos.j, pos.i);
-                pos.c.set(Fvector(Device.vCameraPosition).add(Fvector(Device.vCameraDirection).mul(l_rq.range)));
+                pos.c.set(Fvector(Device.frame_camera.position).add(Fvector(Device.frame_camera.direction).mul(l_rq.range)));
                 pParticle->UpdateParent(pos, zero_vel);
                 GamePersistent().ps_needtoplay.push_back(pParticle);
             }

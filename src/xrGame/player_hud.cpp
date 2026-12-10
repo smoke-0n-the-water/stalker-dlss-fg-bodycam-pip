@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "player_hud.h"
+#include "bodycam_reference_hud_state.h"
 #include "Level.h"
 #include "HudItem.h"
 #include "ui_base.h"
@@ -16,31 +17,23 @@
 #include "bodycam_settings.h"
 #include "bodycam_math.h"
 #include "bodycam_reference/script_layer_policy.h"
-#include "bodycam_reference/animation_blend.h"
 #include "first_person_transform.h"
 #include "bodycam_hud_arms.h"
 #include "../xrCore/spawn_cost.h"
 
 extern int spawn_time_log;
 extern ENGINE_API BOOL g_bootComplete;
+#include "bodycam_diagnostics.h"
 #include "../Layers/xrRender/svp_console.h"
 
 #include "bodycam_reference_optics.h"
 #include "bodycam_reference_host.h"
 #include "../xrEngine/svp_reference_optics.h"
+#include "../xrCore/perf_slow_event.h"
+#include "hud_model_prefetch.h"
 #include "../xrEngine/shader_bus.h"
 
 extern int g_nearwall;
-
-namespace {
-Fmatrix NativeHudLayerInfluence(const Fmatrix& transform,float weight)
-{
-    if(weight>=1.f)return transform;
-    Fmatrix result;result.identity();if(weight<=0.f)return result;
-    return Bodycam::ToEngine(BodycamReference::Compose(BodycamReference::BlendAnimationLocal(
-        BodycamReference::LocalPose{},BodycamReference::Decompose(Bodycam::ToPortable(transform)),weight)));
-}
-}
 
 int ps_hud_ik_compensation = 0;
 
@@ -342,12 +335,15 @@ void attachable_hud_item::update_attachments_xform()
 void attachable_hud_item::setup_firedeps(firedeps& fd)
 {
 	update(false);
+	// F8: compose fire/shell points in the small HUD frame first, then convert the final point to world
+	// so bone and muzzle offsets do not round against a multi-kilometer world origin.
 	// fire point&direction
 	if (m_measures.m_prop_flags.test(hud_item_measures::e_fire_point))
 	{
 		Fmatrix& fire_mat = m_model->LL_GetTransform(m_measures.m_fire_bone);
 		fire_mat.transform_tiny(fd.vLastFP, m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[0][0] : m_measures.m_fire_point_offset);
 		m_item_transform.transform_tiny(fd.vLastFP);
+		fd.vLastFP = Device.hud_frame_to_world(fd.vLastFP);
 
 		fd.vLastFD.set(m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[1][0] : m_measures.m_fire_direction);
 		m_item_transform.transform_dir(fd.vLastFD);
@@ -366,6 +362,7 @@ void attachable_hud_item::setup_firedeps(firedeps& fd)
 			Fmatrix& fire_mat = m_model->LL_GetTransform(m_measures.m_fire_bone_silencer);
 			fire_mat.transform_tiny(fd.vLastFPSilencer, m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[0][0] : m_measures.m_fire_point_silencer);
 			m_item_transform.transform_tiny(fd.vLastFPSilencer);
+			fd.vLastFPSilencer = Device.hud_frame_to_world(fd.vLastFPSilencer);
 			fd.vLastFD.set(m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[1][0] : m_measures.m_fire_direction);
 			VERIFY(_valid(fd.vLastFPSilencer));
 		}
@@ -376,6 +373,7 @@ void attachable_hud_item::setup_firedeps(firedeps& fd)
 		Fmatrix& fire_mat = m_model->LL_GetTransform(m_measures.m_fire_bone2);
 		fire_mat.transform_tiny(fd.vLastFP2, m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[0][1] : m_measures.m_fire_point2_offset);
 		m_item_transform.transform_tiny(fd.vLastFP2);
+		fd.vLastFP2 = Device.hud_frame_to_world(fd.vLastFP2);
 		fd.vLastFD.set(m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[1][0] : m_measures.m_fire_direction);
 		VERIFY(_valid(fd.vLastFP2));
 	}
@@ -389,6 +387,7 @@ void attachable_hud_item::setup_firedeps(firedeps& fd)
 		Fmatrix& fire_mat = m_model->LL_GetTransform(m_measures.m_shell_bone);
 		fire_mat.transform_tiny(fd.vLastSP, m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[1][1] : m_measures.m_shell_point_offset);
 		m_item_transform.transform_tiny(fd.vLastSP);
+		fd.vLastSP = Device.hud_frame_to_world(fd.vLastSP);
 		VERIFY(_valid(fd.vLastSP));
 	}
 }
@@ -651,6 +650,9 @@ void hud_item_measures::load(const shared_str& sect_name, IKinematics* K)
 
 attachable_hud_item::~attachable_hud_item()
 {
+	if (m_parent_hud_item && m_parent_hud_item->m_instance_holder_hud)
+		m_parent_hud_item->m_instance_holder_hud->ClearModelInstance();
+
 	if (m_model)
 	{
 		if (m_parent_hud_item->m_instance_holder_hud) m_parent_hud_item->m_instance_holder_hud->ClearModelInstance();
@@ -728,6 +730,7 @@ u32 attachable_hud_item::anim_play(const shared_str& anm_name_b, BOOL bMixIn, co
 	u32 ret = 0;
 	if (m_attach_place_idx != SCOPE_ATTACH_IDX) {
 		ret = g_player_hud->anim_play(m_attach_place_idx, M.mid, bMixIn, md, speed);
+		m_active_hand_alias = anm->m_alias_name;
 		if(m_attach_place_idx==0)g_player_hud->ReferenceSelectPlayedAction(M.mid.val,anm->m_alias_name.c_str());
 	}
 
@@ -802,7 +805,7 @@ u32 attachable_hud_item::anim_play(const shared_str& anm_name_b, BOOL bMixIn, co
 	return ret;
 }
 
-player_hud::player_hud()
+player_hud::player_hud() : m_reference(std::make_unique<BodycamReference::HudReferenceState>())
 {
 	m_model = nullptr;
 	m_model_2 = nullptr;
@@ -1395,6 +1398,9 @@ void player_hud::set_arm_ik_enabled(u8 hand, bool enabled)
 void player_hud::solve_hand_ik(int arm)
 {
 	ArmIK& state = m_arm_ik[arm];
+	// Bodycam has already solved the grip; disabled upstream IK must leave it intact.
+	if (!state.enabled)
+		return;
 	const int first = arm * 4;
 	IKinematics* K = (arm == 0 ? m_model_2 : m_model)->dcast_PKinematics();
 	for (int i = 0; i < 3; ++i)
@@ -1596,6 +1602,8 @@ void player_hud::render_hud(IDSGraphManager* DM)
 	{
 		DM->set_HUD_Role(IDSGraphManager::hud_primary_item);
 		m_attached_items[0]->render(DM);
+		if (Bodycam::g_hud_precision_probe)
+			Bodycam::ProbeHudPrecision(m_attached_items[0]->m_item_transform);
 	}
 
 	DM->set_BusTag(ShaderBus::hud_item1);
@@ -1755,20 +1763,52 @@ void player_hud::update_ik_shoulder_reference(const Fmatrix& camera)
 	}
 }
 
-void player_hud::update(const Fmatrix& cam_trans)
+// F8: the HUD is posed relative to its camera, so far from the level origin its matrices keep full float
+// precision. Matrices still in the last origin's frame move with it, so every HUD matrix is in one frame.
+Fmatrix player_hud::begin_hud_frame(const Fmatrix& camera)
 {
-	update_bare_hands();
+	const Fvector origin = Bodycam::g_hud_relative ? camera.c : Fvector().set(0.f, 0.f, 0.f);
+	const Fvector& last = Device.vHudOrigin;
+	if (origin.x != last.x || origin.y != last.y || origin.z != last.z)
+	{
+		const Fvector shift = Fvector().sub(last, origin);
+		auto rebase = [&shift](Fmatrix& m) { m.c.add(shift); };
+		rebase(m_transform);
+		rebase(m_transform_prev);
+		rebase(m_transform_2);
+		rebase(m_transform_2_prev);
+		rebase(m_item_pos);
+		rebase(m_ik_shoulder_reference[0]);
+		rebase(m_ik_shoulder_reference[1]);
+		for (attachable_hud_item* item : m_attached_items)
+			if (item)
+			{
+				rebase(item->m_item_transform);
+				rebase(item->m_item_transform_prev);
+			}
+		Device.vHudOrigin = origin;
+	}
+	Fmatrix relative = camera;
+	relative.c.sub(origin);
+	return relative;
+}
 
+void player_hud::update(const Fmatrix& world_camera)
+{
+	const Fmatrix cam_trans = begin_hud_frame(world_camera);
 	HudPoseFrame frame;
 	prepare_hud_pose(cam_trans, frame);
 
-	m_bodycam_hud_arms->UpdateAndApply(Actor()->BodycamArmPose(), Device.fTimeDelta);
+	m_bodycam_hud_arms->UpdateAndApply(Actor()->BodycamArmPose(), Device.fTimeDelta, cam_trans);
 
 	finalize_hud_pose(frame);
 }
 
 void player_hud::prepare_hud_pose(const Fmatrix& cam_trans, HudPoseFrame& frame)
 {
+	frame.camera = cam_trans;
+	update_bare_hands();
+
 	if (ps_hud_ik_compensation)
 		update_ik_shoulder_reference(cam_trans);
 	Fmatrix trans = cam_trans;
@@ -2019,6 +2059,18 @@ void player_hud::finalize_hud_pose(const HudPoseFrame& frame)
             blend=NativeHudLayerInfluence(blend,nativeInfluence);
         }
 
+        const bool classicLean = !frame.reference && wep &&
+            BodycamReference::ReferenceTuning().scriptLayers.ClassicAdsLean(anm->m_name.c_str());
+        if (classicLean && wep->GetZRotatingFactor() > 0.f)
+        {
+            const float ads = wep->GetZRotatingFactor();
+            if (anm->m_part == 0 || anm->m_part == 2)
+                m_transform = ClassicAdsLean(m_transform, blend, frame.camera, ads);
+            if (anm->m_part == 1 || anm->m_part == 2)
+                m_transform_2 = ClassicAdsLean(m_transform_2, blend, frame.camera, ads);
+            continue;
+        }
+
 		if (anm->m_part == 0 || anm->m_part == 2)
         {
 			IKinematics* K = m_model->dcast_PKinematics();
@@ -2142,6 +2194,7 @@ void player_hud::finalize_hud_pose(const HudPoseFrame& frame)
 	{
 		Fmatrix cam, locked;
 		Actor()->Cameras().camera_Matrix(cam);
+		cam = Device.world_to_hud_frame(cam);
 		if (script_anim_part == 0 || script_anim_part == 2)
 			m_transform.inertion(locked.mul(cam, m_attach_offset), 1.f - script_anim_lock_camera);
 		if (script_anim_part == 1 || script_anim_part == 2)
@@ -3172,6 +3225,7 @@ u32 player_hud::anim_play(u16 part, const MotionID& M, BOOL bMixIn, const CMotio
 	CBlend* active_blend = play_blend(this, part_id, M, bMixIn, speed);
 	if (part < 2 && m_attached_items[part])
 	{
+		m_attached_items[part]->m_active_hand_alias = nullptr;
 		m_attached_items[part]->m_active_hand_motion = M;
 		m_attached_items[part]->m_active_hand_blend = active_blend;
 		++m_attached_items[part]->m_active_hand_generation;

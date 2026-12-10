@@ -205,6 +205,7 @@ public:
 	void BodycamDriveSprintEntry(float progress, Bodycam::SprintEntryDrive drive);
 	bool m_bodycam_entry_probe = false;
 	bool m_bodycam_entry_clip = false;
+    bool m_bodycam_entry_hold = false;
 	shared_str m_bodycam_entry_motion;
 	virtual bool MovingAnimAllowedNow() { return true; }
 
@@ -353,6 +354,7 @@ public:
 
 	void ApplyAimModifiers(Fmatrix& matrix);
 	virtual Fmatrix RayTransform();
+	virtual bool RayTransformHud(Fmatrix& matrix) { return false; }
 	virtual void g_fireParams(SPickParam& pp) {};
 	virtual void Ray(SPickParam& pp);
 	void UpdatePick();

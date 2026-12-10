@@ -167,7 +167,9 @@ struct _SoundProcessor : public pureFrame
 
 		{
 
-		::Sound->update(Device.vCameraPosition, Device.vCameraDirection, Device.vCameraTop);
+		// The frame's main camera: the render thread rewrites the camera fields per viewport and pass meanwhile, and a
+		// listener read mid-pass (at the world origin) cut every sound off for an update
+		::Sound->update(Device.frame_camera.position, Device.frame_camera.direction, Device.frame_camera.top);
 		}
 
 		Device.Statistic->Sound.End();

@@ -7,6 +7,7 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "pch_script.h"
+#include "../xrCore/perf_slow_event.h"
 #include "script_game_object.h"
 #include "script_game_object_impl.h"
 #include "script_entity_action.h"
@@ -108,7 +109,7 @@ Fmatrix CScriptGameObject::Xform(bool bHud)
 		return Fmatrix().identity();
 	}
 
-	return *xform;
+	return bHud ? Device.hud_frame_to_world(*xform) : *xform;
 }
 
 Fbox CScriptGameObject::bounding_box(bool bHud)
@@ -644,8 +645,8 @@ Fmatrix CScriptGameObject::bone_transform(u16 bone_id, bool bHud, bool bPrev)
 	}
 
 	Fmatrix matrix;
-	matrix.mul_43(*xform, k->LL_GetTransform(bone_id));
-	return matrix;
+	matrix.mul_43(*xform, k->LL_GetTransform_safed(bone_id));
+	return bHud ? Device.hud_frame_to_world(matrix) : matrix;
 }
 
 Fvector CScriptGameObject::bone_position(u16 bone_id, bool bHud)
@@ -1508,6 +1509,7 @@ CGameObject& CScriptGameObject::object() const
 // Shader / Textures Magic
 ::luabind::object get_shaders(IRenderVisual* vis)
 {
+	PERF_SCOPE("shader_enumeration", "table construction", Device.dwFrame);
 	::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
 
 	xr_vector<IRenderVisual*>* children = vis->get_children();
@@ -1549,6 +1551,7 @@ CGameObject& CScriptGameObject::object() const
 
 ::luabind::object CScriptGameObject::GetShaders(bool bHud)
 {
+	PERF_SCOPE("shader_enumeration", "GetShaders", Device.dwFrame);
 	IKinematics* k = nullptr;
 
 	if (bHud)
@@ -1594,6 +1597,7 @@ CGameObject& CScriptGameObject::object() const
 
 ::luabind::object CScriptGameObject::GetDefaultShaders(bool bHud)
 {
+	PERF_SCOPE("shader_enumeration", "GetDefaultShaders", Device.dwFrame);
 	IKinematics* k = nullptr;
 
 	if (bHud)

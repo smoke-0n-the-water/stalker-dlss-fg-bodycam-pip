@@ -7,6 +7,8 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "pch_script.h"
+#include <algorithm>
+#include <cmath>
 #include "../xrEngine/LightAnimLibrary.h"
 #include "level.h"
 #include "actor.h"
@@ -1056,7 +1058,8 @@ void remove_cam_position_direction(float smoothing)
 	if (!actor->m_FPCam)
 		return;
 
-	actor->m_FPCam->m_customSmoothing = _max(1, (unsigned int)smoothing);
+	// Script input: NaN, negative or huge values would cast to an endless release.
+	actor->m_FPCam->m_customSmoothing = std::isfinite(smoothing) ? unsigned(std::clamp(smoothing, 1.f, 1e6f)) : 1u;
 	actor->m_FPCam->m_releasing = true;
 }
 
@@ -1183,39 +1186,6 @@ float get_cam_effector_fov(int id)
 	return e ? e->m_fov : 0.0f;
 }
 
-u32 queue_actor_camera_delta(float yaw_delta, float pitch_delta)
-{
-	CActor* actor = Actor();
-	return actor ? actor->cam_QueueScriptCameraDelta(yaw_delta, pitch_delta) : 0;
-}
-
-// Angular mouse look for script-only motion tests; shares queue/ack/cancellation.
-u32 queue_actor_mouse_look(float yaw_delta, float pitch_delta)
-{
-	CActor* actor = Actor();
-	return actor ? actor->cam_QueueScriptCameraDelta(yaw_delta, pitch_delta, true) : 0;
-}
-
-u32 poll_actor_camera_delta(u32 request_id, float& yaw, float& pitch)
-{
-	CActor* actor = Actor();
-	CActor::EScriptCameraDeltaStatus status;
-	Fvector2 applied = { 0.f, 0.f };
-	yaw = 0.f;
-	pitch = 0.f;
-	if (!actor || !actor->cam_PollScriptCameraDelta(request_id, status, applied))
-		return 0;
-
-	yaw = applied.x;
-	pitch = applied.y;
-	return status + 1;
-}
-
-bool cancel_actor_camera_delta(u32 request_id)
-{
-	CActor* actor = Actor();
-	return actor && actor->cam_CancelScriptCameraDelta(request_id);
-}
 
 
 bool check_cam_effector(int id)
@@ -1905,7 +1875,7 @@ void set_hud_offset(int type, int idx, const Fvector& offs)
 
 Fmatrix get_hud_transform()
 {
-	return g_player_hud->m_transform_2;
+	return Device.hud_frame_to_world(g_player_hud->m_transform_2);
 }
 
 #include "Inventory.h"
@@ -1955,11 +1925,6 @@ LPCSTR vid_modes_string()
 u32 PlayHudMotion(u8 hand, LPCSTR itm_name, LPCSTR anm_name, bool bMixIn = true, float speed = 1.f)
 {
 	return g_player_hud->script_anim_play(hand, itm_name, anm_name, bMixIn, speed);
-}
-
-u32 PlayHudMotionBodycam(u8 hand, LPCSTR itm_name, LPCSTR anm_name, bool bMixIn, float speed, float lowering_influence)
-{
-	return g_player_hud->script_anim_play(hand, itm_name, anm_name, bMixIn, speed, lowering_influence);
 }
 
 // hand 0 is the right, 1 the left, 2 both
@@ -2121,12 +2086,6 @@ bool MotionExists(LPCSTR model_path, LPCSTR motion_name)
 void PlayBlendAnm(LPCSTR name, u8 part, float speed, float power, bool bLooped, bool no_restart, LPCSTR pivot_bone)
 {
 	g_player_hud->PlayBlendAnm(name, part, speed, power, bLooped, no_restart, pivot_bone);
-}
-
-void PlayBlendAnmBodycam(LPCSTR name, u8 part, float speed, float power, bool bLooped, bool no_restart,
-	LPCSTR pivot_bone, float lowering_influence)
-{
-	g_player_hud->PlayBlendAnm(name, part, speed, power, bLooped, no_restart, pivot_bone, lowering_influence);
 }
 
 void StopBlendAnm(LPCSTR name, bool bForce)
@@ -2396,10 +2355,15 @@ const Fvector3 world2ui_with_depth(Fvector pos, bool hud = false, bool allow_off
 	world.identity();
 	world.c = pos;
 
+	// the frame's main camera (CRenderDevice::frame_camera), not the viewport being drawn
+	const auto& camera = Device.frame_camera;
 	if (hud)
-		res.mul(Device.mFullTransformHud, world);
+	{
+		world.c.sub(camera.hud_origin); // F8: the HUD transform is in the HUD frame of this origin
+		res.mul(camera.full_transform_hud, world);
+	}
 	else
-		res.mul(Device.mFullTransform, world);
+		res.mul(camera.full_transform, world);
 
 	Fvector4 v_res;
 
@@ -2414,11 +2378,11 @@ const Fvector3 world2ui_with_depth(Fvector pos, bool hud = false, bool allow_off
 		if (abs(v_res.x) > 1.f || abs(v_res.y) > 1.f) return { -9999,0 };
 	}
 
-	float x = (1.f + v_res.x) / 2.f * (Device.dwWidth);
-	float y = (1.f - v_res.y) / 2.f * (Device.dwHeight);
+	float x = (1.f + v_res.x) / 2.f * (camera.width);
+	float y = (1.f - v_res.y) / 2.f * (camera.height);
 
-	float width_fk = Device.dwWidth / UI_BASE_WIDTH;
-	float height_fk = Device.dwHeight / UI_BASE_HEIGHT;
+	float width_fk = camera.width / UI_BASE_WIDTH;
+	float height_fk = camera.height / UI_BASE_HEIGHT;
 
 	x /= width_fk;
 	y /= height_fk;
@@ -2479,7 +2443,7 @@ void ui2world(Fvector2 pos, bool allow_offscreen, Fvector& res, u16& obj_id)
 	pos.x = 2 * pos.x / UI_BASE_WIDTH - 1;
 	pos.y = 1 - 2 * pos.y / UI_BASE_HEIGHT;
 
-	Fmatrix mProject = Device.mFullTransform;
+	Fmatrix mProject = Device.frame_camera.full_transform;
 
 	// 4x4 invert of camera matrix
 	{
@@ -2533,7 +2497,7 @@ void ui2world(Fvector2 pos, bool allow_offscreen, Fvector& res, u16& obj_id)
 	// perform ray cast to get actual position
 	collide::rq_result R;
 	CObject* ignore = Actor();
-	Fvector start = Device.vCameraPosition;
+	Fvector start = Device.frame_camera.position;
 	Fvector dir;
 	dir.set(res).sub(start).normalize();
 	start.mad(dir, R_VIEWPORT_NEAR);
@@ -2706,8 +2670,9 @@ Fvector g_get_target_pos(ETraceTarget tt)
 	{
 		CActor* pActor = Actor();
 		Fmatrix mat = pp->barrel_matrix;
+		const auto& c = Device.frame_camera;
 		if (pActor && pActor->HUDview())
-			Device.hud_to_world(mat);
+			Device.hud_to_world(mat, c.project_hud, c.view, c.inv_view, c.inv_project);
 		return Fvector().mad(mat.c, mat.k, pp->result.range);
 	}
 	return Fvector().set(0, 0, 0);
@@ -2763,12 +2728,7 @@ bool actor_safemode()
 
 void actor_set_safemode(bool status)
 {
-	// Classic sprint transition: lowering asked for during the sprint start
-	// waits for full sprint speed; a raise cancels a waiting lowering.
-	if (!status)
-		Actor()->BodycamCancelSprintLowering();
-	else if (Actor()->BodycamDeferSprintLowering())
-		return;
+	if (Actor()->BodycamDeferSafemode(status)) return; // Bodycam sprint transition
 	if (Actor()->is_safemode() != status)
 	{
 		CWeapon* wep = smart_cast<CWeapon*>(Actor()->inventory().ActiveItem());
@@ -3650,11 +3610,6 @@ void CLevel::script_register(lua_State* L)
 			def("get_cam_effector_length", &get_cam_effector_length),
 			def("set_cam_effector_fov", &set_cam_effector_fov),
 			def("get_cam_effector_fov", &get_cam_effector_fov),
-			def("queue_actor_camera_delta", &queue_actor_camera_delta),
-			def("queue_actor_mouse_look", &queue_actor_mouse_look),
-			def("poll_actor_camera_delta", &poll_actor_camera_delta,
-				pure_out_value<2>() + pure_out_value<3>()),
-			def("cancel_actor_camera_delta", &cancel_actor_camera_delta),
 			def("check_cam_effector", &check_cam_effector),
 
 			def("add_pp_effector", &add_pp_effector),
@@ -3870,7 +3825,6 @@ void CLevel::script_register(lua_State* L)
 		def("set_hand_motion_marks", set_hand_motion_marks),
 		def("set_part_cycle_time", set_part_cycle_time),
 		def("play_hud_motion", PlayHudMotion),
-		def("play_hud_motion_bodycam", PlayHudMotionBodycam),
 		def("set_hud_motion_freelook", SetHudMotionFreelook),
 		def("set_hud_sway", SetHudSway),
 		def("set_hud_sway_section", SetHudSwaySection),
@@ -3885,7 +3839,6 @@ void CLevel::script_register(lua_State* L)
 		def("hud_motion_part", HudMotionPart),
 		def("hud_needs_blend", HudNeedsBlend),
 		def("play_hud_anm", PlayBlendAnm),
-		def("play_hud_anm_bodycam", PlayBlendAnmBodycam),
 		def("stop_hud_anm", StopBlendAnm),
 		def("stop_hud_anm_fade", StopBlendAnmFade),
 		def("stop_all_hud_anms", StopAllBlendAnms),

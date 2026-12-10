@@ -132,7 +132,6 @@ void CHudItem::PlaySound(LPCSTR alias, const Fvector& position, u8 index)
 
 void CHudItem::renderable_Render(IDSGraphManager* DM)
 {
-	UpdateXForm();
 	BOOL _hud_render = DM->get_HUD() && GetHUDmode();
 
 	if (_hud_render && !IsHidden())
@@ -206,7 +205,7 @@ void CHudItem::OnStateSwitch(u32 S, u32 oldState)
 		{
 			if (IsAttachedToHUD())
 			{
-				Fvector P = HudItemData()->m_item_transform.c;
+				Fvector P = Device.hud_frame_to_world(HudItemData()->m_item_transform.c);
 				m_sounds.PlaySound("sndBore", P, object().H_Root(), !!GetHUDmode(), false, m_started_rnd_anim_idx);
 			}
 		}
@@ -570,6 +569,9 @@ void CHudItem::UpdateNearWall()
 
 void CHudItem::UpdateCL()
 {
+	if (item().m_pInventory && !IsHidden())
+		UpdateXForm();
+
 	if (m_current_motion_def)
 	{
 		const xr_vector<motion_marks>& marks = m_current_motion_def->marks;
@@ -594,9 +596,10 @@ void CHudItem::UpdateCL()
 		}
 
 		m_fPreviousMotionTime = m_fCurrentMotionTime;
-		m_fCurrentMotionTime += Device.fTimeDelta * m_fCurrentMotionSpeed;
+		if (!m_bodycam_entry_hold)
+			m_fCurrentMotionTime += Device.fTimeDelta * m_fCurrentMotionSpeed;
 
-		if (m_fCurrentMotionTime > m_fCurrentMotionEnd)
+		if (!m_bodycam_entry_hold && m_fCurrentMotionTime > m_fCurrentMotionEnd)
 		{
 			if (m_bStopAtEndAnimIsRunning)
 			{
@@ -785,6 +788,7 @@ u32 CHudItem::PlayHUDMotion(shared_str M, BOOL bMixIn, CHudItem* W, u32 state, f
 			return 0;
 	}
 
+	m_bodycam_entry_hold = false;
 	m_bStopAtEndAnimIsRunning = PlayHUDMotion_noCB(M, bMixIn, speed, bMixIn2);
 
 	u32 anim_time = g_player_hud->motion_length(M, HudSection(), m_current_motion_def, m_started_rnd_anim_idx, true);
@@ -794,6 +798,11 @@ u32 CHudItem::PlayHUDMotion(shared_str M, BOOL bMixIn, CHudItem* W, u32 state, f
 	m_fCurrentMotionEnd = m_fCurrentMotionLength - .033343f;
 	m_startedMotionState = state;
 
+	if (m_bodycam_entry_probe)
+	{
+		m_bodycam_entry_clip = anim_time > 0;
+		m_bodycam_entry_motion = m_current_motion;
+	}
 	if (m_bStopAtEndAnimIsRunning && m_fCurrentMotionSpeed > 0.f)
 	{
 		const float duration = m_fCurrentMotionLength / m_fCurrentMotionSpeed;
@@ -811,11 +820,6 @@ u32 CHudItem::PlayHUDMotion(shared_str M, BOOL bMixIn, CHudItem* W, u32 state, f
 			m_fCurrentMotionEnd = _max(0.f, duration - end) * m_fCurrentMotionSpeed;
 	}
 
-	if (m_bodycam_entry_probe)
-	{
-		m_bodycam_entry_clip = anim_time > 0;
-		m_bodycam_entry_motion = m_current_motion;
-	}
 	return anim_time;
 }
 
@@ -847,6 +851,7 @@ bool CHudItem::PlayHUDMotion_noCB(const shared_str& motion_name, BOOL bMixIn, fl
 
 void CHudItem::StopCurrentAnimWithoutCallback()
 {
+	m_bodycam_entry_hold = false;
 	m_fPreviousMotionTime = 0.f;
 	m_fCurrentMotionTime = 0.f;
 	m_fCurrentMotionLength = 0.f;
@@ -1215,7 +1220,7 @@ void CHudItem::ApplyAimModifiers(Fmatrix& matrix)
 Fmatrix CHudItem::RayTransform()
 {
 	const attachable_hud_item* hi = HudItemData();
-	Fmatrix matrix = hi->m_item_transform;
+	Fmatrix matrix = Device.hud_frame_to_world(hi->m_item_transform);
 	matrix.mulB_43(hi->m_model->LL_GetTransform(0));
 
 	ApplyAimModifiers(matrix);
@@ -1232,7 +1237,24 @@ void CHudItem::Ray(SPickParam& pp)
 	pp.InitPick();
 
 	// Fetch transform, root bone matrix
-	Fmatrix matrix = RayTransform();
+	Fmatrix matrix;
+	Fmatrix hud_matrix;
+	const bool hud_relative = GetHUDmode() && Device.hud_frame_relative() && RayTransformHud(hud_matrix);
+	if (hud_relative)
+	{
+		matrix = Device.hud_frame_to_world(hud_matrix);
+		ApplyAimModifiers(matrix);
+		if (!HUD().FireposActive())
+			hud_matrix.c = Device.world_to_hud_frame(matrix.c);
+		if (!HUD().AimposActive())
+		{
+			hud_matrix.i = matrix.i;
+			hud_matrix.j = matrix.j;
+			hud_matrix.k = matrix.k;
+		}
+	}
+	else
+		matrix = RayTransform();
 	pp.barrel_matrix = matrix;
 
 	// If we're in first-person...
@@ -1263,7 +1285,19 @@ void CHudItem::Ray(SPickParam& pp)
 				g_pGamePersistent->Environment().CurrentEnv->far_plane);
 			Fmatrix inv_proj;
 			inv_proj.invert(mproj);
-			Device.hud_to_world(matrix, proj, view, inv_view, inv_proj);
+			if (hud_relative)
+			{
+				const Fmatrix view_hud = Device.hud_frame_view(view, c->vPosition);
+				Device.hud_to_world(hud_matrix, proj, view_hud, inv_view, inv_proj);
+				matrix = hud_matrix;
+			}
+			else
+				Device.hud_to_world(matrix, proj, view, inv_view, inv_proj);
+		}
+		else if (hud_relative)
+		{
+			Device.hud_frame_to_world_proj(hud_matrix, proj);
+			matrix = hud_matrix;
 		}
 		else
 			Device.hud_to_world(matrix, proj);

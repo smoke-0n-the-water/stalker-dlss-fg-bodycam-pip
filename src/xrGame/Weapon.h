@@ -771,6 +771,7 @@ public:
 
 public:
 	Fmatrix RayTransform();
+	bool RayTransformHud(Fmatrix& matrix) override;
 
 protected:
 	virtual void UpdateFireDependencies_internal();
@@ -783,7 +784,7 @@ protected:
 	virtual void UpdateXForm();
 	bool ShadowHoldXForm(IKinematics* K, const Fmatrix& root, u16 boneL, u16 boneR, u16 boneR2, Fmatrix& out) override;
 	void InterpolateOffset(Fvector& current, const Fvector& target, const float factor) const;
-	bool InterpolateHudRotation(const Fvector& rotation, const Fvector& aim_rotation, float factor);
+	bool InterpolateHudRotation(const Fvector& rotation, const Fvector& aim_rotation, float factor, float aim_factor);
 	virtual void UpdateHudAdditional(Fmatrix& trans);
 	IC void UpdateFireDependencies()
 	{
@@ -1267,6 +1268,12 @@ public:
 
 	// momopate
 	float GetZoomRotateTime() { return m_zoom_params.m_fZoomRotateTime; }
+	// Seconds the aim blend takes, with the attachments' factors (also NPC raise time, bodycam_npc_handling).
+	float GetAimBlendTime() const
+	{
+		return m_zoom_params.m_fZoomRotateTime * cur_silencer_koef.zoom_rotate_time * cur_scope_koef.zoom_rotate_time *
+			cur_launcher_koef.zoom_rotate_time;
+	}
 	virtual void SetZoomRotateTime(float val) { m_zoom_params.m_fZoomRotateTime = val; }
 
     // verdatim

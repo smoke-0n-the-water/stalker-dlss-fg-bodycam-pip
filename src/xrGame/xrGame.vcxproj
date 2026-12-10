@@ -1304,6 +1304,15 @@
     <ClInclude Include="holder_custom.h" />
     <ClInclude Include="HUDCrosshair.h" />
     <ClInclude Include="HudItem.h" />
+    <ClInclude Include="bodycam_authored_key.h" />
+    <ClInclude Include="bodycam_npc_handling.h" />
+    <ClInclude Include="bodycam_npc_rules.h" />
+    <ClInclude Include="bodycam_script_look_queue.h" />
+    <ClInclude Include="bodycam_camera_stop.h" />
+    <ClInclude Include="bodycam_mouse_smoothing.h" />
+    <ClInclude Include="bodycam_reference_hud_state.h" />
+    <ClInclude Include="bodycam_reference\arm_chain.h" />
+    <ClInclude Include="bodycam_reference\regrip_actions.h" />
     <ClInclude Include="hud_model_prefetch.h" />
     <ClInclude Include="HUDManager.h" />
     <ClInclude Include="HUDRecon.h" />
@@ -2439,21 +2448,6 @@
       <FloatingPointModel>Strict</FloatingPointModel>
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
-    <ClCompile Include="bodycam_reference\fire_montages.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-      <FloatingPointModel>Strict</FloatingPointModel>
-      <ExceptionHandling>Sync</ExceptionHandling>
-    </ClCompile>
-    <ClCompile Include="bodycam_reference\fire_pose.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-      <FloatingPointModel>Strict</FloatingPointModel>
-      <ExceptionHandling>Sync</ExceptionHandling>
-    </ClCompile>
-    <ClCompile Include="bodycam_reference\action_asset.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-      <FloatingPointModel>Strict</FloatingPointModel>
-      <ExceptionHandling>Sync</ExceptionHandling>
-    </ClCompile>
     <ClCompile Include="bodycam_reference\action_semantics.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <FloatingPointModel>Strict</FloatingPointModel>
@@ -2485,11 +2479,6 @@
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
     <ClCompile Include="bodycam_reference\rifle_asset_bank.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-      <FloatingPointModel>Strict</FloatingPointModel>
-      <ExceptionHandling>Sync</ExceptionHandling>
-    </ClCompile>
-    <ClCompile Include="bodycam_reference\rifle_virtual_fire.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <FloatingPointModel>Strict</FloatingPointModel>
       <ExceptionHandling>Sync</ExceptionHandling>
@@ -3661,6 +3650,8 @@
     </ClCompile>
     <ClCompile Include="HUDCrosshair.cpp" />
     <ClCompile Include="HudItem.cpp" />
+    <ClCompile Include="bodycam_npc_handling.cpp" />
+    <ClCompile Include="bodycam_script_look_queue.cpp" />
     <ClCompile Include="hud_model_prefetch.cpp">
       <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>

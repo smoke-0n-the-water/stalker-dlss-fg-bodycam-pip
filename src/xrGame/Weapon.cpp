@@ -43,6 +43,7 @@
 #include "pch_script.h"
 #include "script_game_object.h"
 #include "ai/stalker/ai_stalker.h"
+#include "bodycam_camera_stop.h"
 
 #define WEAPON_REMOVE_TIME		60000
 #define ROTATION_TIME			0.25f
@@ -240,8 +241,8 @@ void CWeapon::UpdateXForm()
 	V->CalculateBones_Invalidate();
 	// V->CalculateBones(TRUE);
 
-	Fmatrix& mL = V->LL_GetTransform_safed(u16(boneL));
-	Fmatrix& mR = V->LL_GetTransform_safed(u16(boneR));
+	const Fmatrix mL = V->LL_GetTransform_safed(u16(boneL));
+	const Fmatrix mR = V->LL_GetTransform_safed(u16(boneR));
 	// Calculate
 	Fmatrix mRes;
 	Fvector R, D, N;
@@ -3227,7 +3228,7 @@ void CWeapon::InterpolateOffset(Fvector& current, const Fvector& target, const f
 }
 
 // Returns whether the main HUD rotation is within the transition completion tolerance.
-bool CWeapon::InterpolateHudRotation(const Fvector& rotation, const Fvector& aim_rotation, float factor)
+bool CWeapon::InterpolateHudRotation(const Fvector& rotation, const Fvector& aim_rotation, float factor, float aim_factor)
 {
 	// Preserve the configured X/Y/Z composition; interpolate orientations, not Euler angles.
 	Fmatrix target_rotation, axis_rotation;
@@ -3240,15 +3241,14 @@ bool CWeapon::InterpolateHudRotation(const Fvector& rotation, const Fvector& aim
 	target_quaternion.set(target_rotation).normalize();
 	target_rotation.setHPB(aim_rotation);
 	target_aim_quaternion.set(target_rotation).normalize();
-	const float rotation_factor = clampr(factor * 2.5f, 0.f, 1.f);
-	auto interpolate_rotation = [&](Fquaternion& current, const Fquaternion& target)
+	auto interpolate_rotation = [](Fquaternion& current, const Fquaternion& target, float step)
 	{
 		Fquaternion blended;
-		blended.slerp(current, target, rotation_factor).normalize();
+		blended.slerp(current, target, clampr(step * 2.5f, 0.f, 1.f)).normalize();
 		current = blended.cmp(target, EPS) ? target : blended;
 	};
-	interpolate_rotation(m_hud_rotation, target_quaternion);
-	interpolate_rotation(m_hud_aim_rotation, target_aim_quaternion);
+	interpolate_rotation(m_hud_rotation, target_quaternion, factor);
+	interpolate_rotation(m_hud_aim_rotation, target_aim_quaternion, aim_factor);
 
 	// Compare orientations so equivalent Euler representations do not delay completion.
 	const float rotation_dot = _abs(m_hud_rotation.x * target_quaternion.x
@@ -3287,8 +3287,7 @@ void CWeapon::UpdateHudAdditional(Fmatrix& trans)
 		ResolveHudOffsetTarget(idx, curr_offs, curr_rot, curr_aim_rot, true);
 		
 		float factor;
-		// At most a 30 fps frame per step: a 100 ms hitch frame would snap the aim transition.
-		const float step_time = _min(Device.fTimeDelta, 1.f / 30.f);
+		const float step_time = Device.fTimeDelta;
 		
 		if (idx == 4 || last_idx == 4 || idx == 8 || last_idx == 8)
 			factor = step_time / m_fSafeModeRotateTime;
@@ -3308,13 +3307,14 @@ void CWeapon::UpdateHudAdditional(Fmatrix& trans)
 			ResolveHudOffsetTarget(4, lowered_offs, lowered_rot, lowered_aim, true);
 			curr_offs.lerp(Fvector(curr_offs), lowered_offs, lower);
 			curr_rot.lerp(Fvector(curr_rot), lowered_rot, lower);
-			// InterpolateOffset applies 2.5x the factor: about an 80 ms follow.
-			offset_factor = std::min(Device.fTimeDelta / 0.2f, 0.4f);
+			// An 80 ms exponential follow, exact for any frame time; the
+			// interpolators apply 2.5x the factor.
+			offset_factor = (1.f - expf(-Device.fTimeDelta / 0.08f)) / 2.5f;
 		}
 
 		InterpolateOffset(m_hud_offset[0], curr_offs, offset_factor);
-		// rotation goes through upstream's quaternion slerp; offset_factor keeps the sprint-lowering follow
-		const bool rotation_reached = InterpolateHudRotation(curr_rot, curr_aim_rot, offset_factor);
+		// rotation goes through upstream's quaternion slerp; offset_factor keeps the sprint-lowering follow, the aim rotation its own blend
+		const bool rotation_reached = InterpolateHudRotation(curr_rot, curr_aim_rot, offset_factor, factor);
 		if (curr_offs.similar(m_hud_offset[0], .02f) && rotation_reached)
 		{
 			if ((idx == 4 || last_idx == 4) && IsPending()) SetPending(FALSE);
@@ -3439,6 +3439,8 @@ void CWeapon::UpdateHudAdditional(Fmatrix& trans)
 
 	float fYMag = pActor->fFPCamYawMagnitude;
 	float fPMag = pActor->fFPCamPitchMagnitude;
+	// Bodycam: the stop returns below wait for a real stop, not one unchanged frame (bodycam_camera_stop.h).
+	const Bodycam::CameraStops stops = Bodycam::UpdateCameraStops(fYMag, fPMag, Device.dwFrame, Device.fTimeGlobal);
 
 	//============= Боковой стрейф с оружием =============//
 	// Рассчитываем фактор боковой ходьбы
@@ -3472,7 +3474,7 @@ void CWeapon::UpdateHudAdditional(Fmatrix& trans)
 		m_fLR_CameraFactor -= (fYMag * fAvgTimeDelta * 0.75f);
 		clamp(m_fLR_CameraFactor, -fCamLimitBlend, fCamLimitBlend);
 	}
-	else
+	else if (stops.yaw)
 	{
 		//--> Камера не поворачивается - убираем наклон
 		if (m_fLR_CameraFactor < 0.0f)
@@ -3659,7 +3661,7 @@ void CWeapon::UpdateHudAdditional(Fmatrix& trans)
 	m_fUD_InertiaFactor *= clampr(1.f - fAvgTimeDelta * fInertiaReturnSpeedMod, 0.0f, 1.0f);
 
 	// Минимальное линейное затухание инерции при покое (горизонталь)
-	if (fYMag == 0.0f)
+	if (stops.yaw)
 	{
 		float fRetSpeedMod = (fYMag == 0.0f ? 1.0f : 0.75f) * (fInertiaReturnSpeedMod * 0.075f);
 		if (m_fLR_InertiaFactor < 0.0f)
@@ -3689,7 +3691,7 @@ void CWeapon::UpdateHudAdditional(Fmatrix& trans)
 	}
 
 	// Минимальное линейное затухание инерции при покое (вертикаль)
-	if (fPMag == 0.0f)
+	if (stops.pitch)
 	{
 		float fRetSpeedMod = (fPMag == 0.0f ? 1.0f : 0.75f) * (fInertiaReturnSpeedMod * 0.075f);
 		if (m_fUD_InertiaFactor < 0.0f)
@@ -4372,6 +4374,20 @@ u32 CWeapon::Cost() const
 	return res;
 }
 
+bool CWeapon::RayTransformHud(Fmatrix& matrix)
+{
+	if (!GetHUDmode())
+		return false;
+	attachable_hud_item* hi = HudItemData();
+	if (!hi || !hi->m_model)
+		return false;
+	const hud_item_measures& measures = hi->m_measures;
+	matrix = hi->m_item_transform;
+	matrix.mulB_43(hi->m_model->LL_GetTransform(measures.m_fire_bone));
+	matrix.mulB_43(Fmatrix().translate(measures.m_fire_point_offset));
+	return true;
+}
+
 Fmatrix CWeapon::RayTransform()
 {
 	attachable_hud_item* hi = HudItemData();
@@ -4382,7 +4398,7 @@ Fmatrix CWeapon::RayTransform()
 	if (GetHUDmode())
 	{
 		// If we're in first-person, use the HUD item transform
-		matrix = hi->m_item_transform;
+		matrix = Device.hud_frame_to_world(hi->m_item_transform);
 		matrix.mulB_43(hi->m_model->LL_GetTransform(measures.m_fire_bone));
 		matrix.mulB_43(Fmatrix().translate(measures.m_fire_point_offset));
 	}

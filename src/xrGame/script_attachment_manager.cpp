@@ -662,10 +662,21 @@ void script_attachment::OnUpdateXFORM()
             light_bone = Kinematics()->LL_GetTransform(Kinematics()->LL_GetBoneRoot());
 
         LM.mul(renderable.xform, light_bone);
+        if (InHudFrame())
+            LM = Device.hud_frame_to_world(LM); // F8: lights are placed in world space
         m_script_light->SetXFORM(LM);
     }
 
     UpdateInstanceAttachments();
+}
+
+// F8: XFORM() follows a HUD matrix, so it is stored in the HUD frame
+bool script_attachment::InHudFrame() const
+{
+	const script_attachment* top = this;
+	while (top->m_parent_attachment)
+		top = top->m_parent_attachment;
+	return top->m_type == eSA_HUD && (smart_cast<CActor*>(top->m_parent_object) || smart_cast<CHudItem*>(top->m_parent_object));
 }
 
 void script_attachment::ForceUpdateXFORM(bool recursive)
@@ -1711,7 +1722,7 @@ Fmatrix script_attachment::bone_transform(u16 bone_id, bool bPrev)
 
 	Fmatrix matrix;
 	matrix.mul_43(bPrev ? XFORM_prev() : XFORM(), Kinematics()->LL_GetTransform(bone_id));
-	return matrix;
+	return InHudFrame() ? Device.hud_frame_to_world(matrix) : matrix;
 }
 
 Fvector script_attachment::bone_position(u16 bone_id)
@@ -2245,6 +2256,8 @@ bool script_attachment::has_shapes()
 
     Fmatrix bone_xform = Kinematics()->LL_GetTransform(id);
     bone_xform.mulA_43(XFORM());
+    if (InHudFrame())
+        bone_xform = Device.hud_frame_to_world(bone_xform); // F8: shapes are reported in world space
 
     Fmatrix bone_xform_global = bone_xform;
 
@@ -2265,6 +2278,7 @@ bool script_attachment::has_shapes()
     if (local)
     {
         Fmatrix* obj_xform = nullptr;
+        bool obj_hud_frame = false;
 
         if (m_toplevel_parent)
         {
@@ -2273,6 +2287,7 @@ bool script_attachment::has_shapes()
                 CActor* act = smart_cast<CActor*>(m_toplevel_parent);
                 CHudItem* itm = smart_cast<CHudItem*>(m_toplevel_parent);
 
+                obj_hud_frame = act || itm;
                 if (act)
                     obj_xform = (toplevel_parent_attachment ? toplevel_parent_attachment->GetParentBone() < 21 : GetParentBone() < 21) ? &g_player_hud->m_transform_2 : &g_player_hud->m_transform;
                 if (itm)
@@ -2291,7 +2306,7 @@ bool script_attachment::has_shapes()
             obj_xform = toplevel_parent_attachment ? &toplevel_parent_attachment->XFORM() : &XFORM();
 
         Fmatrix inv_g = Fidentity;
-        inv_g.invert(*obj_xform);
+        inv_g.invert(obj_hud_frame ? Device.hud_frame_to_world(*obj_xform) : *obj_xform);
         bone_xform.mulA_43(inv_g);
     }
 

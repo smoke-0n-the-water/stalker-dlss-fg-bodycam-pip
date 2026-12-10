@@ -10,6 +10,7 @@ class CActor;
 #include <vector>
 #include <cstdint>
 #include <optional>
+#include <memory>
 
 #define SCOPE_ATTACH_IDX 2
 
@@ -17,6 +18,7 @@ class player_hud;
 namespace Bodycam { class HudArms; }
 namespace BodycamReference {
 class EngineCharacterHost;
+struct HudReferenceState;
 class EngineFrameAdapter;
 }
 class CHudItem;
@@ -459,11 +461,24 @@ struct attachable_hud_item
 
 	player_hud_motion_container* m_hand_motions;
 	MotionID m_active_hand_motion;
+	shared_str m_active_hand_alias;
 	CBlend* m_active_hand_blend;
 	u32 m_active_hand_generation;
 
-	attachable_hud_item(player_hud* pparent) : m_parent(pparent), m_upd_firedeps_frame(u32(-1)), m_parent_hud_item(nullptr),
-		m_model(nullptr), m_attach_place_idx(0), m_attach_offset(Fidentity), m_item_transform(Fidentity), m_item_transform_prev(Fidentity), m_measures(), m_hand_motions(nullptr), m_active_hand_blend(nullptr), m_active_hand_generation(0) {
+	attachable_hud_item(player_hud* pparent)
+		: m_parent(pparent),
+		  m_upd_firedeps_frame(u32(-1)),
+		  m_parent_hud_item(nullptr),
+		  m_model(nullptr),
+		  m_attach_place_idx(0),
+		  m_attach_offset(Fidentity),
+		  m_item_transform(Fidentity),
+		  m_item_transform_prev(Fidentity),
+		  m_measures(),
+		  m_hand_motions(nullptr),
+		  m_active_hand_blend(nullptr),
+		  m_active_hand_generation(0)
+	{
 	}
 	~attachable_hud_item();
 	void load(const shared_str& sect_name);
@@ -613,8 +628,8 @@ public:
     bool EngineAdsCameraFromWeapon(unsigned zoomType,Fmatrix& result);
     void RefreshReferenceEquipment();
 
-    CActor* ReferenceActor() const { return m_reference_actor; }
-    BodycamReference::EngineCharacterHost* ReferenceHost() const { return m_reference_host; }
+    CActor* ReferenceActor() const;
+    BodycamReference::EngineCharacterHost* ReferenceHost() const;
     bool ReferenceOwnsMotion(const CHudItem* item=nullptr) const;
     void ReferenceSelectPlayedAction(std::uint64_t motion,const char* alias);
     bool ReferenceMouse(int dx,int dy);
@@ -666,6 +681,7 @@ public:
 private:
 	struct HudPoseFrame
 	{
+		Fmatrix camera;
 		CWeapon* weapon = nullptr;
 		Fmatrix left_item_hand_relative;
 		Fmatrix script_item_hand_relative;
@@ -678,8 +694,13 @@ private:
         u16 reference_hand_bone = u16(-1);
         Fmatrix reference_hand_grip;
 	};
+	// F8: sets this frame's HUD origin to the camera and returns the camera in the HUD frame.
+	Fmatrix begin_hud_frame(const Fmatrix& camera);
 	void prepare_hud_pose(const Fmatrix& camera, HudPoseFrame& frame);
 	void finalize_hud_pose(const HudPoseFrame& frame);
+	// Bodycam (bodycam_hud_playback.cpp)
+	static Fmatrix NativeHudLayerInfluence(const Fmatrix& transform, float weight);
+	static Fmatrix ClassicAdsLean(const Fmatrix& base, const Fmatrix& layer, const Fmatrix& camera, float ads);
 	void setup_hands(const shared_str& player_hud_sect, bool b_reload);
 	void notify_hands_changed(const shared_str& prev_sect);
 	void update_bare_hands();
@@ -701,17 +722,10 @@ private:
 	attachable_hud_item* m_attached_items[3];
 	static void _BCL FingerCallback(CBoneInstance* B);
 	Bodycam::HudArms* m_bodycam_hud_arms = nullptr;
-    BodycamReference::EngineCharacterHost* m_reference_host = nullptr;
-    CActor* m_reference_actor = nullptr;
-    friend class BodycamReference::EngineFrameAdapter;
-    bool m_reference_profile_attempted = false;
-    // The mode request under which a Reference frame failed; Reference starts again on the next request.
-    std::optional<std::uint64_t> m_reference_failed_request;
-    // The mode request under which the scope effects profile failed to load.
+    std::unique_ptr<BodycamReference::HudReferenceState> m_reference;
+    // The mode request under which the scope effects profile failed to load (bodycam_reference_optics.cpp, kept until bundle C).
     std::optional<std::uint64_t> m_reference_optics_failed_request;
-    Fmatrix m_engine_ads_sample_gun;
-    std::string m_engine_ads_sample_motion,m_reference_pose_aim_motion;
-    Fmatrix m_reference_last_aim,m_reference_last_canted;
+    friend class BodycamReference::EngineFrameAdapter;
 
 public:
 	IKinematicsAnimated* m_model;

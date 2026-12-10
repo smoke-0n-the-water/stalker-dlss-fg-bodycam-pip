@@ -63,6 +63,7 @@
 #include "smart_cover_animation_planner.h"
 #include "smart_cover_planner_target_selector.h"
 #include "../../../xrEngine/CameraBase.h"
+#include "../../bodycam_npc_handling.h"
 
 #ifdef DEBUG
 #	include "../../alife_simulator.h"
@@ -893,6 +894,7 @@ void CAI_Stalker::net_Destroy()
 	inherited::net_Destroy();
 	CInventoryOwner::net_Destroy();
 	m_pPhysics_support->in_NetDestroy();
+	Bodycam::NpcForget(ID());
 
 	xr_delete(m_ce_close);
 	xr_delete(m_ce_far);
@@ -1136,6 +1138,8 @@ void CAI_Stalker::UpdateCL()
 					}
 
 					Exec_Look(client_update_fdelta());
+					if (Bodycam::NpcProbeEnabled())
+						Bodycam::NpcProbeFrame(*this);
 				}
 
 				{

@@ -57,7 +57,7 @@ void CScriptGameObject::explode(u32 level_time)
 
 	if (!explosive)
 		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
-		                                make_string("CExplosive [%s]: cannot access class member explode!", object().cNameSect().c_str()).c_str());
+		                                "CExplosive [%s]: cannot access class member explode!", object().cNameSect().c_str());
 	else
 	{
 		Fvector normal;
@@ -253,7 +253,7 @@ u32 CScriptGameObject::memory_time(const CScriptGameObject& lua_game_object)
 		return (monster->memory().memory_time(&lua_game_object.object()));
 
 	ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
-		                                make_string("CScriptEntity [%s]: cannot access class member memory_time!", object().cNameSect().c_str()).c_str());
+	                                make_string("CScriptEntity [%s]: cannot access class member memory_time!", object().cNameSect().c_str()).c_str());
 	return (0);
 }
 
@@ -266,7 +266,7 @@ Fvector CScriptGameObject::memory_position(const CScriptGameObject& lua_game_obj
 		return (monster->memory().memory_position(&lua_game_object.object()));
 
 	ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
-		                                make_string("CScriptEntity [%s]: cannot access class member memory_position!", object().cNameSect().c_str()).c_str());
+	                                make_string("CScriptEntity [%s]: cannot access class member memory_position!", object().cNameSect().c_str()).c_str());
 	return (Fvector().set(0.f, 0.f, 0.f));
 }
 
@@ -289,7 +289,7 @@ const xr_vector<CNotYetVisibleObject>& CScriptGameObject::not_yet_visible_object
 		return (monster->memory().visual().not_yet_visible_objects());
 
 	ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
-		                                make_string("CGameObject [%s]: cannot access class member not_yet_visible_objects!", object().cNameSect().c_str()).c_str());
+	                                make_string("CGameObject [%s]: cannot access class member not_yet_visible_objects!", object().cNameSect().c_str()).c_str());
 	NODEFAULT;
 }
 
@@ -302,7 +302,7 @@ float CScriptGameObject::visibility_threshold() const
 		return (monster->memory().visual().visibility_threshold());
 
 	ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
-		                                make_string("CGameObject [%s]: cannot access class member visibility_threshold!", object().cNameSect().c_str()).c_str());
+	                                make_string("CGameObject [%s]: cannot access class member visibility_threshold!", object().cNameSect().c_str()).c_str());
 	NODEFAULT;
 }
 
@@ -321,8 +321,7 @@ void CScriptGameObject::enable_vision(bool value)
 	}
 
 	ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
-		                                make_string("CVisualMemoryManager [%s]: cannot access class member enable_vision!", object().cNameSect().c_str()).c_str());
-
+	                                make_string("CVisualMemoryManager [%s]: cannot access class member enable_vision!", object().cNameSect().c_str()).c_str());
 }
 
 bool CScriptGameObject::vision_enabled() const
@@ -334,7 +333,7 @@ bool CScriptGameObject::vision_enabled() const
 		return (monster->memory().visual().enabled());
 
 	ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
-		                                make_string("CVisualMemoryManager [%s]: cannot access class member vision_enabled!", object().cNameSect().c_str()).c_str());
+	                                make_string("CVisualMemoryManager [%s]: cannot access class member vision_enabled!", object().cNameSect().c_str()).c_str());
 	return (false);
 }
 
@@ -443,6 +442,7 @@ void CScriptGameObject::SetActorPosition(Fvector pos, bool bskip_collision_corre
 			Fmatrix F = actor->XFORM();
 			F.c = pos;
 			actor->XFORM().set(F);
+			Device.CameraCut();
 			if (actor->character_physics_support()->movement()->CharacterExist())
 			{
 				actor->character_physics_support()->movement()->SetPosition(F.c);

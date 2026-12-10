@@ -385,6 +385,7 @@ public:
 	Fmatrix GetTransform() { return renderable.xform; }
 	Fmatrix& XFORM() { return renderable.xform; }
     const Fmatrix& XFORM_prev() { return m_previous_matrix; }
+	bool InHudFrame() const;
 	IRenderVisual* Visual() const;
 	IKinematics* Kinematics() const;
     CPhysicsShell* PPhysicsShell() { return m_physics_shell; }

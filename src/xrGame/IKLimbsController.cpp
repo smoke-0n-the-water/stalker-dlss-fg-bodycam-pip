@@ -375,9 +375,11 @@ void _stdcall CIKLimbsController::IKVisualCallback(IKinematics* K)
 			    {
 				    Fvector ce;
 				    O->Center(ce);
-				    if (Render->ViewBase.testSphere_dirty(ce, O->Radius()))
+				    CFrustum view; // the frame's main view: this runs on whichever thread calculates the bones
+				    view.CreateFromMatrix(Device.frame_camera.full_transform, FRUSTUM_P_LRTB | FRUSTUM_P_FAR);
+				    if (view.testSphere_dirty(ce, O->Radius()))
 				    {
-					    if (Device.vCameraPosition.distance_to_sqr(O->Position()) > 3000.f)
+					    if (Device.frame_camera.position.distance_to_sqr(O->Position()) > 3000.f)
 					    {
 						    //if (Device.dwFrame < ik->optimize_frame)
 						    return;

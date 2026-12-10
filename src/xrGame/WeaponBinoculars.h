@@ -14,6 +14,7 @@ private:
 protected:
 	bool m_bVision;
 public:
+	bool RayTransformHud(Fmatrix&) override { return false; } // F8: binoculars fire from the world camera
 	CWeaponBinoculars();
 	virtual ~CWeaponBinoculars();
 
