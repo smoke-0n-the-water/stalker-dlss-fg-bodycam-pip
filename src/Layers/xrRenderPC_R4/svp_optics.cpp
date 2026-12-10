@@ -409,23 +409,6 @@ void CRenderTarget::phase_scope_glass_deferred()
 	// only when the camera pass has not already submitted this frame's packet.
 	if (!scope_reference_material_current())
 		scope_reference_refresh();
-	// Local diagnostic (r__scope_glass_debug 1): once a second, why the glass takes the deferred path or not.
-	if (ps_r__scope_glass_debug)
-	{
-		static u32 last_report = 0;
-		if (Device.dwTimeGlobal - last_report >= 1000)
-		{
-			last_report = Device.dwTimeGlobal;
-			const auto& p = scope_reference_packet;
-			const auto& vp = Device.m_SecondViewport;
-			Msg("[scope-glass-path] frame=%u svp_active=%d pip=%d coating=%d packet: enabled=%d deferred_ok=%d frame_now=%d "
-				"session_ok=%d generation_ok=%d hdr10=%d electronic=%d | material_current=%d glass_list=%u",
-				Device.dwFrame, int(vp.IsSVPActive()), int(Device.true_pip_on), ps_r__svp_reference_coating, int(p.enabled),
-				int(p.allowDeferredCapture), int(p.frame == Device.dwFrame), int(p.session == vp.GetSVPSession()),
-				int(p.generation == vp.RenderOpticConfig().generation), ps_r4_hdr10_on, int(svp_electronic_image_active()),
-				int(scope_reference_material_current()), u32(RImplementation.GMBase.RGraph.mapPhysicalScopeGlass.size()));
-		}
-	}
 	if (!prepare_scope_physical_glass() || RImplementation.GMBase.RGraph.mapPhysicalScopeGlass.empty())
 		return;
 	scope_glass_deferred_owner = RImplementation.GMBase.RGraph.mapPhysicalScopeGlass.front().pObject;
