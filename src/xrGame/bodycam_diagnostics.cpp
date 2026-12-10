@@ -13,7 +13,7 @@ bool DiagnosticsEnabled(int level)
 }
 
 int g_hud_precision_probe = 0;
-int g_hud_relative = 0; // v0.7.7: off until bundle C ports the scope renderer side of F8
+int g_hud_relative = 1; // as V0.4; bundle C ported the scope renderer side of F8
 
 // The primary HUD item's camera-space pose from the exact float matrices its HUD draw binds
 // (Device.mViewHud and the item transform, read by pointer at draw time), once per frame. Both are in the
