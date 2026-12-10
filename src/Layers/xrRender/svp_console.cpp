@@ -33,6 +33,7 @@ int ps_r__scope_glass = 1; // route configured materials when resources are crea
 int ps_r__scope_glass_debug = 0; // log each configured scope-glass material route during resource creation
 float ps_r__svp_lens_environment = 1.f;
 float ps_r__svp_lens_environment_ads = .25f;
+float ps_r__svp_lens_hip_opacity = 0.f; // local: how far the glass covers the scope image while not aiming, 0 = V0.4 (image shows at the hip)
 float ps_r__svp_lens_edge_width = 0.f; // scales the inked lens edge band and bevel (scope_glass_edge.h), 0 = none
 float ps_r__svp_tube_illumination = 0.005f;
 float ps_r__svp_lens_direct = 1.f;
@@ -239,6 +240,7 @@ void svp_console_init()
 	CMD4(CCC_Float, "r__svp_lens_environment", &ps_r__svp_lens_environment, 0.f, 4.f);
 	CMD4(CCC_Float, "r__svp_tube_illumination", &ps_r__svp_tube_illumination, 0.f, 4.f);
 	CMD4(CCC_Float, "r__svp_lens_environment_ads", &ps_r__svp_lens_environment_ads, 0.f, 1.f);
+	CMD4(CCC_Float, "r__svp_lens_hip_opacity", &ps_r__svp_lens_hip_opacity, 0.f, 1.f);
 	CMD4(CCC_Float, "r__svp_lens_edge_width", &ps_r__svp_lens_edge_width, 0.f, 4.f);
 	CMD4(CCC_Float, "r__svp_lens_direct", &ps_r__svp_lens_direct, 0.f, 4.f);
 	CMD4(CCC_Float, "r__svp_lens_ghosts", &ps_r__svp_lens_ghosts, 0.f, 4.f);
