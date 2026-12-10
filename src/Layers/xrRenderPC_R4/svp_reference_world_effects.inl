@@ -1,3 +1,4 @@
+#include "../xrRender/svp_console.h" // ps_r__svp_skip_ssr
 // Replays the forward particle list of this frame into the raw capture. Only
 // shaders that declare scope_reference_particle_transfer take part.
 void CRenderTarget::scope_reference_capture_particles()
@@ -39,8 +40,18 @@ void CRenderTarget::scope_reference_capture_particles()
     u_setrt(rt_secondVP,nullptr,nullptr,baseZB);
     set_viewport_size(HW.pContext,float(Width),float(Height));
     RCache.set_CullMode(CULL_CCW);
-    g_svp_reference_particle_replay = true;
     auto& graph = RImplementation.GMBase;
+    // The combine drew the water into rt_Generic_0 after this capture took its colour, so the
+    // scope showed no water with scope effects on. It goes in here, under the particles, with the
+    // SVP water state of phase_combine. The SVP pass keeps mapWater for the main pass.
+    if (!graph.RGraph.mapWater.empty())
+    {
+        Device.m_SecondViewport.force_water_reflect = (ps_r__svp_skip_ssr == 0);
+        RCache.set_xform_world(Fidentity);
+        graph.r_dsgraph_render_water(false);
+        Device.m_SecondViewport.force_water_reflect = false;
+    }
+    g_svp_reference_particle_replay = true;
     graph.r_dsgraph_render_static(1, false);
     graph.r_dsgraph_render_dynamic(1, false);
     graph.r_dsgraph_render_sorted(false);
