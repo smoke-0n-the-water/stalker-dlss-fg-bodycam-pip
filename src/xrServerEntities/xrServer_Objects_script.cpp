@@ -30,6 +30,12 @@ CScriptIniFile* get_spawn_ini(CSE_Abstract* abstract)
 	return ((CScriptIniFile*)&abstract->spawn_ini());
 }
 
+// Raw custom data text; unlike spawn_ini() it builds and keeps no ini object.
+LPCSTR get_custom_data(const CSE_Abstract* abstract)
+{
+	return abstract->m_ini_string.c_str() ? abstract->m_ini_string.c_str() : "";
+}
+
 // Minus one for objects that carry no condition
 float get_item_condition(CSE_Abstract* abstract)
 {
@@ -161,6 +167,7 @@ void CSE_Abstract::script_register(lua_State* L)
 		.def("name", &get_name)
 		.def("clsid", &BaseType::script_clsid)
 		.def("spawn_ini", &get_spawn_ini)
+		.def("custom_data", &get_custom_data)
 		.property("condition", &get_item_condition, &set_item_condition)
 		.def("STATE_Read", &BaseType::STATE_Read, &WrapType::STATE_Read_static)
 		.def("STATE_Write", &BaseType::STATE_Write, &WrapType::STATE_Write_static)

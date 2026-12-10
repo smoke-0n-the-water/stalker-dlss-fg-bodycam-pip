@@ -195,6 +195,7 @@ local intercepts = {
 	
 	map_spot_menu_add_property		        = {}, -- Params: (<CUIWindow>,<number>,<string>,<string>)
 	map_spot_menu_property_clicked 	        = {}, -- Params: (<CUIWindow>,<number>,<string>,<string>,<number>)
+	actor_map_location_added				= {}, -- Params: (<binder>,<string>,<string>) -- Tactical Compass (explorerbee)
 
 	main_menu_on_keyboard		            = {}, -- Params: (<number>,<number>,<CUIScriptWnd>,<boolean>)
 	main_menu_on_init			            = {}, -- Params: (<CUIScriptWnd>)
