@@ -4,6 +4,10 @@
 #include "r__dsgraph_types.h"
 #include "r__sector.h"
 #include "../../xrCore/FixedMap.h"
+// The draws of the physical scope glass (V0.4): the late forward layer (no deferred glass), the G-buffer
+// material, its shading after the combine or under night vision before it. shade_image (upscaled view) is unused here.
+enum class ScopeGlassPass { forward, gbuffer, shade, shade_night_vision, shade_image, shade_edge };
+
 class CDSGraphManager : public IDSGraphManager
 {
 public:
@@ -172,7 +176,7 @@ public:
 #endif
 	void r_dsgraph_render_hud(bool _clear = true);
 	void r_dsgraph_render_hud_mask(R_dsgraph::mapDSGraphItems<float, false>& list);
-	void r_dsgraph_render_physical_glass(bool deferred = false);
+	void r_dsgraph_render_physical_glass(ScopeGlassPass pass);
 	void r_dsgraph_render_hud_svp();
 	// pip one hud pose sample feeds the housing and every late scope draw
 	struct SSvpPoseLatch

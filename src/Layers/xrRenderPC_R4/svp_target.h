@@ -13,5 +13,6 @@ void svp_track_disc(u32 width, u32 height);
 
 // Optic epoch the learned disc belongs to.
 u32 svp_disc_epoch();
+float svp_panel_vcrop();
 
 #endif

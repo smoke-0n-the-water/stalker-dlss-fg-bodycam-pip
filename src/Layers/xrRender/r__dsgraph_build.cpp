@@ -65,6 +65,7 @@ ICF bool R4FullDetailRejectStatic(dxRender_Visual* pVisual, bool normalPhase)
 
 void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix* xform)
 {
+	Shader* const draw_shader = pVisual->DrawShader(); // the scope glass variant while the glass is on (V0.4)
 	Fvector Center;
 	xform->transform_tiny(Center, pVisual->vis.sphere.P);
     // Attachments can submit the same visual at several instance transforms in one pass.
@@ -75,7 +76,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
     }
     if (get_UI3D())
     {
-        VERIFY(pVisual->shader._get());
+        VERIFY(draw_shader);
         const float distance_squared = Device.vCameraPosition.distance_to_sqr(Center);
 #if RENDER == R_R4
         // Match main's DX11 icon classification and SSA test, outside world HOM culling.
@@ -94,7 +95,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
             RGraph.mapUI3D.emplace_back(distance_squared + EPS, icon_ssa, nullptr, pVisual, icon_transform, shader, false);
             if (shader->flags.bEmissive)
                 RGraph.mapUI3DEmissive.emplace_back(distance_squared + EPS, icon_ssa, nullptr, pVisual,
-                    icon_transform, pVisual->shader->E[4]._get(), false);
+                    icon_transform, draw_shader->E[4]._get(), false);
         }
 #else
         // DX8/9/10 use the dedicated icon shader for every mesh, far to near.
@@ -109,12 +110,12 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
     Flags16& flags = pVisual->flags;
     // a visual with no shader (a mod particle whose shader or texture failed to load) cannot be
     // drawn; skip it instead of reading through a null shader (player crash, v0.7.1-dev, Zaton)
-    if (!pVisual->shader._get())
+    if (!draw_shader)
         return;
 #ifdef USE_DX11
-    texture_stream::hint(pVisual->shader._get(), SSA, get_HUD());
+    texture_stream::hint(draw_shader, SSA, get_HUD());
 #endif
-    ShaderElement* sh_d = &*pVisual->shader->E[4];
+    ShaderElement* sh_d = draw_shader->E[4]._get();
     if (!(flags.test(IRenderVisualFlags::eIgnoreOptimization) || (sh_d && sh_d->flags.bEmissive)))
     {
 		// pip the ssa is main-view, the magnified scope replays this shared graph and resolves
@@ -165,7 +166,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	// Distortive geometry should be marked and R2 special-cases it
 	// a) Allow to optimize RT order
 	// b) Should be rendered to special distort buffer in another pass
-	VERIFY(pVisual->shader._get());
+	VERIFY(draw_shader);
 
 	if (sh_d && sh_d->flags.bDistort && i_mask[sh_d->flags.iPriority/2])
 	{
@@ -522,6 +523,7 @@ extern float ps_r__ssaDISCARD_exp;
 extern float ps_r__ssaDISCARD_fade_k;
 void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 {
+	Shader* const draw_shader = pVisual->DrawShader(); // the scope glass variant while the glass is on (V0.4)
 	if (m_static_seen.find(pVisual) != m_static_seen.end())
 	{
 		if (PortalTraverseDbg_Enabled())
@@ -553,12 +555,12 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
     Flags16& flags = pVisual->flags;
     // a visual with no shader (a mod particle whose shader or texture failed to load) cannot be
     // drawn; skip it instead of reading through a null shader (player crash, v0.7.1-dev, Zaton)
-    if (!pVisual->shader._get())
+    if (!draw_shader)
         return;
 #ifdef USE_DX11
-    texture_stream::hint(pVisual->shader._get(), SSA, false);
+    texture_stream::hint(draw_shader, SSA, false);
 #endif
-    ShaderElement* sh_d = &*pVisual->shader->E[4];
+    ShaderElement* sh_d = draw_shader->E[4]._get();
     if (!(flags.test(IRenderVisualFlags::eIgnoreOptimization) || (sh_d && sh_d->flags.bEmissive)))
     {
         if (SSA < r_ssaDISCARD)
@@ -593,7 +595,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 	// Distortive geometry should be marked and R2 special-cases it
 	// a) Allow to optimize RT order
 	// b) Should be rendered to special distort buffer in another pass
-	VERIFY(pVisual->shader._get());
+	VERIFY(draw_shader);
 	if (sh_d && sh_d->flags.bDistort && i_mask[sh_d->flags.iPriority/2])
 		RGraph.mapStaticSorted.Distort.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh_d, false);
 

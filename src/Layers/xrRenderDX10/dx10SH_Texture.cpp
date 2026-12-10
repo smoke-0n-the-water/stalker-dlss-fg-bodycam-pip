@@ -921,11 +921,8 @@ void CTexture::Load()
 		u32 mem = 0;
 #if RENDER == R_R4
 		// Vector reticle: built from <name>.svg when that is the texture's source (r4_reticle_vector.cpp)
-		float glow_size = 0.f;
-		pSurface = reticle_vector_texture_load(*cName, mem, glow_size);
-		if (pSurface)
-			reticle_glow_size = glow_size;
-		else
+		pSurface = reticle_vector_texture_load(*cName, mem, reticle_glow);
+		if (!pSurface)
 #endif
 		//pSurface = ::RImplementation.texture_load	(*cName,mem);
 #ifdef USE_DX11
@@ -986,8 +983,8 @@ void CTexture::Unload()
 #endif
 
 #if RENDER == R_R4
-	// Reticle atlas: read the glow size again if this texture is loaded again.
-	reticle_glow_size = -1.f;
+	// Reticle atlas: read the glow metadata again if this texture is loaded again.
+	reticle_glow = {};
 #endif
 	// Already unloaded or never loaded: no GPU resources to release.
 	if (!flags.bLoaded)

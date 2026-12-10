@@ -305,4 +305,9 @@ private:
 #endif	//	USE_DX10
 };
 
+#if RENDER == R_R4
+// Whether a mesh with this shader may be drawn as scope glass (ResourceManager.cpp).
+bool scope_glass_source_shader(LPCSTR shader);
+#endif
+
 #endif //ResourceManagerH

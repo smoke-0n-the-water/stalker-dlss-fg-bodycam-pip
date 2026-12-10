@@ -45,6 +45,20 @@ extern xr_map<shared_str, float> listScopeRadii;
 extern float scope_scrollpower;
 extern float sens_multiple;
 
+// Snapshot of the active sight's native zoom controls. It owns no preview state.
+struct ScopeZoomControls
+{
+	bool available = false;
+	bool active = false;
+	bool adjustable = false;
+	float minimum = 1.f;
+	float maximum = 1.f;
+	float current = 1.f;
+	u32 count = 0;
+	float stops[16] = {};
+	float Stop(u32 index) const { return index < count ? stops[index] : 0.f; }
+};
+
 // non-linear weapon inertia
 extern BOOL g_use_non_linear_inertia;
 
@@ -137,7 +151,6 @@ public:
 	void UpdateSecondVP();
 	void UpdateSvpWeaponPose(); // publish after the finalized HUD update
 	bool GetSVPCameraMatrix(); // pip SVP readiness, a fresh captured lens is present
-	void UpdateSvpSwingEnvelope(CActor* pActor);
 
 	virtual void UpdateCL();
 	virtual void shedule_Update(u32 dt);
@@ -449,16 +462,14 @@ protected:
 		bool m_bIsZoomModeNow;
 		float m_fCurrentZoomFactor;
 		float m_fZoomTargetFactor; // pip smooth-zoom target, the current factor eases toward this (dynamic scopes)
+		float m_fScriptedZoomReferenceFov = 75.f; // FOV at the script-authored zoom command, not the live camera FOV.
 		bool m_bScriptedZoom = false; // pip true when a script authored the live factor, those carry the user fov already
 		bool m_bSvpAuthoredMin = false; // pip authored magnifications set the floor directly, skip the optical-model cap
 		int m_iSvpMagnificationMode = 0;
 		u8 m_uSvpMagnificationCount = 0;
 		float m_fSvpMagnifications[16] = {};
 		u64 m_uSvpMagnificationFingerprint = 0;
-		u32 m_uSvpMagnificationToken = 0;
 		u32 m_uSvpMagnificationGeneration = 0;
-		u32 m_uSvpMagnificationRouteEpoch = 0;
-		u32 m_uSvpMagnificationSession = 0;
 		bool m_bSvpMagnificationRing = false;
 		float m_fZoomRotateTime;
 		float m_fBaseZoomFactor;
@@ -491,25 +502,24 @@ protected:
 	shared_str m_svpTypedMagnificationIdentity;
 	shared_str m_svpMainViewIdentity;
 	bool m_svpMainViewValid;
-	struct SSvpSwingEnvelope
-	{
-		bool initialized = false;
-		Fvector direction = { 0.f, 0.f, 1.f };
-		Fvector2 rate = { 0.f, 0.f };
-		float angular_rate = 0.f;
-		float acceleration = 0.f;
-		int ammo = -1;
-		u32 session = 0;
-		u32 frame = 0;
-		u32 log_time = 0;
-	} m_svpSwingEnvelope;
+	float m_svpAdsDepthFraction = 0.f;
+	u32 m_svpAdsDepthFrame = u32(-1);
+	u64 m_svpAdsAnchorRoot = 0;
+	Fvector m_svpAdsAnchorLocal = { 0.f, 0.f, 0.f };
 	shared_str SvpZoomIdentity() const;
 	void InvalidateSvpZoomSeed();
 	void CaptureSvpZoomSeed();
+	void RestoreSvpZoomSeed();
+	void UpdateSvpZoomSmoothing();
+	void SeedSvpZoomOnAim();
+	void StepSvpAdsDepth(float factor);
 	void SyncSvpZoomSeedMode();
 	bool SyncSvpTypedMagnifications();
+	float ApplySvpZoomConfig(float zoom_multiple);
 	bool RefreshSvpTypedMagnifications();
 	float SvpTypedMagnification() const;
+	float ScopeZoomScrollPower() const;
+	void CommitScopeZoom(float factor, float power, bool smooth, bool click, float direction);
 
 private:
 	bool firstZoomDone;
@@ -519,6 +529,9 @@ protected:
 	bool m_bHandleCustomHudOffset;
 
 public:
+	void LogSvpDial(); // called from CActor
+	// pip the published optic configuration belongs to this weapon, sight and SVP session
+	bool SvpOpticConfigMatches(const CSecondVPParams::OpticConfig& config) const;
 
 	IC bool IsZoomEnabled() const
 	{
@@ -527,11 +540,17 @@ public:
 
 	virtual float GetEffectiveMinScopeZoomFactor() const;
 	// pip true svp scopes derive their zoom floor in the authored 75 base so the bottom detent renders 1x
-	virtual bool SvpDetentBase() const { return g_svp_zoom_base && scope_svp_enabled >= 2 && m_zoom_params.m_bUseDynamicZoom && !m_UIScope; }
+	virtual bool SvpDetentBase() const
+	{
+		return g_svp_zoom_base && scope_svp_enabled >= 2 && m_zoom_params.m_bUseDynamicZoom && !m_UIScope;
+	}
+	// pip true svp scopes keep the section's own dynamic-zoom flag, not the legacy upgrade-driven one
+	BOOL SvpDynamicZoom(BOOL legacy, BOOL svp) const { return scope_svp_enabled >= 2 ? svp : legacy; }
 	// pip whether this weapon class may take authored magnifications
 	virtual bool SvpMagsEligible() const { return true; }
 	virtual void ZoomInc();
 	virtual void ZoomDec();
+	void ZoomStep(int direction);
 	virtual void OnZoomIn();
 	virtual void OnZoomOut();
 	IC bool IsZoomed() const
@@ -553,13 +572,22 @@ public:
 	}
 
 	IC bool IsScriptedZoom() const { return m_zoom_params.m_bScriptedZoom; }
+	float OpticalZoomReferenceFov() const
+	{
+		return IsScriptedZoom() ? m_zoom_params.m_fScriptedZoomReferenceFov : 75.f;
+	}
 	// pip the svp has proven itself for this optic identity so the main view stays wide through snapshot gaps
 	bool OwnsSvpMainView() const;
+	float SvpAdsDepthFraction() const { return m_svpAdsDepthFraction; }
+	bool UsesSvpAdsPlacement();
+	bool SvpAdsPlacementAnchor(Fvector& position);
 
 	// the lua binding reads this, scripts see the commanded detent while the fov keeps easing
 	float GetZoomFactorScript() const;
 	// the lua binding writes through this, it marks the factor script authored
 	void SetZoomFactorScript(float f);
+	ScopeZoomControls GetScopeZoomControls();
+	bool SetScopeMagnification(float magnification);
 
 	IC void SetZoomFactor(float f)
 	{
@@ -883,10 +911,11 @@ public:
 	void CancelReferenceActionFire();
     void CancelReferenceActionAim();
     bool RejectReferenceActionAimStart();
-private:
-    // Reference action aim (bodycam_reference_weapon.cpp), from Action and UpdateCL.
-    bool BodycamReferenceZoom(u32 flags);
+    // Held zoom key (CActor::IR_OnKeyboardHold): resumes the aim a Reference action deferred.
     void BodycamResumeReferenceAim();
+private:
+    // Reference action aim (bodycam_reference_weapon.cpp), from Action.
+    bool BodycamReferenceZoom(u32 flags);
     BodycamReference::ActionAimGate m_referenceActionAimGate;
 public:
 	float GetBaseDispersion(float cartridge_k);

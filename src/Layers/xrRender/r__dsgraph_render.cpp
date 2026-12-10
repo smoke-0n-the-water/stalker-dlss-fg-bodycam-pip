@@ -29,7 +29,7 @@ using namespace R_dsgraph;
 // shaders that declare scope_reference_particle_transfer are drawn then.
 bool g_svp_reference_particle_replay = false;
 static bool s_physical_glass_replay = false;
-static bool s_physical_glass_deferred = false;
+static ScopeGlassPass s_physical_glass_pass = ScopeGlassPass::forward;
 static bool reference_particle_shader(R_constant_table* constants)
 {
     return constants && constants->get("scope_reference_particle_transfer");
@@ -50,9 +50,6 @@ extern float r_ssaGLOD_start, r_ssaGLOD_end;
 
 // pip svp stats overlay, tallies the cull skips only while the overlay is on
 extern int ps_r__svp_stats;
-extern u32 svp_stats_ssa_culled;
-extern u32 svp_stats_cull_reject;
-extern u32 svp_stats_lod_scale;
 extern u32 svp_ledger_ssa_culled;
 extern u32 svp_ledger_lod_scale;
 ICF bool R4FullDetailRejectSpatial(ISpatial* spatial, bool normalPhase)
@@ -83,8 +80,6 @@ ICF bool R4FullDetailRejectSpatial(ISpatial* spatial, bool normalPhase)
 	return false;
 #endif
 }
-extern u32 svp_stats_sort_calls;
-extern u32 svp_stats_sort_packets;
 
 ICF float calcLOD(float ssa/*fDistSq*/, float R)
 {
@@ -143,35 +138,18 @@ static bool svp_reject_hud_window()
 	return svp_mode2_hud_window() && !svp_objective_hud_window();
 }
 
+// The frozen HUD pose for one pass when active, else the current pose unchanged (V0.4 ESvpHudPose, SkeletonX.h).
 struct SSvpHudPosePass
 {
 #if RENDER == R_R4
-	bool frozen;
-	bool history;
-#endif
+	SvpHudPoseScope scope;
 	SSvpHudPosePass(bool active, bool write_history)
+		: scope(!active ? g_svp_hud_pose : write_history ? ESvpHudPose::frozen_history : ESvpHudPose::frozen)
 	{
-#if RENDER == R_R4
-		extern bool g_svp_hud_frozen_pass;
-		extern bool g_svp_hud_history_write;
-		frozen = g_svp_hud_frozen_pass;
-		history = g_svp_hud_history_write;
-		if (active)
-		{
-			g_svp_hud_frozen_pass = true;
-			g_svp_hud_history_write = write_history;
-		}
-#endif
 	}
-	~SSvpHudPosePass()
-	{
-#if RENDER == R_R4
-		extern bool g_svp_hud_frozen_pass;
-		extern bool g_svp_hud_history_write;
-		g_svp_hud_frozen_pass = frozen;
-		g_svp_hud_history_write = history;
+#else
+	SSvpHudPosePass(bool, bool) {}
 #endif
-	}
 };
 
 // pip lod for the SVP weapon drain, the inline lod helpers stay reachable from the drain's own TU
@@ -181,7 +159,7 @@ void CDSGraphManager::svp_set_lod_scale(float s)
 {
 	s_svp_ssa_scale = s;
 	s_svp_lod_on = (s < 0.999f); // active only when it actually lowers detail
-	if (s_svp_lod_on && ps_r__svp_stats) ++svp_stats_lod_scale; // overlay proof the lod scale armed this frame
+	if (s_svp_lod_on && ps_r__svp_stats) ++svp_counters.lod_scale; // overlay proof the lod scale armed this frame
 	if (s_svp_lod_on) svp_ledger_lod_scale = 1; // ledger ever-armed latch
 }
 
@@ -289,9 +267,9 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 
 	for (auto& item : graph)
 	{
-		if (svp_cull_reject(item.pVisual, item.pMatrix)) { if (ps_r__svp_stats) ++svp_stats_cull_reject; continue; } // pip skip off-cone SVP geometry
-		if (s_svp_ssa_cull > 0.f && !item.pMatrix && item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_stats_ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
-		if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && item.ssa < r_ssaLOD_A) ++svp_stats_tiny; // overlay count only, main view
+		if (svp_cull_reject(item.pVisual, item.pMatrix)) { if (ps_r__svp_stats) ++svp_counters.cull_reject; continue; } // pip skip off-cone SVP geometry
+		if (s_svp_ssa_cull > 0.f && !item.pMatrix && item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_counters.ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
+		if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && item.ssa < r_ssaLOD_A) ++svp_counters.tiny; // overlay count only, main view
 		dxRender_Visual* V = item.pVisual;
 		VERIFY(V && V->shader._get());
 #ifdef USE_DX11
@@ -337,32 +315,14 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
         if (enhancedGlass && item.b_hud_mode && !s_physical_glass_replay) continue;
 #endif
 #if RENDER == R_R4
-        if (physicalGlass && s_physical_glass_deferred)
+        if (physicalGlass && s_physical_glass_pass != ScopeGlassPass::forward)
         {
-            // Reproduce the visual's native material compilation context. In
-            // particular SKIN_0 must unpack the single-bone vertex normals;
-            // creating this override outside mesh loading otherwise picks NONE.
+            // The visual's native material compilation context (SKIN_0 must unpack the single-bone
+            // vertex normals); scope_glass_material builds each pass's variant (svp_optics.cpp).
             const int skinning = V->skinning;
             VERIFY(skinning >= -1 && skinning <= 4);
             if (skinning < -1 || skinning > 4) continue;
-            auto& material = RImplementation.Target->s_scope_glass_deferred[skinning + 1];
-            if (!material)
-            {
-                const int previousSkinning = Engine.External.GetSkinningMode();
-                const bool previousHud = ::Render->hud_loading;
-                Engine.External.SetSkinningMode(skinning);
-                ::Render->hud_loading = V->hud;
-                // ResourceManager appends a VS suffix only for modes > 0.
-                // NONE therefore requires its own source name to avoid sharing
-                // SKIN_0's cached vertex shader.
-                material.create(skinning < 0 ? "models\\scope_glass_deferred_soft"
-                    : "models\\scope_glass_deferred");
-                ::Render->hud_loading = previousHud;
-                Engine.External.SetSkinningMode(previousSkinning);
-                Msg("[Physical glass material] skinning=%d hud=%u variant=%s",
-                    skinning, unsigned(V->hud), skinning < 0 ? "soft" : "hardware");
-            }
-            RCache.set_Element(material->E[0]);
+            RCache.set_Element(RImplementation.Target->scope_glass_material(s_physical_glass_pass, skinning, V->hud)->E[0]);
         }
         else
 #endif
@@ -370,6 +330,9 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 #if RENDER == R_R4
         if (physicalGlass) {
             RImplementation.Target->bind_scope_physical_glass(enhancedGlass);
+            if (s_physical_glass_pass == ScopeGlassPass::shade || s_physical_glass_pass == ScopeGlassPass::shade_night_vision ||
+                s_physical_glass_pass == ScopeGlassPass::shade_image || s_physical_glass_pass == ScopeGlassPass::shade_edge)
+                RImplementation.Target->scope_glass_shade_bind();
             extern int ps_r__svp_lens_debug;
             if (s_physical_glass_replay && ps_r__svp_lens_debug == 9) {
                 RCache.set_Z(FALSE);
@@ -437,8 +400,8 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 			PROF_EVENT("r_dsgraph_sort", PROF_CAT(Rendering));
 			if (ps_r__svp_stats)
 			{
-				++svp_stats_sort_calls;
-				svp_stats_sort_packets += (u32)queue.size();
+				++svp_counters.sort_calls;
+				svp_counters.sort_packets += (u32)queue.size();
 			}
 			if (queue.size() < 4096)
 				std::sort(queue.begin(), queue.end());
@@ -479,9 +442,9 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 #endif
 
             if (g_svp_reference_particle_replay && !reference_particle_shader(packet.pCS)) continue;
-            if (svp_cull_reject(packet.item.pVisual, packet.item.pMatrix)) { if (ps_r__svp_stats) ++svp_stats_cull_reject; continue; } // pip skip off-cone SVP geometry
-            if (s_svp_ssa_cull > 0.f && !packet.item.pMatrix && packet.item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_stats_ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
-            if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && packet.item.ssa < r_ssaLOD_A) ++svp_stats_tiny; // overlay count only, main view
+            if (svp_cull_reject(packet.item.pVisual, packet.item.pMatrix)) { if (ps_r__svp_stats) ++svp_counters.cull_reject; continue; } // pip skip off-cone SVP geometry
+            if (s_svp_ssa_cull > 0.f && !packet.item.pMatrix && packet.item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_counters.ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
+            if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && packet.item.ssa < r_ssaLOD_A) ++svp_counters.tiny; // overlay count only, main view
             // The render state and the domain shader live in the low half of the sort
             // key, so a change in the high half alone cannot gate them.
             if (packet.pState != pState)
@@ -1843,28 +1806,30 @@ void CDSGraphManager::r_dsgraph_capture(bool lights, bool dynamic, CObject* O)
 		r_dsgraph_capture_dynamic(O);
 }
 
-void CDSGraphManager::r_dsgraph_render_physical_glass(bool deferred)
+void CDSGraphManager::r_dsgraph_render_physical_glass(ScopeGlassPass pass)
 {
 #if RENDER == R_R4
     auto& glass = RGraph.mapPhysicalScopeGlass;
     if (glass.empty() || !RImplementation.Target->prepare_scope_physical_glass()) return;
     CHudInitializer initializer(true);
-    SSvpHudPosePass pose(true, deferred); // First material draw owns native motion history.
+    // The G-buffer draw owns native motion history; the shading draws repeat its pose and depth.
+    SSvpHudPosePass pose(true, pass == ScopeGlassPass::gbuffer);
     RImplementation.rmNear();
     s_physical_glass_replay = true;
-    s_physical_glass_deferred = deferred;
+    s_physical_glass_pass = pass;
     const auto before = RCache.stat.calls;
     const auto entries = glass.size();
-    r_dsgraph_render_graph_sorted(glass, true);
+    // Not cleared: the shading draws replay the list after the G-buffer draw; the main pass tail clears it.
+    r_dsgraph_render_graph_sorted(glass, false);
     s_physical_glass_replay = false;
-    s_physical_glass_deferred = false;
+    s_physical_glass_pass = ScopeGlassPass::forward;
     RImplementation.rmNormal();
     extern int ps_r__svp_cop_diag;
     static u32 last = 0;
     if (ps_r__svp_cop_diag && Device.dwTimeGlobal - last > 500) {
         last = Device.dwTimeGlobal;
-        Msg("[Physical glass] frame=%u entries=%u draws=%u skinned=1 late=%u deferred=%u",
-            Device.dwFrame, u32(entries), u32(RCache.stat.calls - before), deferred ? 0u : 1u, deferred ? 1u : 0u);
+        Msg("[Physical glass] frame=%u entries=%u draws=%u pass=%d", Device.dwFrame, u32(entries),
+            u32(RCache.stat.calls - before), int(pass));
     }
 #endif
 }

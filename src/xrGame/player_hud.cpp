@@ -26,7 +26,7 @@ extern ENGINE_API BOOL g_bootComplete;
 #include "bodycam_diagnostics.h"
 #include "../Layers/xrRender/svp_console.h"
 
-#include "bodycam_reference_optics.h"
+#include "svp_scope_effects.h"
 #include "bodycam_reference_host.h"
 #include "../xrEngine/svp_reference_optics.h"
 #include "../xrCore/perf_slow_event.h"
@@ -655,8 +655,6 @@ attachable_hud_item::~attachable_hud_item()
 
 	if (m_model)
 	{
-		if (m_parent_hud_item->m_instance_holder_hud) m_parent_hud_item->m_instance_holder_hud->ClearModelInstance();
-
 		IRenderVisual* v = m_model->dcast_RenderVisual();
 		::Render->model_Delete(v);
 		m_model = nullptr;
@@ -665,6 +663,7 @@ attachable_hud_item::~attachable_hud_item()
 
 void attachable_hud_item::load(const shared_str& sect_name)
 {
+	PERF_SCOPE("hud_item_load", sect_name.c_str());
 	// Runs on a weapon's first draw (CHudItem::HudItemData).
 	spawn_cost::Owner hud_timer("HudTime", sect_name.c_str(), g_bootComplete ? spawn_time_log : 0);
 	m_sect_name = sect_name;
@@ -837,7 +836,6 @@ player_hud::player_hud() : m_reference(std::make_unique<BodycamReference::HudRef
 	script_anim_offset[1].set(0.f, 0.f, 0.f);
 	m_item_pos.identity();
 	script_override_arms = false;
-	script_anim_item_model = nullptr;
 	m_bodycam_hud_arms = xr_new<Bodycam::HudArms>(*this);
 	override_hand_pose[0] = false;
 	override_hand_pose[1] = false;
@@ -1406,12 +1404,7 @@ void player_hud::solve_hand_ik(int arm)
 	for (int i = 0; i < 3; ++i)
 		m_ik_transforms[first + i].second = false;
 
-	// With IK off nothing changes, and re-evaluating the bones would throw away
-	// the Bodycam arm solve that the weapon was just placed against.
-	if (!state.enabled)
-		return;
-
-	if (m_attached_items[0] && (arm == 1 || !m_attached_items[1]))
+	if (state.enabled && m_attached_items[0] && (arm == 1 || !m_attached_items[1]))
 	{
 		for (int i = 0; i < 4; ++i)
 			if (state.bones[i] == BI_NONE)
@@ -2224,84 +2217,7 @@ void player_hud::finalize_hud_pose(const HudPoseFrame& frame)
 	if (m_attached_items[SCOPE_ATTACH_IDX])
 		m_attached_items[SCOPE_ATTACH_IDX]->update(true);
 
-	if (scope_svp_enabled >= 2 && ps_r__svp_cop_diag >= 2 && Device.true_pip_on
-		&& Device.m_SecondViewport.IsSVPActive()
-		&& m_attached_items[0] && m_attached_items[SCOPE_ATTACH_IDX])
-	{
-		auto* primary = m_attached_items[0];
-		auto* optic = m_attached_items[SCOPE_ATTACH_IDX];
-		Fmatrix primary_inverse;
-		primary_inverse.invert(primary->m_item_transform);
-		Fmatrix relative;
-		relative.mul_43(primary_inverse, optic->m_item_transform);
-		Fvector relative_i = relative.i;
-		Fvector relative_j = relative.j;
-		Fvector relative_k = relative.k;
-		relative_i.normalize_safe();
-		relative_j.normalize_safe();
-		relative_k.normalize_safe();
-
-		static const attachable_hud_item* s_primary = nullptr;
-		static const attachable_hud_item* s_optic = nullptr;
-		static u32 s_session = 0;
-		static u32 s_log_ms = 0;
-		static Fvector s_relative_c = {};
-		static Fvector s_relative_i = {};
-		static Fvector s_relative_j = {};
-		static Fvector s_relative_k = {};
-		static Fvector s_primary_c = {};
-		static Fvector s_optic_c = {};
-		static bool s_valid = false;
-
-		const u32 session = Device.m_SecondViewport.GetSVPSession();
-		const bool same = s_valid && s_primary == primary && s_optic == optic
-			&& s_session == session;
-		const bool linked = same && Device.dwTimeGlobal - s_log_ms <= 500;
-		if (!linked || Device.dwTimeGlobal - s_log_ms > 250)
-		{
-			Fvector relative_delta = {};
-			Fvector primary_delta = {};
-			Fvector optic_delta = {};
-			float angle_delta = 0.f;
-			if (linked)
-			{
-				relative_delta.sub(relative.c, s_relative_c);
-				primary_delta.sub(primary->m_item_transform.c, s_primary_c);
-				optic_delta.sub(optic->m_item_transform.c, s_optic_c);
-				const float trace = relative_i.dotproduct(s_relative_i)
-					+ relative_j.dotproduct(s_relative_j)
-					+ relative_k.dotproduct(s_relative_k);
-				angle_delta = rad2deg(acosf(std::clamp((trace - 1.f) * 0.5f, -1.f, 1.f)));
-			}
-			const LPCSTR weapon_section = wep ? wep->cNameSect().c_str() : "?";
-			const float nearwall_factor = wep ? wep->m_nearwall_factor : 0.f;
-			PipMsg("[SVP-ASSEMBLY] seed=%d dt_ms=%u relC=(%.5f,%.5f,%.5f) dRelC=(%.5f,%.5f,%.5f) relK=(%.5f,%.5f,%.5f) dAngleDeg=%.5f primaryC=(%.5f,%.5f,%.5f) dPrimary=(%.5f,%.5f,%.5f) opticC=(%.5f,%.5f,%.5f) dOptic=(%.5f,%.5f,%.5f) nearwall=%d factor=%.4f weapon=%s primaryHud=%s opticHud=%s primary=%p optic=%p session=%u frame=%u",
-				linked ? 0 : 1, linked ? Device.dwTimeGlobal - s_log_ms : 0,
-				relative.c.x, relative.c.y, relative.c.z,
-				relative_delta.x, relative_delta.y, relative_delta.z,
-				relative_k.x, relative_k.y, relative_k.z, angle_delta,
-				primary->m_item_transform.c.x, primary->m_item_transform.c.y,
-				primary->m_item_transform.c.z,
-				primary_delta.x, primary_delta.y, primary_delta.z,
-				optic->m_item_transform.c.x, optic->m_item_transform.c.y,
-				optic->m_item_transform.c.z,
-				optic_delta.x, optic_delta.y, optic_delta.z,
-				g_nearwall, nearwall_factor, weapon_section,
-				primary->m_sect_name.c_str(), optic->m_sect_name.c_str(),
-				(void*)primary, (void*)optic, session, Device.dwFrame);
-			s_primary = primary;
-			s_optic = optic;
-			s_session = session;
-			s_log_ms = Device.dwTimeGlobal;
-			s_relative_c = relative.c;
-			s_relative_i = relative_i;
-			s_relative_j = relative_j;
-			s_relative_k = relative_k;
-			s_primary_c = primary->m_item_transform.c;
-			s_optic_c = optic->m_item_transform.c;
-			s_valid = true;
-		}
-	}
+	LogSvpAssembly(wep); // pip
 
 	if (script_anim_item_attached && script_anim_item_model)
 	{
@@ -2327,17 +2243,19 @@ void player_hud::finalize_hud_pose(const HudPoseFrame& frame)
 
 	clamp(script_anim_offset_factor, 0.f, 1.f);
 
-	if (wep && m_attached_items[0])
-		wep->UpdateSvpWeaponPose();
-
-	FirstPerson::PublishHud(*this);
-
 	// the freelook keep lasts through the blend out and ends once the hands are back on their item pose
 	if (prev_offset_factor > 0.f && script_anim_offset_factor == 0.f && script_anim_part == u8(-1))
 	{
 		script_anim_keep_freelook[0] = false;
 		script_anim_keep_freelook[1] = false;
 	}
+
+	ApplySvpAdsPlacement(wep, frame.camera); // pip
+
+	if (wep && m_attached_items[0])
+		wep->UpdateSvpWeaponPose();
+
+	FirstPerson::PublishHud(*this);
 }
 
 void player_hud::updateMovementLayerState()
@@ -2997,7 +2915,6 @@ void player_hud::set_hand_pose(u8 hand, LPCSTR sect, LPCSTR anm, float accrue, f
 
 	const motion_descr& M = phm->m_animations[Random.randI(phm->m_animations.size())];
 
-	// PlayCycle gives null when the blend pool is full or the hands have no such part (re_sync_hand checks too)
 	switch (hand)
 	{
 	case 0:
@@ -3425,6 +3342,24 @@ bool player_hud::allow_activation(CHudItem* item)
 }
 
 shared_str current_player_hud_sect;
+// 3DSS pairs the sections of a weapon with its magnifier up and flipped aside (magnifier_switch.script).
+static void mark_flipped_magnifier(CHudItem* item, attachable_hud_item* hud)
+{
+	::luabind::functor<::luabind::object> target;
+	if (!hud->m_model || !item->object().lua_game_object() ||
+		!ai().script_engine().functor("magnifier_switch.get_target_section", target))
+		return;
+	const ::luabind::object up = target(item->object().lua_game_object(), 1);
+	if (up.type() != LUA_TSTRING)
+		return;
+	const shared_str section = ::luabind::object_cast<LPCSTR>(up);
+	LPCSTR visual = section == item->object().cNameSect() ? nullptr : hud_model_of(section);
+	if (!visual)
+		return;
+	hud_model_load(visual);
+	::Render->scope_glass_flipped(hud->m_model->dcast_RenderVisual(), visual);
+}
+
 void player_hud::attach_item(CHudItem* item)
 {
 	attachable_hud_item* pi = item->HudItemData();
@@ -3441,6 +3376,7 @@ void player_hud::attach_item(CHudItem* item)
 			m_attached_items[item_idx]->m_parent_hud_item->on_b_hud_detach();
 		}
 
+		mark_flipped_magnifier(item, pi);
 		m_attached_items[item_idx] = pi;
 		pi->m_active_hand_motion.invalidate();
 		pi->m_active_hand_blend = nullptr;
@@ -3939,6 +3875,12 @@ void player_hud::OnFrame()
 			m_attached_items[SCOPE_ATTACH_IDX]->m_item_transform.mulB_43(nearwall_0);
 		}
 	}
+    // Publish after every near-wall mode and attached-optic adjustment, not
+    // from the earlier weapon-ray snapshot in finalize_hud_pose.
+    if(!g_svp_scope_effects)m_svp_effects_failed_request.reset();
+    auto* weapon=m_attached_items[0]?smart_cast<CWeapon*>(m_attached_items[0]->m_parent_hud_item):nullptr;
+    if(weapon)SvpScopeEffects::Publish(*weapon,m_svp_effects_failed_request);
+    else svp_reference_optics_clear();
 
 	if (g_actor && g_actor->IsFocused() && m_model && m_model_2)
 	{
@@ -3964,12 +3906,6 @@ void player_hud::OnFrame()
 			}
 		}
 	}
-    // Publish after every near-wall mode and attached-optic adjustment, not
-    // from the earlier weapon-ray snapshot in finalize_hud_pose.
-    if(!Bodycam::GetConfig().scope_effects_enable)m_reference_optics_failed_request.reset();
-    auto* weapon=m_attached_items[0]?smart_cast<CWeapon*>(m_attached_items[0]->m_parent_hud_item):nullptr;
-    if(weapon)BodycamReference::PublishOptics(*weapon,m_reference_optics_failed_request);
-    else svp_reference_optics_clear();
 }
 
 void player_hud::net_Relcase(CObject* obj)

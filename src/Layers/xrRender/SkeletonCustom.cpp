@@ -332,6 +332,11 @@ void CKinematics::Load(const char* N, IReader* data, u32 dwFlags)
 	LL_Validate();
 
 	bones_size = bones->size();
+#if RENDER == R_R4
+	// svp: meshes on a 3DSS eyepiece become scope glass (scope_glass_eyepiece.cpp)
+	extern void scope_glass_mark_eyepiece_glass(CKinematics&);
+	scope_glass_mark_eyepiece_glass(*this);
+#endif
 }
 
 //--DSR-- SilencerOverheat_start

@@ -214,6 +214,7 @@ extern ECORE_API float ps_r2_dhemi_light_flow; // .1f
 extern ECORE_API int ps_r2_dhemi_count; // 5
 extern ECORE_API int ps_r2_shadow_omnipart_vischeck;
 extern ECORE_API int ps_r__light_shadow_budget;
+extern ECORE_API int ps_r__light_shadow_budget_fov;
 extern ECORE_API int ps_r__sun_cache_mid;
 extern ECORE_API int ps_r__sun_cache_far;
 extern ECORE_API float ps_r2_slight_fade; // 1.f
@@ -226,6 +227,7 @@ extern ECORE_API Fvector ps_r2_drops_control; // r2-only
 extern ECORE_API int ps_r2_nightvision;
 extern ECORE_API int scope_fake_enabled; //crookr
 extern ECORE_API int scope_3D_fake_enabled; // Redotix99: for 3D Shader Based Scopes
+#include "render_counters.h"
 #include "svp_console.h" // true PiP svp cvars, the complete extern set
 extern ECORE_API Fvector4 scope_objective_lens_offset;
 extern ECORE_API int r__gpu_markers; // RenderDoc: per-batch GPU debug events + resource naming

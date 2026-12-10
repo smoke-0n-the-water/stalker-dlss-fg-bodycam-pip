@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <optional>
 class CWeapon;
-namespace BodycamReference
+namespace SvpScopeEffects
 {
 // The scope eye under each Classic lag model. The deadzone lag keeps the eye
 // tracker; the follow lag shows the current eye, as Reference does. Reference
@@ -21,5 +21,5 @@ inline ScopeEyeModel SelectScopeEyeModel(bool classic, bool followLag)
 // profile that fails to load records the mode request in failedRequest and is
 // not loaded again until the next request or the next HUD; player_hud::OnFrame
 // clears failedRequest on any frame that sees the scope effects turned off.
-void PublishOptics(CWeapon&, std::optional<std::uint64_t>& failedRequest);
+void Publish(CWeapon&, std::optional<std::uint64_t>& failedRequest);
 }

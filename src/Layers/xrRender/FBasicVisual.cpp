@@ -12,6 +12,11 @@
 #include "fbasicvisual.h"
 #include "../../xrEngine/fmesh.h"
 #include "dxRenderDeviceRender.h"
+#if RENDER == R_R4
+#include "ResourceManager.h"
+#include "svp_console.h"
+#include "xrRender_console.h"
+#endif
 
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
@@ -152,6 +157,12 @@ void dxRender_Visual::SetShaderTexture(LPCSTR s_shader, LPCSTR s_texture)
 		if (swap.hud == hud && swap.shader.equal(dbg_shader) && swap.texture.equal(dbg_texture) && swap.built)
 		{
 			shader = swap.built;
+#if RENDER == R_R4
+			// the cached swap skips the compile below; the glass variant still follows the new shader
+			// (the visual's own skinning and HUD context, as MarkScopeGlass builds it)
+			if (scope_glass_lens)
+				MarkScopeGlass();
+#endif
 			return;
 		}
 	}
@@ -161,12 +172,49 @@ void dxRender_Visual::SetShaderTexture(LPCSTR s_shader, LPCSTR s_texture)
     	::Render->hud_loading = hud;
     	if (shader) DEV->PinShader(shader);
     	shader.create(*dbg_shader, *dbg_texture);
+#if RENDER == R_R4
+	ApplyScopeGlass();
+#endif
     	::Render->hud_loading = prev_hud;
 
 	constexpr size_t max_shader_swaps = 4;
 	if (shader_swaps.size() >= max_shader_swaps)
 		shader_swaps.erase(shader_swaps.begin());
 	shader_swaps.push_back({ dbg_shader, dbg_texture, hud, shader });
+}
+
+#if RENDER == R_R4
+// The glass variant beside the native shader, compiled in the visual's own skinning and HUD context as
+// SetShaderTexture compiles the native one.
+void dxRender_Visual::ApplyScopeGlass()
+{
+	// Built aside and published in one store: the render thread may be drawing this visual (DrawShader).
+	ref_shader glass;
+	if (scope_glass_lens && scope_glass_source_shader(*dbg_shader))
+		glass.create("models\\scope_glass", *dbg_texture);
+	scope_glass_shader = glass;
+}
+
+void dxRender_Visual::MarkScopeGlass()
+{
+	scope_glass_lens = true;
+	const int previous_skinning = Engine.External.GetSkinningMode();
+	const bool previous_hud = ::Render->hud_loading;
+	Engine.External.SetSkinningMode(skinning);
+	::Render->hud_loading = hud;
+	ApplyScopeGlass();
+	::Render->hud_loading = previous_hud;
+	Engine.External.SetSkinningMode(previous_skinning);
+}
+#endif
+
+Shader* dxRender_Visual::DrawShader() const
+{
+#if RENDER == R_R4
+	if (Shader* glass = scope_glass_shader._get(); glass && scope_svp_enabled > 0 && ps_r__scope_glass)
+		return glass;
+#endif
+	return shader._get();
 }
 
 void dxRender_Visual::ResetShaderTexture()
@@ -223,6 +271,10 @@ void dxRender_Visual::Copy(dxRender_Visual* pFrom)
 {
 	PCOPY(Type);
 	PCOPY(shader);
+#if RENDER == R_R4
+	PCOPY(scope_glass_shader);
+	PCOPY(scope_glass_lens);
+#endif
 	PCOPY(vis);
 #ifdef _EDITOR
 	PCOPY(desc);

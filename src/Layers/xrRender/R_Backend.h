@@ -327,6 +327,8 @@ public:
 
 	IC void set_Constants(R_constant_table* C);
 	IC void set_Constants(ref_ctable& C) { set_Constants(&*C); }
+	// re-runs the bound table's constant loaders after the camera changed mid-pass (V0.4 HUD eye)
+	IC void reload_Constants();
 
 	void set_Textures(STextureList* T);
 	IC void set_Textures(ref_texture_list& T) { set_Textures(&*T); }

@@ -2343,7 +2343,7 @@
       <FloatingPointModel>Strict</FloatingPointModel>
       <PreprocessorDefinitions>XRAY_REFERENCE_CPP_BOUNDARY;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
-    <ClCompile Include="bodycam_reference_optics.cpp">
+    <ClCompile Include="svp_scope_effects.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <ExceptionHandling>Sync</ExceptionHandling>
       <FloatingPointModel>Strict</FloatingPointModel>

@@ -701,6 +701,11 @@ private:
 	// Bodycam (bodycam_hud_playback.cpp)
 	static Fmatrix NativeHudLayerInfluence(const Fmatrix& transform, float weight);
 	static Fmatrix ClassicAdsLean(const Fmatrix& base, const Fmatrix& layer, const Fmatrix& camera, float ads);
+	// pip (svp_weapon.cpp)
+	void LogSvpAssembly(CWeapon* wep);
+	void ApplySvpAdsPlacement(CWeapon* wep, const Fmatrix& camera);
+	// The mode request under which the scope effects profile failed to load (svp_scope_effects.cpp).
+	std::optional<std::uint64_t> m_svp_effects_failed_request;
 	void setup_hands(const shared_str& player_hud_sect, bool b_reload);
 	void notify_hands_changed(const shared_str& prev_sect);
 	void update_bare_hands();
@@ -723,8 +728,6 @@ private:
 	static void _BCL FingerCallback(CBoneInstance* B);
 	Bodycam::HudArms* m_bodycam_hud_arms = nullptr;
     std::unique_ptr<BodycamReference::HudReferenceState> m_reference;
-    // The mode request under which the scope effects profile failed to load (bodycam_reference_optics.cpp, kept until bundle C).
-    std::optional<std::uint64_t> m_reference_optics_failed_request;
     friend class BodycamReference::EngineFrameAdapter;
 
 public:

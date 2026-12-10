@@ -66,12 +66,12 @@ void CRender::render_lights(light_Package& LP)
 			if (svp_cone.testSphere_dirty(wc, L->range))
 			{
 				svp_mirror_subset.push_back(L);
-				if (ps_r__svp_stats) ++svp_stats_lights_mirrored; // overlay cone-cull tally
+				if (ps_r__svp_stats) ++svp_counters.lights_mirrored; // overlay cone-cull tally
 				if (!svp_ledger_lights_mirrored) svp_ledger_lights_mirrored = 1;
 			}
 			else
 			{
-				if (ps_r__svp_stats) ++svp_stats_lights_skipped;
+				if (ps_r__svp_stats) ++svp_counters.lights_skipped;
 #ifdef USE_DX11
                 if(volumetricCandidates && ps_pfx_volumetric_debug){
                     auto& v=g_peak_volumetric_debug.For(Device.dwFrame,true);
@@ -138,6 +138,8 @@ void CRender::render_lights(light_Package& LP)
 		// (2026-12-08 DX11 capture: ~130 shadow maps a frame, two thirds of the frame, GPU waiting).
 		// Lights keep their shadows nearest first, up to r__light_shadow_budget maps (a point light
 		// needs up to 6); the rest still light the scene this frame through the unshadowed path.
+		// With r__light_shadow_budget_fov > 0, lights whose centre is inside that cone around the view
+		// direction always keep their shadows; the budget applies only to the lights outside it.
 		if (ps_r__light_shadow_budget > 0 && LP.v_shadowed.size() > u32(ps_r__light_shadow_budget))
 		{
 			struct Caster
@@ -147,6 +149,9 @@ void CRender::render_lights(light_Package& LP)
 				u32 maps;
 				bool keep;
 			};
+			const bool use_cone = ps_r__light_shadow_budget_fov > 0;
+			const float cone_cos = _cos(deg2rad(float(_min(ps_r__light_shadow_budget_fov, 359)) * 0.5f));
+			u32 in_view_maps = 0;
 			static xr_vector<Caster> casters;
 			casters.clear();
 			for (light* L : LP.v_shadowed)
@@ -154,9 +159,18 @@ void CRender::render_lights(light_Package& LP)
 				light* owner = L->m_parent ? L->m_parent : L;
 				auto it = std::find_if(casters.begin(), casters.end(), [owner](const Caster& c) { return c.owner == owner; });
 				if (it == casters.end())
-					casters.push_back({ owner, Device.vCameraPosition.distance_to(owner->position), 1, false });
+				{
+					Fvector to_light;
+					to_light.sub(owner->position, Device.vCameraPosition);
+					const float dist = to_light.magnitude();
+					const bool in_view = use_cone && (dist < EPS_L || to_light.dotproduct(Device.vCameraDirection) >= cone_cos * dist);
+					casters.push_back({ owner, dist, 1, in_view });
+					it = casters.end() - 1;
+				}
 				else
 					++it->maps;
+				if (it->keep)
+					++in_view_maps;
 			}
 			std::sort(casters.begin(), casters.end(), [](const Caster& a, const Caster& b)
 			{
@@ -164,10 +178,13 @@ void CRender::render_lights(light_Package& LP)
 					return a.owner->flags.bHudMode > b.owner->flags.bHudMode;
 				return a.dist < b.dist;
 			});
+			// In-view casters are already marked keep and do not count against the budget.
 			const u32 budget = u32(ps_r__light_shadow_budget);
 			u32 used = 0;
 			for (Caster& c : casters)
 			{
+				if (c.keep)
+					continue;
 				if (!used || c.owner->flags.bHudMode || used + c.maps <= budget)
 				{
 					c.keep = true;
@@ -198,8 +215,8 @@ void CRender::render_lights(light_Package& LP)
 			static u32 s_next_log_ms = 0;
 			if (dropped && Device.dwTimeGlobal >= s_next_log_ms)
 			{
-				Msg("* [ShadowBudget] %u shadow maps wanted, %u drawn; %u farther light(s) drawn without a shadow (r__light_shadow_budget %d)",
-					wanted, (u32)LP.v_shadowed.size(), dropped, ps_r__light_shadow_budget);
+				Msg("* [ShadowBudget] %u shadow maps wanted, %u drawn (%u in the %d deg view cone); %u light(s) outside it drawn without a shadow (r__light_shadow_budget %d)",
+					wanted, (u32)LP.v_shadowed.size(), in_view_maps, ps_r__light_shadow_budget_fov, dropped, ps_r__light_shadow_budget);
 				s_next_log_ms = Device.dwTimeGlobal + 60000;
 			}
 		}

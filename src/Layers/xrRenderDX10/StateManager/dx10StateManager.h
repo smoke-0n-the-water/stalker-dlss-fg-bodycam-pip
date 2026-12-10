@@ -20,6 +20,12 @@ public:
 	void SetRasterizerState(ID3DRasterizerState* pRState);
 	void SetDepthStencilState(ID3DDepthStencilState* pDSState);
 	void SetBlendState(ID3DBlendState* pBlendState);
+#ifdef USE_DX11
+	// Override only selected MRTs; keep material blending on the other targets (V0.4 reticle glow)
+	void SetPremultipliedTargets(u32 mask, bool additive);
+	u32 PremultipliedTargets() const { return m_premultipliedTargets; }
+	bool PremultipliedAdditive() const { return m_premultipliedAdditive; }
+#endif
 	void SetStencilRef(UINT uiStencilRef);
 	void SetAlphaRef(UINT uiAlphaRef);
 
@@ -60,6 +66,10 @@ private:
 	ID3DBlendState* m_pBlendState; //	Weak link
 
 	UINT m_uiStencilRef;
+#ifdef USE_DX11
+	u32 m_premultipliedTargets = 0;
+	bool m_premultipliedAdditive = false;
+#endif
 	UINT m_uiAlphaRef;
 
 	//	If will need more constants create support class instead

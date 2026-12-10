@@ -149,7 +149,7 @@ void CRender::render_sun_cascades()
 void CRender::render_sun_cascade(u32 cascade_ind)
 {
 	PROF_EVENT("Render Cascade");
-	if (ps_r__svp_stats) ++svp_stats_shadow; // overlay tally of cascade shadow-map renders
+	if (ps_r__svp_stats) ++svp_counters.shadow; // overlay tally of cascade shadow-map renders
 	light* fuckingsun = (light*)Lights.sun_adapted._get();
 	sun::cascade& cascade = m_sun_cascades[cascade_ind];
 
@@ -391,7 +391,7 @@ void CRender::render_sun_cascade(u32 cascade_ind)
         if (timed) capture_timer.Start();
         cascade.GMCascade.traverse(pOutdoorSector, cascade.cull_frustum, cascade.cull_COP, cascade.cull_xform);
         cascade.GMCascade.r_dsgraph_capture(false, true);
-        if (timed) svp_stats_capture_cascade_ms[cascade_ind] = capture_timer.GetElapsed_ms_f();
+        if (timed) svp_counters.capture_cascade_ms[cascade_ind] = capture_timer.GetElapsed_ms_f();
         // cascade graphs never draw lods so this list only ever grows
         if (ps_r__svp_stats >= 2 && (Device.dwFrame & 255) == 0)
             Msg("[SUN-LOD] c%u lod %u", cascade_ind, (u32)cascade.GMCascade.RGraph.mapLOD.size());

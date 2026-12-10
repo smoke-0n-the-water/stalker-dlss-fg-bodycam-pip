@@ -495,6 +495,9 @@ public:
 	// Texture reuse across a level change (r4_level_transition.cpp); appended to keep the existing slots.
 	virtual void PrepareLevelTransition(LPCSTR) {}
 	virtual void FinishLevelTransition() {}
+	// The instance is a weapon with its magnifier flipped aside, up_visual its model with the magnifier up
+	// (V0.4 scope glass by geometry, scope_glass_eyepiece.cpp); appended to keep the existing slots.
+	virtual void scope_glass_flipped(IRenderVisual* instance, LPCSTR up_visual) {}
 };
 
 //extern ENGINE_API IRender_interface* Render;

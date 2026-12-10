@@ -1,11 +1,13 @@
 #include "bodycam_reference_assets.h"
 #include "pch_script.h"
-#include "bodycam_reference_optics.h"
+#include "svp_scope_effects.h"
 #include "bodycam_reference_host.h"
 #include "bodycam_settings.h"
 #include "Weapon.h"
+#include "svp_ads_position.h"
 #include "player_hud.h"
 #include "../xrEngine/svp_reference_optics.h"
+#include "../xrEngine/svp_gameplay_cvars.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -16,7 +18,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace BodycamReference
+namespace SvpScopeEffects
 {
 namespace
 {
@@ -25,7 +27,7 @@ constexpr char kEffectsSection[] = "bodycam_reference_effects";
 template <unsigned N>
 std::array<double, N> Numbers(const std::string& section, const char* key)
 {
-	auto text = ReadEngineReferenceSetting(section, key);
+	auto text = BodycamReference::ReadEngineReferenceSetting(section, key);
 	std::replace(text.begin(), text.end(), ',', ' ');
 	std::istringstream input(text);
 	input.imbue(std::locale::classic());
@@ -44,7 +46,7 @@ SvpReferenceOpticsFrame LoadProfile(const std::string& section)
 	SvpReferenceOpticsFrame packet;
 	const auto text = [&](const char* key, char* target, std::size_t size, const char* error)
 	{
-		const auto value = ReadEngineReferenceSetting(section, key);
+		const auto value = BodycamReference::ReadEngineReferenceSetting(section, key);
 		if (value.empty() || value.size() >= size)
 			throw std::invalid_argument(error);
 		std::memcpy(target, value.c_str(), value.size() + 1);
@@ -56,7 +58,7 @@ SvpReferenceOpticsFrame LoadProfile(const std::string& section)
 	};
 	const auto constants = [&](const char* key, void* target, std::size_t size, const char* error)
 	{
-		const auto bytes = ReadEngineReferencePacket(ReadEngineReferenceSetting(section, key));
+		const auto bytes = BodycamReference::ReadEngineReferencePacket(BodycamReference::ReadEngineReferenceSetting(section, key));
 		if (bytes.size() != size)
 			throw std::invalid_argument(error);
 		std::memcpy(target, bytes.data(), size);
@@ -111,13 +113,7 @@ bool Describe(CWeapon& weapon, SvpReferenceOpticsFrame& packet)
 	// glass still takes the generation of the current, invalidated configuration.
 	CSecondVPParams::OpticConfig config;
 	const bool configured = viewport.ReadOpticConfig(config);
-	const auto scope = weapon.IsScopeAttached() ? weapon.GetScopeName() : shared_str();
-	const char* scopeName = scope.c_str() ? scope.c_str() : "";
-	const bool contextMatches = config.valid && config.typed_route && config.weapon_id == weapon.ID() &&
-		config.zoom_type == weapon.GetZoomType() && config.session == viewport.GetSVPSession() &&
-		config.route_epoch == viewport.GetOpticRouteEpoch() && !xr_strcmp(config.weapon, weapon.cNameSect().c_str()) &&
-		!xr_strcmp(config.scope, scopeName);
-	if (viewport.IsSVPActive() && (!configured || !contextMatches))
+	if (viewport.IsSVPActive() && (!configured || !weapon.SvpOpticConfigMatches(config)))
 		return false;
 	// The neutral aimed eye, carried by the weapon: the Reference one when a
 	// weapon is bound, else the engine's own aimed camera.
@@ -138,6 +134,18 @@ bool Describe(CWeapon& weapon, SvpReferenceOpticsFrame& packet)
 		eye = weaponFromCamera.c;
 	}
 	weaponHud->m_item_transform.transform_tiny(packet.weaponEyeWorld, eye);
+	// ADS closeness changes the neutral eye-to-lens separation. Carry that
+	// calibration with the weapon; otherwise the glass mistakes the new ADS
+	// position for axial eye misalignment and blacks out the magnified image.
+	Fvector lens;
+	if (weapon.SvpAdsDepthFraction() != 0.f && weapon.SvpAdsPlacementAnchor(lens))
+	{
+		Fvector eyeFromLens;
+		eyeFromLens.sub(packet.weaponEyeWorld, lens);
+		const auto correction = SvpAdsPosition::Translation(eyeFromLens.x, eyeFromLens.y, eyeFromLens.z, weapon.SvpAdsDepthFraction());
+		packet.weaponEyeWorld.add(Fvector().set(correction.x, correction.y, correction.z));
+	}
+	packet.weaponEyeWorld = Device.hud_frame_to_world(packet.weaponEyeWorld);
 	if (!_valid(packet.weaponEyeWorld))
 		return false;
 	packet.ocularBaselineFromWeapon = true;
@@ -146,14 +154,12 @@ bool Describe(CWeapon& weapon, SvpReferenceOpticsFrame& packet)
 	packet.classicFollowEye = eyeModel.current;
 	packet.frame = Device.dwFrame;
 	packet.session = viewport.GetSVPSession();
-	packet.opticEpoch = viewport.svp_optic_epoch;
-	packet.routeEpoch = viewport.GetOpticRouteEpoch();
 	packet.generation = config.generation;
 	packet.active = weapon.GetZoomType() == 0;
 	return true;
 }
 }
-void PublishOptics(CWeapon& weapon, std::optional<std::uint64_t>& failedRequest)
+void Publish(CWeapon& weapon, std::optional<std::uint64_t>& failedRequest)
 {
 	static std::unique_ptr<SvpReferenceOpticsFrame> profile;
 	// A failure used to hold the optics off until the effects were toggled, leaving a black lens
@@ -164,7 +170,7 @@ void PublishOptics(CWeapon& weapon, std::optional<std::uint64_t>& failedRequest)
 	const auto request = Bodycam::GetMotionSelection().Requests();
 	if (failedRequest == request && Device.dwTimeGlobal - failedAt >= retryMs)
 		failedRequest.reset();
-	if (!Bodycam::GetConfig().scope_effects_enable || failedRequest == request || !g_player_hud ||
+	if (!g_svp_scope_effects || failedRequest == request || !g_player_hud ||
 		!pSettings->section_exist(kEffectsSection))
 	{
 		svp_reference_optics_clear();

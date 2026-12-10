@@ -2,6 +2,7 @@
 #define	dx10R_Backend_Runtime_included
 #pragma once
 
+#include "../xrRender/render_counters.h"
 #include "StateManager/dx10StateManager.h"
 #include "StateManager/dx10ShaderResourceStateCache.h"
 
@@ -551,15 +552,13 @@ IC void CBackend::ApplyVertexLayout()
 
 	extern int ps_r__dx11_layout_memo;
 	extern int ps_r__svp_stats;
-	extern u32 svp_stats_layout_hit;
-	extern u32 svp_stats_layout_miss;
 
 	// the pair only moves at a packet boundary, so an unchanged one already has its layout bound
 	const bool memo_hit = m_layout_cached && m_layout_decl == decl && m_layout_sig == m_pInputSignature;
 	if (ps_r__svp_stats)
 	{
-		if (memo_hit) ++svp_stats_layout_hit;
-		else ++svp_stats_layout_miss;
+		if (memo_hit) ++svp_counters.layout_hit;
+		else ++svp_counters.layout_miss;
 	}
 	if (memo_hit && ps_r__dx11_layout_memo)
 		return;
@@ -863,6 +862,19 @@ IC void CBackend::set_Constants(R_constant_table* C)
 	for (; it != end; it++)
 	{
 		R_constant* Cs = &**it;
+		VERIFY(Cs);
+		if (Cs && Cs->handler)
+			Cs->handler->setup(Cs);
+	}
+}
+
+IC void CBackend::reload_Constants()
+{
+	if (!ctable)
+		return;
+	for (auto& entry : ctable->table)
+	{
+		R_constant* Cs = &*entry;
 		VERIFY(Cs);
 		if (Cs && Cs->handler)
 			Cs->handler->setup(Cs);

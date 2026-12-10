@@ -396,6 +396,19 @@ void dxEnvironmentRender::RenderSky(CEnvironment& env, bool OnlyMV)
 	}
 }
 
+void dxEnvironmentRender::RenderSun(CEnvironment& env)
+{
+#if	RENDER!=R_R1
+	// RCache can hold a stale Z flag, so the toggle forces the depth state
+	RCache.set_Z(FALSE);
+	RCache.set_Z(TRUE);
+	env.eff_LensFlare->Render(TRUE, FALSE, FALSE);
+	RCache.set_Z(FALSE);
+#else
+	env.eff_LensFlare->Render(TRUE, FALSE, FALSE);
+#endif
+}
+
 void dxEnvironmentRender::RenderClouds(CEnvironment& env)
 {
 	PROF_EVENT("EnvironmentRender::RenderClouds", PROF_CAT(Rendering));

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../../xrCore/xr_resource.h"
+#include "reticle_glow_settings.h"
 
 class ENGINE_API CAviPlayerCustom;
 class CTheoraSurface;
@@ -88,6 +89,7 @@ public:
 	ID3DBaseTexture* surface_get();
 	// Exchanges surfaces and views with another render target texture, without
 	// creating views. Shaders bound by name then read the other storage.
+	bool surface_is(const ID3DBaseTexture* surf) const { return pSurface == surf; }
 	void surface_swap(CTexture& other);
 
 	IC BOOL isUser() { return flags.bUser; }
@@ -174,8 +176,8 @@ public: //	Public class members (must be encapsulated furthur)
 	bool m_is_glowing = false;	//--DSR-- SilencerOverheat
 
 #if RENDER == R_R4
-	// Reticle atlas metadata follows this resource's lifetime; -1 means unread, 0 means no atlas.
-	float reticle_glow_size = -1.f;
+	// Reticle atlas metadata follows this resource's lifetime.
+	ReticleGlowMetadata reticle_glow;
 #endif
 
 	union

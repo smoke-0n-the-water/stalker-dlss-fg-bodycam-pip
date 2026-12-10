@@ -35,6 +35,10 @@ void dx10StateManager::Reset()
 	m_bRSNeedApply = true;
 	m_bDSSNeedApply = true;
 	m_bBSNeedApply = true;
+#ifdef USE_DX11
+	m_premultipliedTargets = 0;
+	m_premultipliedAdditive = false;
+#endif
 
 	m_bRSChanged = false;
 	m_bDSSChanged = false;
@@ -97,6 +101,18 @@ void dx10StateManager::SetBlendState(ID3DBlendState* pBlendState)
 		m_bBSNeedApply = true;
 	}
 }
+
+#ifdef USE_DX11
+void dx10StateManager::SetPremultipliedTargets(u32 mask, bool additive)
+{
+	if (mask != m_premultipliedTargets || additive != m_premultipliedAdditive)
+	{
+		m_premultipliedTargets = mask;
+		m_premultipliedAdditive = additive;
+		m_bBSNeedApply = true;
+	}
+}
+#endif
 
 void dx10StateManager::SetStencilRef(UINT uiStencilRef)
 {
@@ -199,7 +215,31 @@ void dx10StateManager::Apply()
 			m_bBSChanged = false;
 		}
 
-		HW.pContext->OMSetBlendState(m_pBlendState, m_BlendFactor, m_uiSampleMask);
+		ID3DBlendState* applied = m_pBlendState;
+#ifdef USE_DX11
+		if (m_premultipliedTargets)
+		{
+			// Derive a cached state without changing the material state. Disabling
+			// the override must restore it even when the material does not change.
+			D3D_BLEND_DESC desc;
+			if (applied) applied->GetDesc(&desc);
+			else dx10StateUtils::ResetDescription(desc);
+			if (!desc.IndependentBlendEnable)
+				for (u32 i = 1; i < 8; ++i) desc.RenderTarget[i] = desc.RenderTarget[0];
+			desc.IndependentBlendEnable = TRUE;
+			for (u32 i = 0; i < 8; ++i)
+				if (m_premultipliedTargets & (1u << i))
+				{
+					auto& target = desc.RenderTarget[i];
+					target.BlendEnable = m_premultipliedAdditive;
+					target.SrcBlend = target.SrcBlendAlpha = D3D11_BLEND_ONE;
+					target.DestBlend = target.DestBlendAlpha = m_premultipliedAdditive ? D3D11_BLEND_ONE : D3D11_BLEND_ZERO;
+					target.BlendOp = target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+				}
+			applied = BSManager.GetState(desc);
+		}
+#endif
+		HW.pContext->OMSetBlendState(applied, m_BlendFactor, m_uiSampleMask);
 		m_bBSNeedApply = false;
 	}
 }

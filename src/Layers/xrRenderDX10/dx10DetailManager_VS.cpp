@@ -1905,11 +1905,11 @@ void CDetailManager::hw_Render(light* L)
 
 	// pip stats, the sun cascades fill the main grass counters and the scope pass its own
 	if (ps_r__svp_stats && m_sun_cull)
-		cull_Publish(m_cull_stats, svp_stats_grass_slots, svp_stats_grass_keep, svp_stats_grass_runs,
-		             svp_stats_grass_drop, svp_stats_grass_draws, svp_stats_grass_run_max);
+		cull_Publish(m_cull_stats, svp_counters.grass_slots, svp_counters.grass_keep, svp_counters.grass_runs,
+		             svp_counters.grass_drop, svp_counters.grass_draws, svp_counters.grass_run_max);
 	else if (ps_r__svp_stats && m_svp_cull)
-		cull_Publish(m_cull_stats, svp_stats_grass_svp_slots, svp_stats_grass_svp_keep, svp_stats_grass_svp_runs,
-		             svp_stats_grass_svp_drop, svp_stats_grass_svp_draws, svp_stats_grass_svp_run_max);
+		cull_Publish(m_cull_stats, svp_counters.grass_svp_slots, svp_counters.grass_svp_keep, svp_counters.grass_svp_runs,
+		             svp_counters.grass_svp_drop, svp_counters.grass_svp_draws, svp_counters.grass_svp_run_max);
 	if (m_svp_cull && m_cull_stats.dropped)
 		svp_ledger_grass_cull = 1;
 

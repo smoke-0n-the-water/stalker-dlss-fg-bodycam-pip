@@ -353,6 +353,7 @@ public:
 	virtual void level_Unload();
 	void PrepareLevelTransition(LPCSTR destination) override;
 	void FinishLevelTransition() override;
+	void scope_glass_flipped(IRenderVisual* instance, LPCSTR up_visual) override;
 
 	ID3DBaseTexture* texture_load(LPCSTR fname, u32& msize, bool bStaging = false, int requested_lod = 0);
 	// the defines every shader compiles with and the shader cache name they make (shader_compile and the shader
@@ -489,6 +490,11 @@ public:
 	void ResetSVPHistory(); // pip reset temporal resources after an SVP camera domain change
 	void share_main_smaps(); // pip: re-point the shadow atlas textures at the main maps for the SVP accumulate
 	void deriveScopeLens(); // pip extract the eyepiece/objective lens from the captured scope meshes
+	// V0.4 split of the scope frame (svp_render.cpp)
+	void resetScopeLens();
+	void beginScopeCulls(bool svp_pass, bool svp_cull, Fmatrix& svp_full);
+	void renderMainHud(bool clearGraph);
+	void renderScopeHud();
 	virtual void RenderUI3DDirect();
 	bool GetUI3DIconAtlasInfo(u32& width, u32& height, float& resolution) override;
 	bool BeginUI3DIconAtlas() override;
