@@ -20,6 +20,9 @@ namespace SteamAudio
 struct Settings
 {
 	int enabled = 0; // snd_steam_audio (v0.7.7: off by default; V0.4 ships it on)
+	// snd_steam_audio_auto: 1 until the level cache (gamedata\steam_audio\*.bin, the Steam Audio Cache mod) is first
+	// seen; then snd_steam_audio is switched on once and this drops to 0, so the player's own choice holds after that.
+	int auto_enable = 1;
 	int scope = 2; // snd_steam_audio_scope: 0 the listed sources, 1 every world sound, 2 every sound
 	int full_voices = 32; // snd_steam_audio_full_voices: the loudest world sounds with their own reflections
 	float body_send = 0.5f; // snd_steam_audio_body_send: the player's own 2D sounds into the room reverb

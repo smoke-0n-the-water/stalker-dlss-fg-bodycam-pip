@@ -216,6 +216,7 @@ void RegisterConsoleCommands()
 	Device.seqFrame.Add(&g_warm_tracker, REG_PRIORITY_LOW);
 	SteamAudio::Settings& s = SteamAudio::g_settings;
 	CMD4(CCC_Integer, "snd_steam_audio", &s.enabled, 0, 1);
+	CMD4(CCC_Integer, "snd_steam_audio_auto", &s.auto_enable, 0, 1);
 	CMD4(CCC_Integer, "snd_steam_audio_scope", &s.scope, 0, 2);
 	CMD4(CCC_Integer, "snd_steam_audio_full_voices", &s.full_voices, 0, 40);
 	CMD4(CCC_Float, "snd_steam_audio_body_send", &s.body_send, 0.f, 2.f);

@@ -605,6 +605,28 @@ void OnFrame(const Fvector& position, const Fvector& direction, const Fvector& u
 		g_listener_valid = true;
 		g_listener_velocity = velocity;
 	}
+	if (g_settings.auto_enable && !g_settings.enabled)
+	{
+		// Once per run is enough: the cache arrives with a mod, before the game starts.
+		static bool checked = false;
+		if (!checked)
+		{
+			checked = true;
+			auto* files = FS.path_exist("$game_data$") ? FS.file_list_open("$game_data$", "steam_audio\\", FS_ListFiles) : nullptr;
+			const bool cache = files && std::any_of(files->begin(), files->end(), [](LPCSTR name) {
+				const size_t length = xr_strlen(name);
+				return length > 4 && !stricmp(name + length - 4, ".bin");
+			});
+			if (files)
+				FS.file_list_close(files);
+			if (cache)
+			{
+				g_settings.enabled = 1;
+				g_settings.auto_enable = 0;
+				Msg("* [STEAM-AUDIO] level cache found: Steam Audio switched on (once; snd_steam_audio 0 turns it off for good)");
+			}
+		}
+	}
 	if (Cfg().enabled && !g_started && !g_failed)
 		Start();
 	// Switched off: the sounds playing here go back to the engine at once, where they are (looped ones would stay).
