@@ -1,6 +1,7 @@
 #include "pch_script.h"
 
 #include "WeaponMagazined.h"
+#include "gunfire_tails.h"
 #include "actor.h"
 #include "Scope.h"
 #include "Silencer.h"
@@ -897,6 +898,8 @@ void CWeaponMagazined::PlaySoundShot()
 	}
 
 	m_sounds.PlaySound(m_sSndShotCurrent.c_str(), get_LastFP(), H_Root(), !!GetHUDmode(), false, (u8)-1);
+	if (!ParentIsActor()) // an NPC's shot gets the recorded tails of the weapon's player sounds (gunfire_tails.cpp)
+		GunfireTails::PlayShooterTails(m_sounds, m_sSndShotCurrent.c_str(), get_LastFP(), H_Root());
 }
 
 void CWeaponMagazined::OnShot()

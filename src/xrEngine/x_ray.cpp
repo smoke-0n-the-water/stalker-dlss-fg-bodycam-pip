@@ -9,6 +9,8 @@
 #include "igame_level.h"
 #include "igame_persistent.h"
 #include "Render.h"
+#include "GameMtlLib.h"
+#include "../xrSound/steam_audio.h"
 
 #include "dedicated_server_only.h"
 #include "no_single.h"
@@ -170,6 +172,7 @@ struct _SoundProcessor : public pureFrame
 
 		// The frame's main camera: the render thread rewrites the camera fields per viewport and pass meanwhile, and a
 		// listener read mid-pass (at the world origin) cut every sound off for an update
+		::Sound->set_listener_object(g_pGameLevel ? g_pGameLevel->CurrentViewEntity() : nullptr); // own_sound (V0.4)
 		::Sound->update(Device.frame_camera.position, Device.frame_camera.direction, Device.frame_camera.top);
 		}
 
@@ -1210,6 +1213,22 @@ int APIENTRY WinMain_impl(HINSTANCE hInstance,
 
 	InitSettings();
 	Msg(SLOPRAY_ENGINE_VERSION);
+
+	// -steam_audio_bake <level>: bake the level's Steam Audio data and quit; the engine never starts.
+	// -steam_audio_bake_coarse <level>: only its coarse path layer.
+	const bool coarse_only = strstr(Core.Params, "-steam_audio_bake_coarse ") != nullptr;
+	LPCSTR flag = coarse_only ? "-steam_audio_bake_coarse " : "-steam_audio_bake ";
+	if (LPCSTR bake = strstr(Core.Params, flag))
+	{
+		string64 level{};
+		sscanf(bake + xr_strlen(flag), "%63s", level);
+		GMLib.Load(false);
+		xr_vector<SteamAudio::BakeMaterial> library;
+		for (GameMtlIt m = GMLib.FirstMaterial(); m != GMLib.LastMaterial(); ++m)
+			library.push_back({ u32((*m)->GetID()), (*m)->m_Name.c_str(), !!(*m)->Flags.test(SGameMtl::flPassable),
+				!!(*m)->Flags.test(SGameMtl::flDynamic) });
+		return SteamAudio::BakeLevel(level, coarse_only, library.data(), u32(library.size()));
+	}
 
 	if (IsLoadDiagnosticsEnabled())
 	{

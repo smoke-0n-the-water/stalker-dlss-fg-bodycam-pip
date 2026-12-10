@@ -68,7 +68,7 @@ void SGameMtl::Load(IReader& fs)
 
 //#define DEBUG_PRINT_MATERIAL
 
-void CGameMtlLibrary::Load()
+void CGameMtlLibrary::Load(bool pairs)
 {
 	string_path name;
 	if (!FS.exist(name, _game_data_, GAMEMTL_FILENAME))
@@ -221,6 +221,12 @@ void CGameMtlLibrary::Load()
 		Msg("density_factor = %.4f", mat->fDensityFactor);
 	}
 #endif // DEBUG_PRINT_MATERIAL
+
+	if (!pairs) // -steam_audio_bake: materials only, before the engine starts
+	{
+		FS.r_close(F);
+		return;
+	}
 
 	OBJ = fs.open_chunk(GAMEMTLS_CHUNK_MTLS_PAIR);
 	if (OBJ)

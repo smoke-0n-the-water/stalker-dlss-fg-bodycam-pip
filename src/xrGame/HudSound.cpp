@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "HudSound.h"
+#include "gunfire_tails.h"
 
 #include "pch_script.h"
 #include "script_game_object.h"
@@ -39,6 +40,7 @@ void HUD_SOUND_ITEM::LoadSound(LPCSTR section, LPCSTR line,
 		SSnd& s = hud_snd.sounds.back();
 
 		LoadSound(section, sound_line, s.snd, type, &s.volume, &s.delay);
+		GunfireTails::OnLoad(s, section, sound_line, type); // indoor tail take (gunfire_tails.cpp)
 		xr_sprintf(sound_line, "%s%d", line, ++k);
 	} //while
 }
@@ -87,7 +89,10 @@ void HUD_SOUND_ITEM::DestroySound(HUD_SOUND_ITEM& hud_snd)
 {
 	xr_vector<SSnd>::iterator it = hud_snd.sounds.begin();
 	for (; it != hud_snd.sounds.end(); ++it)
+	{
 		(*it).snd.destroy();
+		(*it).indoor_take.destroy(); // gunfire_tails.cpp
+	}
 	hud_snd.sounds.clear();
 
 	hud_snd.m_activeSnd = NULL;
@@ -128,6 +133,9 @@ void HUD_SOUND_ITEM::PlaySound(HUD_SOUND_ITEM& hud_snd,
 	hud_snd.m_activeSnd = &hud_snd.sounds[index];
 
 	const float delay = hud_snd.m_activeSnd->delay * delay_mult;
+	// The indoor take of a tail plays alongside, and the outdoor take gives up its share (gunfire_tails.cpp).
+	volume_mult *= GunfireTails::Play(hud_snd, *hud_snd.m_activeSnd, parent, flags, position, volume_mult, frequency,
+	                                         delay);
 
 	if (hud_snd.m_b_exclusive)
 	{

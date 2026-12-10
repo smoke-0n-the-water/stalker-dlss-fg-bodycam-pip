@@ -17,7 +17,8 @@ public:
 	float fTimeTotal;
 	u32 dwBytesTotal;
 
-	WAVEFORMATEX m_wformat;
+	WAVEFORMATEX m_wformat; // what the cache holds: always kOutputRate
+	u32 m_file_rate; // the OGG's own rate: resampled to kOutputRate as it is decoded when it differs
 
 	float m_fBaseVolume;
 	float m_fMinDist;

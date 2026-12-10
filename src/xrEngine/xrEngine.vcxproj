@@ -1051,6 +1051,7 @@ xcopy /D /Y "$(xrSdkDir)binaries\tbbmalloc.dll" "$(OutDir)"</Command>
     <ClInclude Include="IGame_Persistent.h" />
     <ClInclude Include="IInputReceiver.h" />
     <ClInclude Include="imgui_base.h" />
+    <ClInclude Include="steam_audio_debug.h" />
     <ClInclude Include="imgui_helper.h" />
     <ClInclude Include="IObjectPhysicsCollision.h" />
     <ClInclude Include="IPHdebug.h" />
@@ -1165,6 +1166,7 @@ xcopy /D /Y "$(xrSdkDir)binaries\tbbmalloc.dll" "$(OutDir)"</Command>
     <ClCompile Include="IGame_Persistent.cpp" />
     <ClCompile Include="IInputReceiver.cpp" />
     <ClCompile Include="imgui_base.cpp" />
+    <ClCompile Include="steam_audio_debug.cpp" />
     <ClCompile Include="imgui_base_input.cpp" />
     <ClCompile Include="imgui_helper.cpp" />
     <ClCompile Include="interp.cpp" />

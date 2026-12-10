@@ -52,6 +52,9 @@ struct HUD_SOUND_ITEM
 		ref_sound snd;
 		float delay; //задержка перед проигрыванием
 		float volume; //громкость
+		ref_sound indoor_take; // the indoor take of an outdoor tail layer (gunfire_tails.cpp)
+		bool is_tail = false; // a recorded tail or echo layer, which an NPC's shot also plays (gunfire_tails.cpp)
+		bool is_echo = false; // an outdoor echo layer, faded out indoors (gunfire_tails.cpp)
 	};
 
 	shared_str m_alias;
@@ -110,5 +113,6 @@ public:
 	void SetPosition(LPCSTR alias, const Fvector& pos);
 	bool HasActive3DSounds();
 	void UpdateAllSoundsPositions(const Fvector& P);
+	const std::vector<HUD_SOUND_COLLECTION>& sound_items() const { return m_sound_items; } // gunfire_tails.cpp
 };
 //-Alundaio

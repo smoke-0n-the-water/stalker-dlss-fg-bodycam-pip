@@ -87,6 +87,7 @@ extern float psCAM_ATTACHED_FOV;
 extern float psSqueezeVelocity;
 extern float g_step_sound_distance;
 extern float g_step_particle_distance;
+namespace SteamAudio { void RegisterConsoleCommands(); } // steam_audio_console.cpp
 
 // Lua
 extern int psLUA_GCSTEP;
@@ -2740,6 +2741,7 @@ public:
 
 void CCC_RegisterCommands()
 {
+	SteamAudio::RegisterConsoleCommands(); // Steam Audio settings (steam_audio_console.cpp)
 	//Not needed for a singleplayer-only mod
 	//g_OptConCom.Init();
 
