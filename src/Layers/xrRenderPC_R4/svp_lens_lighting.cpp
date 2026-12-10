@@ -267,13 +267,6 @@ class LensAdjustBinder final : public R_constant_setup
 // The PiP glass material passes: environment reflection and glint strength as offsets from neutral, the
 // share of all reflected light shown as an offset (the ADS reflection amount as the weapon is raised), and
 // how much the glass hides the optical image. The classic lens takes its settings through svp_lens_tuning.
-// How far the glass covers the scope image: r__svp_lens_environment_ads aimed, r__svp_lens_hip_opacity at the hip.
-float LensImageOpacity()
-{
-	const float aim = SvpLensLighting::LensAim();
-	return aim * ps_r__svp_lens_environment_ads + (1.f - aim) * ps_r__svp_lens_hip_opacity;
-}
-
 class LensAdjustLightBinder final : public R_constant_setup
 {
 	void setup(R_constant* constant) override
@@ -284,7 +277,7 @@ class LensAdjustLightBinder final : public R_constant_setup
 			return;
 		}
 		RCache.set_c(constant, ps_r__svp_lens_environment - 1.f, ps_r__svp_lens_direct - 1.f, LensEnvironmentVisibility() - 1.f,
-			LensImageOpacity());
+			SvpLensLighting::LensAim() * ps_r__svp_lens_environment_ads);
 	}
 };
 

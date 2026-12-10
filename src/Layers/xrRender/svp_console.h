@@ -213,7 +213,6 @@ extern ECORE_API float ps_r__scope_distortion;
 extern ECORE_API float ps_r__scope_edge_radius;
 extern ECORE_API float ps_r__scope_edge_falloff;
 extern ECORE_API float ps_r__svp_lens_environment_ads;
-extern ECORE_API float ps_r__svp_lens_hip_opacity;
 extern ECORE_API float ps_r__svp_lens_edge_width;
 extern ECORE_API float ps_r__svp_tube_illumination;
 
