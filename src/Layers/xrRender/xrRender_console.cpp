@@ -621,6 +621,10 @@ int ps_r__tex_evict_interval   = 600;
 int ps_r__tex_nowait    = 1;  // a still-loading texture binds nothing for the frame instead of stalling it
 int ps_r__tex_wait_log  = 0;  // log frames whose render thread waited at least this many ms on texture loads, 0 = off
 int ps_r__tex_vram_log  = 0;  // seconds between VRAM usage/budget lines, 0 = off
+int ps_r__tex_stream_vram_pct  = 90; // streaming VRAM target, percent of the driver budget; 0 = no budget
+int ps_r__tex_stream           = 1;  // 0: drawn textures go to full detail and stay there, new textures load whole
+// Texture Residency was retired for Texture Streaming (v0.7.7). These r__tex_res_* values are still
+// registered so user.ltx and the residency MCM page load without errors, but nothing reads them.
 int ps_r__tex_res_budget_target = 80; // master switch for VRAM pressure trimming: 0 = off, any other value = on (default 80; the % itself is no longer used). Only active with pack mod 7 ticked (tex_residency.ltx)
 int ps_r__tex_res_preset        = 0;  // VRAM tier: 0 auto (from the DXGI budget), 1-6 = 4/6/8/12/16/20+ GB, 7 custom (the cvars below)
 int ps_r__tex_res_high_pct      = 96; // start trimming when DXGI usage passes this % of the budget
@@ -1710,50 +1714,6 @@ public:
 	virtual void Info(TInfo& I) { xr_strcpy(I, sizeof(I), "dump every tracked texture's size/state to a CSV in the logs folder"); }
 };
 
-// Phase 1: queue a one-off LOD swap for a single texture, by name (as tex_res_dump prints it).
-class CCC_TexResSetLod : public IConsole_Command
-{
-public:
-	CCC_TexResSetLod(LPCSTR N) : IConsole_Command(N) {}
-
-	virtual void Execute(LPCSTR args)
-	{
-		string256 name = {};
-		int lod = 0;
-		if (!args || !args[0] || sscanf_s(args, "%255s %d", name, (unsigned)sizeof(name), &lod) != 2)
-		{
-			Msg("! usage: tex_res_set_lod <name> <lod>");
-			return;
-		}
-		CTexture* T = DEV->_FindTexture(name);
-		if (!T)
-		{
-			Msg("! [TexRes] no such texture: %s", name);
-			return;
-		}
-		DEV->QueueTextureSwap(ref_texture(T), u32(_max(0, lod)));
-		Msg("* [TexRes] queued swap: %s -> lod %d", name, lod);
-	}
-
-	virtual void Info(TInfo& I) { xr_strcpy(I, sizeof(I), "tex_res_set_lod <name> <lod> - queue a LOD swap for one texture"); }
-};
-
-// Phase 1: demote then promote back N loaded, non-pinned textures - watch for a blank frame.
-class CCC_TexResSelftest : public IConsole_Command
-{
-public:
-	CCC_TexResSelftest(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
-
-	virtual void Execute(LPCSTR args)
-	{
-		int count = 8;
-		if (args && args[0]) sscanf_s(args, "%d", &count);
-		DEV->TexResSelftest(u32(_max(1, count)));
-	}
-
-	virtual void Info(TInfo& I) { xr_strcpy(I, sizeof(I), "tex_res_selftest [count=8] - demote then promote back N loaded textures"); }
-};
-
 //-----------------------------------------------------------------------
 void xrRender_initconsole()
 {
@@ -2351,6 +2311,8 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__tex_nowait",           &ps_r__tex_nowait,           0,   1    );
 	CMD4(CCC_Integer, "r__tex_wait_log",         &ps_r__tex_wait_log,         0,   1000 );
 	CMD4(CCC_Integer, "r__tex_vram_log",         &ps_r__tex_vram_log,         0,   3600 );
+	CMD4(CCC_Integer, "r__tex_stream_vram_pct",  &ps_r__tex_stream_vram_pct,  0,   100  );
+	CMD4(CCC_Integer, "r__tex_stream",           &ps_r__tex_stream,           0,   1    );
 	CMD4(CCC_Integer, "r__tex_res_budget_target", &ps_r__tex_res_budget_target, 0, 100  );
 	CMD4(CCC_Integer, "r__tex_res_idle_s",       &ps_r__tex_res_idle_s,       5,   3600 );
 	CMD4(CCC_Integer, "r__tex_res_batch_mb",     &ps_r__tex_res_batch_mb,     16,  4096 );
@@ -2362,8 +2324,6 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__tex_res_demotes_inflight", &ps_r__tex_res_demotes_inflight, 1, 256);
 	CMD4(CCC_Integer, "r__tex_res_swap_mb",      &ps_r__tex_res_swap_mb,      1,   256  );
 	CMD1(CCC_TexResDump, "tex_res_dump");
-	CMD1(CCC_TexResSetLod, "tex_res_set_lod");
-	CMD1(CCC_TexResSelftest, "tex_res_selftest");
 	CMD4(CCC_Integer, "r__swapchain_buffers", &ps_r__swapchain_buffers, 2, 3);
 	CMD4(CCC_Integer, "r__max_frame_latency", &ps_r__max_frame_latency, 0, 4);
 	CMD4(CCC_Integer, "r__sun_minmax_lean", &ps_r__sun_minmax_lean, 0, 1);

@@ -181,6 +181,8 @@ public:
 	const file* exist(LPCSTR path, LPCSTR name);
 	const file* exist(string_path& fn, LPCSTR path, LPCSTR name);
 	const file* exist(string_path& fn, LPCSTR path, LPCSTR name, LPCSTR ext);
+	// A copy of the file's metadata without its name, for threads that run beside index changes.
+	bool file_info(LPCSTR fn, file& info);
 
 	BOOL can_write_to_folder(LPCSTR path);
 	BOOL can_write_to_alias(LPCSTR path);

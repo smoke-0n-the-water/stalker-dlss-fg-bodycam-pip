@@ -35,28 +35,37 @@ public:
 
 #if defined(USE_DX10) || defined(USE_DX11)
     std::atomic<bool> loadQueued{false};
+#ifdef USE_DX11
+    // Texture reuse across a level change: the source this load read, 0 when it cannot be reused.
+    u64 transitionSourceKey = 0;
+    u64 ReuseSourceKey() const;
+    // Texture streaming (dx11TextureStreaming.inl). Published with the initial load;
+    // subsequent changes are render-thread only. Mips index the full source chain.
+    u64 streamSourceKey = 0; // 0: not streamed
+    u32 streamAccountedBytes = 0;
+    u32 streamMip = 0; // most detailed resident mip
+    u32 streamMinimumMip = 0;
+    u32 streamBaseMip = 0;
+    u32 streamDemand = 0;
+    u32 streamStableDemand = 0;
+    u32 streamDemandSince = 0;
+    u32 streamWidth = 0;
+    u32 streamHeight = 0;
+    u32 streamHintFrame = 0;
+    u32 streamLastVisible = 0;
+    u32 streamFadeStart = 0;
+    float streamPriority = 0.f;
+    float streamFade = 0.f; // MinLOD fade: >0 from this LOD down to 0, <0 from 0 up to -streamFade
+    bool streamTracked = false;
+    bool streamRequested = false;
+    ID3DBaseTexture* TryLoadStreamBase(u32& bytes);
+    void AdoptStreamTexture(ID3DBaseTexture* surface, ID3DShaderResourceView* view,
+        u32 mip, u32 bytes, ID3DBaseTexture*& oldSurface, ID3DShaderResourceView*& oldView);
+    void SetStreamMinLOD(float lod);
+    void CancelStreaming();
+    void stream_request();
+#endif
 
-    // Phase 1 LOD swap primitive. A worker loads PendingSurface/PendingSRView at
-    // PendingLod into fresh resources without touching the live pSurface/m_pSRView;
-    // ApplySwap() (render-thread only, called from CResourceManager::ApplyTextureSwaps())
-    // installs them and releases the old ones. swapQueued guards against re-queuing.
-    std::atomic<bool> swapQueued{false};
-    ID3DBaseTexture* PendingSurface = nullptr;
-    ID3DShaderResourceView* PendingSRView = nullptr;
-    u32 PendingLod = 0;
-    u32 RequestedLod = 0; // 0 = full detail; added to psTextureLOD's skip by the loader
-    void ApplySwap();
-
-    // Phase 2: tex_residency.ltx class index, cached once in PostLoad() via
-    // CResourceManager::ClassifyTexture(). -2 = not yet classified, -1 = no class matches
-    // (with a [default] class: pinned or animated textures only).
-    s8 ResClass = -2;
-    u32 dwPromotedTime = 0; // Device.dwTimeGlobal when a swap last raised detail; starts the class hold
-    u32 dwDemotedTime = 0;  // when a swap last lowered detail; a promote soon after it counts as thrash
-    bool PendingDemote = false; // the queued swap lowers detail (counts against r__tex_res_demotes_inflight)
-    // Never demoted, unloaded or trimmed by residency. Set by the PiP scope pass on every lens texture
-    // it samples through surface_get() (no Apply(), so a demote there would never promote back).
-    bool ResPinned = false;
     // r__tex_holder_diag: where this texture was first created (return addresses captured in
     // CResourceManager::_CreateTexture) and the level generation then (0 = before the first level).
     void* DiagFrames[28] = {};
@@ -67,7 +76,7 @@ public:
 #if defined(USE_DX10) || defined(USE_DX11)
         if(loadQueued.load(std::memory_order_acquire)) return true;
 #endif
-        return flags.bLoading != 0;
+        return bLoading.load(std::memory_order_acquire);
     }
 	void Preload();
 	void Load();
@@ -85,12 +94,18 @@ public:
 	IC u32 get_Width()
 	{
 		desc_enshure();
+#ifdef USE_DX11
+		if (streamAccountedBytes) return streamWidth; // a streamed texture reports its full size
+#endif
 		return desc.Width;
 	}
 
 	IC u32 get_Height()
 	{
 		desc_enshure();
+#ifdef USE_DX11
+		if (streamAccountedBytes) return streamHeight;
+#endif
 		return desc.Height;
 	}
 
@@ -128,7 +143,6 @@ public: //	Public class members (must be encapsulated furthur)
 	struct
 	{
 		u32 bLoaded : 1;
-		u32 bLoading : 1;
 		u32 bUser : 1;
 		u32 seqCycles : 1;
 		u32 MemoryUsage : 27;
@@ -136,6 +150,7 @@ public: //	Public class members (must be encapsulated furthur)
 		u32					bLoadedAsStaging: 1;
 #endif	//	USE_DX10
 	} flags;
+	std::atomic<bool> bLoading{ false };
 
     u32 dwLastUsedFrame = 0; // frame index of last Apply() call — used for eviction
     u32 dwLastUsedTime = 0; // Device.dwTimeGlobal of last Apply() call, used by VRAM pressure relief
@@ -197,5 +212,15 @@ struct resptrcode_texture : public resptr_base<CTexture>
 
 typedef resptr_core<CTexture, resptrcode_texture>
 ref_texture;
+
+#ifdef USE_DX11
+struct Shader;
+namespace texture_stream {
+    void hint(Shader* shader, float ssa, bool hud = false); // hud: full detail; HUD and scope-pass hints go first
+    void request(const ref_texture& texture);
+    void tick();
+    void drain(); // join/cancel only at load/unload boundaries, never in Apply
+}
+#endif
 
 #endif

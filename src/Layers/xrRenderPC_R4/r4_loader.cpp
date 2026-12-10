@@ -324,6 +324,7 @@ void tree_ib_reorder(u32 ib_id, u16* data, u32 ib_count, u32& cursor)
 
 void CRender::level_Load(IReader* fs)
 {
+    dxRenderDeviceRender::Instance().Resources->ValidateTransitionTextures();
 	R_ASSERT(0!=g_pGameLevel);
 	R_ASSERT(!b_loaded);
 
@@ -615,6 +616,9 @@ void CRender::shader_prewarm_release()
 
 void CRender::level_Unload()
 {
+#ifdef USE_DX11
+    texture_stream::drain(); // Render-thread boundary, before resources or VFS aliases change.
+#endif
 	if (0 == g_pGameLevel) return;
 	if (!b_loaded) return;
 

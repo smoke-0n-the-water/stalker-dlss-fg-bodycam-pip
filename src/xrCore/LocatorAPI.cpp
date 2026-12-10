@@ -1049,6 +1049,18 @@ const CLocatorAPI::file* CLocatorAPI::exist(const char* fn)
 	return file_find_cached(fn);
 }
 
+bool CLocatorAPI::file_info(LPCSTR fn, file& info)
+{
+	check_pathes();
+	files_lock_guard guard(m_files_lock, true);
+	files_it it = file_find_it_nolock(fn);
+	if (it == m_files.end())
+		return false;
+	info = *it;
+	info.name = nullptr;
+	return true;
+}
+
 const CLocatorAPI::file* CLocatorAPI::exist(const char* path, const char* name)
 {
 	string_path temp;

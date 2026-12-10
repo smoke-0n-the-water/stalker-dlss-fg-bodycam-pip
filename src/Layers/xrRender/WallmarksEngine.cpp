@@ -539,6 +539,10 @@ void CWallmarksEngine::Render()
                         Device.Statistic->RenderDUMP_WMS_Count++;
                         float dst = Device.vCameraPosition.distance_to_sqr(W->bounds.P);
                         float ssa = W->bounds.R * W->bounds.R / dst;
+#ifdef USE_DX11
+                        if (ssa >= ssaCLIP)
+                            texture_stream::hint(slot->shader._get(), ssa);
+#endif
                         if (ssa >= ssaCLIP)
                         {
                             write_bounded(u32(W->verts.size()), FALSE, [&](u32 first, u32 count)
@@ -582,6 +586,10 @@ void CWallmarksEngine::Render()
                     Device.Statistic->RenderDUMP_WMD_Count++;
                     float dst = Device.vCameraPosition.distance_to_sqr(W->m_Bounds.P);
                     float ssa = W->m_Bounds.R * W->m_Bounds.R / dst;
+#ifdef USE_DX11
+                    if (ssa >= ssaCLIP)
+                        texture_stream::hint(slot->shader._get(), ssa);
+#endif
                     if (ssa < ssaCLIP)
                         continue;
 

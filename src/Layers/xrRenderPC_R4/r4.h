@@ -351,6 +351,8 @@ public:
 
 	virtual void level_Load(IReader*);
 	virtual void level_Unload();
+	void PrepareLevelTransition(LPCSTR destination) override;
+	void FinishLevelTransition() override;
 
 	ID3DBaseTexture* texture_load(LPCSTR fname, u32& msize, bool bStaging = false, int requested_lod = 0);
 	// the defines every shader compiles with and the shader cache name they make (shader_compile and the shader

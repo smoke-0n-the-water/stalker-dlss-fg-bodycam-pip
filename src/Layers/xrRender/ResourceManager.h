@@ -17,23 +17,6 @@ struct lua_State;
 
 class dx10ConstantBuffer;
 
-// Phase 2: one tex_residency.ltx class ([weapon], [character], ...). Each folder matches a whole
-// path segment of the texture name ("act" matches act\... and ...\act\..., not "impact"). age is
-// how long undrawn before it demotes to floor via a Phase 1 swap; hold is how long after a
-// promote it may not demote again, so textures going in and out of view don't ping-pong.
-struct TexResClass
-{
-	sh_list folders;
-	u32 age_ms = 120000;
-	u32 hold_ms = 300000;
-	u32 floor_lod = 2;
-	// [default] catches every unpinned texture no other class matches. It demotes only inside a
-	// VRAM pressure trim, never in the idle sweep (thousands of world textures would churn), and
-	// with no age line it uses the VRAM tier's idle time.
-	bool is_default = false;
-	bool age_from_tier = false;
-};
-
 // defs
 class ECORE_API CResourceManager
 {
@@ -110,22 +93,9 @@ private:
 #if defined(USE_DX10) || defined(USE_DX11)
     TextureLoadLifetime::Queue<ref_texture> pendingTextureLoads;
     xr_vector<ref_texture> prefetchedTextures;
-    // Phase 1 LOD swap primitive: textures whose worker reload finished, waiting for the
-    // render thread to install them, and the selftest's pending demote->promote deadlines.
-    xrCriticalSection swapGuard;
-    xr_vector<ref_texture> readySwaps;
-    xr_vector<std::pair<u32, ref_texture>> selftestPromoteAt;
-    // Phase 2: classes parsed from tex_residency.ltx, loaded lazily on first ClassifyTexture()
-    // call. Deliberately its OWN lock, not creationGuard: ClassifyTexture() runs from every
-    // texture's PostLoad(), often from many worker threads in parallel during a level's mass
-    // texture load, and creationGuard is the same lock _CreateTexture() needs for every new
-    // texture - sharing it serialized classification against texture creation itself and
-    // stalled level loads. m_tex_res_classes is written once, then read-only: safe to read
-    // without any lock once the ready flag is set.
-    xrCriticalSection texResInitGuard;
-    std::atomic<bool> m_tex_res_classes_ready{false};
-    xr_vector<TexResClass> m_tex_res_classes;
-    s8 m_tex_res_default = -1; // index of [default] in m_tex_res_classes; -1 = none (old behaviour: full unload)
+#ifdef USE_DX11
+    xr_vector<ref_texture> transitionTextures; // kept across a level change, see RetainTransitionTexture
+#endif
 #endif
 	xr_vector<ref_shader> m_pinned_shaders;
 	// misc
@@ -293,24 +263,15 @@ public:
     void NoteTextureWait(const CTexture* T, u64 us);
     void NoteTextureDeferred();
     void ResidencyFrame();
-    bool RelieveVramPressure(u64 usage, u64 budget); // true when it unloaded something
     // Phase 0 accounting: dump every tracked texture's true bytes/state to a CSV in $logs$.
     void DumpTextureResidency();
     // r__tex_holder_diag: at level unload, textures still registered grouped by creation call stack
     void DumpTextureHolders();
-    // Phase 1 LOD swap primitive. QueueTextureSwap submits a worker reload at new_lod into
-    // the texture's Pending* fields; ApplyTextureSwaps (render-thread only, called from
-    // ResidencyFrame at frame start) installs a capped batch via CTexture::ApplySwap().
-    bool QueueTextureSwap(const ref_texture& texture, u32 new_lod); // false: not queued (already pending/at lod)
-    void ApplyTextureSwaps();
-    void TexResSelftest(u32 count); // demotes then promotes back N loaded textures, console-driven
-    // Phase 2: classes + idle demotion. ClassifyTexture lazy-loads tex_residency.ltx on first
-    // call; PostLoad() caches the result on each CTexture. TexResClassIdleSweep (periodic, from
-    // ResidencyFrame) demotes classified textures idle past their class's age.
-    void LoadTexResidencyClasses(); // caller must hold texResInitGuard
-    // animated: video/sequence/gif texture, which has no mip chain to drop and never joins [default].
-    s8 ClassifyTexture(const shared_str& name, bool animated = false);
-    void TexResClassIdleSweep();
+#ifdef USE_DX11
+    void RetainTransitionTexture(LPCSTR name);
+    void ValidateTransitionTextures();
+    void ReleaseTransitionTextures();
+#endif
 	void StoreNecessaryTextures();
 	void DestroyNecessaryTextures();
 	void PinShader(const ref_shader& S);

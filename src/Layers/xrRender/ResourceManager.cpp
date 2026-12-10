@@ -565,6 +565,9 @@ void CResourceManager::DeferredUpload()
 
 void CResourceManager::DeferredUnload()
 {
+#ifdef USE_DX11
+    texture_stream::drain(); // Render-thread boundary, before resources or VFS aliases change.
+#endif
     if(!RDEVICE.b_is_Ready)return;
 #if defined(USE_DX10) || defined(USE_DX11)
     DrainTextureLoads();
@@ -580,6 +583,9 @@ void CResourceManager::DeferredUnload()
 
 void CResourceManager::UnloadAllTexturesOnLevelUnload()
 {
+#ifdef USE_DX11
+    texture_stream::drain(); // Render-thread boundary, before resources or VFS aliases change.
+#endif
 #if defined(USE_DX10) || defined(USE_DX11)
     DrainTextureLoads();
     ReleasePrefetchedTextures();
@@ -611,6 +617,12 @@ void CResourceManager::UnloadAllTexturesOnLevelUnload()
         LPCSTR name = pair.first;
         if (strncmp(name, "ui\\", 3) == 0 || strncmp(name, "ui/", 3) == 0)
             continue;
+
+#ifdef USE_DX11
+        // The destination level uses it too (r4_level_transition.cpp): keep it loaded.
+        if (std::find(transitionTextures.begin(), transitionTextures.end(), texture) != transitionTextures.end())
+            continue;
+#endif
 
         textures_to_unload.emplace_back(texture);
     }

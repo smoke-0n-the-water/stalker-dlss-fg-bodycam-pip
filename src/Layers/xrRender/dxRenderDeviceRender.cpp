@@ -61,7 +61,7 @@ static void bus_textures_update()
 				continue;
 
 			// create loads only a new texture, so one that eviction already dropped is queued here
-			if (known && !slot.target->flags.bLoaded && !slot.target->flags.bLoading)
+			if (known && !slot.target->flags.bLoaded && !slot.target->bLoading)
 			{
 				ref_texture target = slot.target;
 				textures_load_tasks.run([target]() { target->Load(); });

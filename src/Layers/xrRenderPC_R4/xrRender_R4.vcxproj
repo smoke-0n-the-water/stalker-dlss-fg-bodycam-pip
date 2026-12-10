@@ -948,6 +948,7 @@
     </ClCompile>
     <ClCompile Include="svp_stats.cpp" />
     <ClCompile Include="r4_loader.cpp" />
+    <ClCompile Include="r4_level_transition.cpp" />
     <ClCompile Include="r4_rendertarget.cpp" />
     <ClCompile Include="r4_rendertarget_accum_direct.cpp" />
     <ClCompile Include="r4_rendertarget_accum_omnipart_geom.cpp" />

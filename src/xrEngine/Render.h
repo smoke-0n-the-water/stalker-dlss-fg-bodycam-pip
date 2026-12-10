@@ -490,6 +490,10 @@ public:
 	virtual ~IRender_interface();
 protected:
 	virtual void ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* memory_writer) = 0;
+public:
+	// Texture reuse across a level change (r4_level_transition.cpp); appended to keep the existing slots.
+	virtual void PrepareLevelTransition(LPCSTR) {}
+	virtual void FinishLevelTransition() {}
 };
 
 //extern ENGINE_API IRender_interface* Render;

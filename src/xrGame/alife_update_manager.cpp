@@ -216,6 +216,8 @@ bool CALifeUpdateManager::change_level(NET_Packet& net_packet)
 		const GameGraph::_LEVEL_ID destination_level =
 			ai().game_graph().vertex(graph().actor()->m_tGraphID)->level_id();
 		pApp->LoadScreenSetLevelLogo(*ai().game_graph().header().level(destination_level).name());
+		if (!strstr(Core.Params, "-no_texture_transition_reuse"))
+			Render->PrepareLevelTransition(*ai().game_graph().header().level(destination_level).name());
 	}
 
 	Level().ClientSave();

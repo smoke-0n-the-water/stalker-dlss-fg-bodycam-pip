@@ -111,6 +111,9 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
     // drawn; skip it instead of reading through a null shader (player crash, v0.7.1-dev, Zaton)
     if (!pVisual->shader._get())
         return;
+#ifdef USE_DX11
+    texture_stream::hint(pVisual->shader._get(), SSA, get_HUD());
+#endif
     ShaderElement* sh_d = &*pVisual->shader->E[4];
     if (!(flags.test(IRenderVisualFlags::eIgnoreOptimization) || (sh_d && sh_d->flags.bEmissive)))
     {
@@ -552,6 +555,9 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
     // drawn; skip it instead of reading through a null shader (player crash, v0.7.1-dev, Zaton)
     if (!pVisual->shader._get())
         return;
+#ifdef USE_DX11
+    texture_stream::hint(pVisual->shader._get(), SSA, false);
+#endif
     ShaderElement* sh_d = &*pVisual->shader->E[4];
     if (!(flags.test(IRenderVisualFlags::eIgnoreOptimization) || (sh_d && sh_d->flags.bEmissive)))
     {
@@ -844,6 +850,13 @@ void CDSGraphManager::add_Static(IRenderVisual* piVisual, CFrustum& frustum, u32
 
 	// Check frustum visibility and calculate distance to visual's center
 	vis_data& vis = pVisual->vis;
+#ifdef USE_DX11
+	// Nearby leaf candidates get demand before frustum/HOM rejection, so a camera
+	// turn need not be the first request. Do not traverse additional scene sectors.
+	const float streamDistance = Device.vCameraPosition.distance_to_sqr(vis.sphere.P) + EPS;
+	if (streamDistance < 1600.f && i_mask[CDSGraphManager::fl_normal])
+		texture_stream::hint(pVisual->shader._get(), vis.sphere.R * vis.sphere.R / streamDistance, false);
+#endif
 	EFC_Visible VIS = frustum.testSAABB(vis.sphere.P, vis.sphere.R, vis.box.data(), planes);
 
 	if (fcvNone == VIS)
@@ -924,6 +937,13 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 
 	// Check visibility against all active frustums and propagate per-frustum masks.
 	vis_data& vis = pVisual->vis;
+#ifdef USE_DX11
+	// Nearby leaf candidates get demand before frustum/HOM rejection, so a camera
+	// turn need not be the first request. Do not traverse additional scene sectors.
+	const float streamDistance = Device.vCameraPosition.distance_to_sqr(vis.sphere.P) + EPS;
+	if (streamDistance < 1600.f && i_mask[CDSGraphManager::fl_normal])
+		texture_stream::hint(pVisual->shader._get(), vis.sphere.R * vis.sphere.R / streamDistance, false);
+#endif
 	bool anyVisible = false;
 	bool hasFullyVisibleFrustum = false;
 	xr_vector<u32> childMasks;

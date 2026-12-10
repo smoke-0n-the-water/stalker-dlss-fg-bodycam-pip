@@ -8,6 +8,7 @@
 #include "stdafx.h"
 #include "igame_level.h"
 #include "igame_persistent.h"
+#include "Render.h"
 
 #include "dedicated_server_only.h"
 #include "no_single.h"
@@ -1565,6 +1566,7 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 	}
 	else if (E == eDisconnect)
 	{
+		if (!Engine.Event.Peek("KERNEL:start")) Render->FinishLevelTransition();
 		ls_header[0] = '\0';
 		ls_tip_number[0] = '\0';
 		ls_tip[0] = '\0';
@@ -1670,6 +1672,7 @@ void CApplication::LoadEnd()
 		Console->Execute("stat_memory");
 		}
 
+		Render->FinishLevelTransition(); // texture reuse across a level change: drop the retained set
 		g_appLoaded = TRUE;
 		if (g_pGameLevel)
 			EngineErrorLogger::SetContext(EngineErrorLogger::Context::Level, g_pGameLevel->name().c_str());

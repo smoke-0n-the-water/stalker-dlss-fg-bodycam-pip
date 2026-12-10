@@ -294,6 +294,10 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 		if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && item.ssa < r_ssaLOD_A) ++svp_stats_tiny; // overlay count only, main view
 		dxRender_Visual* V = item.pVisual;
 		VERIFY(V && V->shader._get());
+#ifdef USE_DX11
+		// texture streaming: the magnified scope pass asks for its own detail
+		if (Device.m_SecondViewport.m_render_pass_is_svp) texture_stream::hint(V->shader._get(), item.ssa, item.b_hud_mode);
+#endif
 		if (s_svp_objective_suppress_wpnfx)
 		{
 			SSvpHudAdmission admission;
@@ -538,6 +542,9 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 
             reference_particle_bind();
 			auto& item = packet.item;
+#ifdef USE_DX11
+			if (Device.m_SecondViewport.m_render_pass_is_svp) texture_stream::hint(item.pVisual->shader._get(), item.ssa, item.b_hud_mode);
+#endif
 			// Opaque custom-FOV geometry keeps all of its original material passes.
 			CCustomFOVInitializer projection(item.fov, true);
 			if (!static_geometry)
