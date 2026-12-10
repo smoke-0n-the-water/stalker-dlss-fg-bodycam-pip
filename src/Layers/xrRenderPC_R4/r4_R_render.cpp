@@ -275,10 +275,21 @@ void CRender::renderGBuffer(bool clearGraph)
 		&& !(Device.true_pip_on && Device.m_SecondViewport.IsSVPActive()))
 	{
 		PIX_EVENT(DEFER_SCOPE_ZB_COPY);
-		if (!Target->rt_tempzb) // only this legacy path uses it
-			Target->rt_tempzb.create("$user$temp_zb", Target->Width, Target->Height, D3DFMT_D24S8);
 		ID3D11Resource* zbuffer_res;
 		dlss::SceneDepth()->GetResource(&zbuffer_res);
+		// The copy needs the scene depth's own size: under DLSS that is the render size, not the display
+		// size, and a CopyResource between sizes does nothing, leaving depth 0 for 3DSS's zwrite lens mesh
+		// (the scope glass then failed its depth test at the hip and the lens looked hollow).
+		{
+			D3D11_TEXTURE2D_DESC depth_desc{};
+			static_cast<ID3D11Texture2D*>(zbuffer_res)->GetDesc(&depth_desc);
+			if (!Target->rt_tempzb || Target->rt_tempzb->dwWidth != depth_desc.Width ||
+				Target->rt_tempzb->dwHeight != depth_desc.Height) // only this legacy path uses it
+			{
+				Target->rt_tempzb.destroy(); // create() returns the registered target by name whatever its size
+				Target->rt_tempzb.create("$user$temp_zb", depth_desc.Width, depth_desc.Height, D3DFMT_D24S8);
+			}
+		}
 		svp_stats::section_begin(svp_stats::SEC_G_FAKEZ);
 		HW.pContext->CopyResource(RImplementation.Target->rt_tempzb->pSurface, zbuffer_res);
 		svp_stats::section_end(svp_stats::SEC_G_FAKEZ);
