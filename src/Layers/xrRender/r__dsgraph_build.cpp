@@ -63,27 +63,9 @@ ICF bool R4FullDetailRejectStatic(dxRender_Visual* pVisual, bool normalPhase)
 #endif
 }
 
-// Local diagnostic (r__scope_glass_debug 1): how far a scope glass lens mesh gets towards the glass list.
-extern ECORE_API int ps_r__scope_glass_debug;
-static void scope_glass_insert_report(dxRender_Visual* visual, const char* stage, ShaderElement* sh, bool hud_mask, bool has_constant)
-{
-	if (!ps_r__scope_glass_debug || !visual->scope_glass_lens)
-		return;
-	static u32 last[8] = {};
-	const u32 slot = u32(stage[0]) % 8;
-	if (Device.dwTimeGlobal - last[slot] < 1000)
-		return;
-	last[slot] = Device.dwTimeGlobal;
-	Msg("[scope-glass-insert] %s frame=%u %s/%s glass_shader=%d draws_glass=%d pip=%d sh=%d hud_mask=%d physical_const=%d",
-		stage, Device.dwFrame, *visual->dbg_shader, *visual->dbg_texture, int(visual->scope_glass_shader._get() != nullptr),
-		int(visual->DrawShader() == visual->scope_glass_shader._get()), int(Device.true_pip_on), int(sh != nullptr),
-		int(hud_mask), int(has_constant));
-}
-
 void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix* xform)
 {
 	Shader* const draw_shader = pVisual->DrawShader(); // the scope glass variant while the glass is on (V0.4)
-	scope_glass_insert_report(pVisual, "entry", nullptr, i_mask[CDSGraphManager::fl_hud], false);
 	Fvector Center;
 	xform->transform_tiny(Center, pVisual->vis.sphere.P);
     // Attachments can submit the same visual at several instance transforms in one pass.
@@ -213,8 +195,6 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 
 	// Select shader
 	ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ);
-	scope_glass_insert_report(pVisual, "select", sh, i_mask[CDSGraphManager::fl_hud],
-		sh && !sh->passes.empty() && sh->passes[0]->constants._get() && sh->passes[0]->constants->get("scope_reference_physical_glass"));
 
 	if (0==sh)
 		return;
