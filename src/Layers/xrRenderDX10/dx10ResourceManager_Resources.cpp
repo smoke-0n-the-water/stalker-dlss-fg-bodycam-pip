@@ -27,6 +27,7 @@ u32 g_tex_level_gen = 0; // ++ at each R4 level_Load, stamped into CTexture::Dia
 #ifndef _EDITOR
 #include "../../xrEngine/render.h" // RImplementation, for the Phase 1 swap worker's texture_load() call
 #endif
+#include "../../xrCore/ShaderSourceCRC.h"
 #include "../../xrEngine/shader_bus.h"
 
 #ifdef USE_DX11
@@ -180,6 +181,130 @@ void CResourceManager::_DeletePass(const SPass* P)
 }
 
 //--------------------------------------------------------------------------------------------------------------
+// Compiles a vertex shader's source (its file, with any "(defines)") for a skinning mode into target, cached as name.
+static HRESULT compile_vs(LPCSTR source, LPCSTR name, int skinning, SVS* target)
+{
+	string_path shName;
+	{
+		const char* pchr = strchr(source, '(');
+		ptrdiff_t size = pchr ? pchr - source : xr_strlen(source);
+		strncpy(shName, source, size);
+		shName[size] = 0;
+	}
+
+	string_path cname;
+	strconcat(sizeof(cname), cname, ::Render->getShaderPath(),/*source*/shName, ".vs");
+	FS.update_path(cname, "$game_shaders$", cname);
+	//		LPCSTR						target		= NULL;
+
+	// duplicate and zero-terminate
+	IReader* file = FS.r_open(cname);
+	//	TODO: DX10: HACK: Implement all shaders. Remove this for PS
+	if (!file)
+	{
+		string1024 tmp;
+		xr_sprintf(tmp, "DX10: %s is missing. Replace with stub_default.vs", cname);
+		Msg(tmp);
+		strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".vs");
+		FS.update_path(cname, "$game_shaders$", cname);
+		file = FS.r_open(cname);
+	}
+	u32 const size = file->length();
+	char* const data = (LPSTR)_alloca(size + 1);
+	CopyMemory(data, file->pointer(), size);
+	data[size] = 0;
+	FS.r_close(file);
+
+	// Select target
+	LPCSTR c_target = "vs_2_0";
+	LPCSTR c_entry = "main";
+	if (HW.Caps.geometry_major >= 2) c_target = "vs_2_0";
+	else c_target = "vs_1_1";
+
+	if (strstr(data, "main_vs_1_1"))
+	{
+		c_target = "vs_1_1";
+		c_entry = "main_vs_1_1";
+	}
+	if (strstr(data, "main_vs_2_0"))
+	{
+		c_target = "vs_2_0";
+		c_entry = "main_vs_2_0";
+	}
+
+	return ::Render->shader_compile(name, (DWORD const*)data, size, c_entry, c_target, D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, skinning,
+	                                (void*&)target);
+}
+
+// Compiles a pixel shader's source (its file, with any "(defines)") for a skinning mode into target, cached as name.
+static HRESULT compile_ps(LPCSTR source, LPCSTR name, int skinning, SPS* target)
+{
+	string_path shName;
+	const char* pchr = strchr(source, '(');
+	ptrdiff_t strSize = pchr ? pchr - source : xr_strlen(source);
+	strncpy(shName, source, strSize);
+	shName[strSize] = 0;
+
+	// Open file
+	string_path cname;
+	strconcat(sizeof(cname), cname, ::Render->getShaderPath(),/*source*/shName, ".ps");
+	FS.update_path(cname, "$game_shaders$", cname);
+
+	// duplicate and zero-terminate
+	IReader* file = FS.r_open(cname);
+	//	TODO: DX10: HACK: Implement all shaders. Remove this for PS
+	if (!file)
+	{
+		string1024 tmp;
+		//	TODO: HACK: Test failure
+		//Memory.mem_compact();
+		xr_sprintf(tmp, "DX10: %s is missing. Replace with stub_default.ps", cname);
+		Msg(tmp);
+		strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".ps");
+		FS.update_path(cname, "$game_shaders$", cname);
+		file = FS.r_open(cname);
+	}
+
+	R_ASSERT2(file, cname);
+	u32 const size = file->length();
+	char* const data = (LPSTR)_alloca(size + 1);
+	CopyMemory(data, file->pointer(), size);
+	data[size] = 0;
+	FS.r_close(file);
+
+	// Select target
+	LPCSTR c_target = "ps_2_0";
+	LPCSTR c_entry = "main";
+	if (strstr(data, "main_ps_1_1"))
+	{
+		c_target = "ps_1_1";
+		c_entry = "main_ps_1_1";
+	}
+	if (strstr(data, "main_ps_1_2"))
+	{
+		c_target = "ps_1_2";
+		c_entry = "main_ps_1_2";
+	}
+	if (strstr(data, "main_ps_1_3"))
+	{
+		c_target = "ps_1_3";
+		c_entry = "main_ps_1_3";
+	}
+	if (strstr(data, "main_ps_1_4"))
+	{
+		c_target = "ps_1_4";
+		c_entry = "main_ps_1_4";
+	}
+	if (strstr(data, "main_ps_2_0"))
+	{
+		c_target = "ps_2_0";
+		c_entry = "main_ps_2_0";
+	}
+
+	return ::Render->shader_compile(name, (DWORD const*)data, size, c_entry, c_target, D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, skinning,
+	                                (void*&)target);
+}
+
 SVS* CResourceManager::_CreateVS(LPCSTR _name)
 {
 	PROF_EVENT("CResourceManager::_CreateVS", PROF_CAT(Streaming));
@@ -220,56 +345,8 @@ SVS* CResourceManager::_CreateVS(LPCSTR _name)
 			return register_vs(_vs);
 		}
 
-		string_path shName;
-		{
-			const char* pchr = strchr(_name, '(');
-			ptrdiff_t size = pchr ? pchr - _name : xr_strlen(_name);
-			strncpy(shName, _name, size);
-			shName[size] = 0;
-		}
-
-		string_path cname;
-		strconcat(sizeof(cname), cname, ::Render->getShaderPath(),/*_name*/shName, ".vs");
-		FS.update_path(cname, "$game_shaders$", cname);
-		//		LPCSTR						target		= NULL;
-
-		// duplicate and zero-terminate
-		IReader* file = FS.r_open(cname);
-		//	TODO: DX10: HACK: Implement all shaders. Remove this for PS
-		if (!file)
-		{
-			string1024 tmp;
-			xr_sprintf(tmp, "DX10: %s is missing. Replace with stub_default.vs", cname);
-			Msg(tmp);
-			strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".vs");
-			FS.update_path(cname, "$game_shaders$", cname);
-			file = FS.r_open(cname);
-		}
-		u32 const size = file->length();
-		char* const data = (LPSTR)_alloca(size + 1);
-		CopyMemory(data, file->pointer(), size);
-		data[size] = 0;
-		FS.r_close(file);
-
-		// Select target
-		LPCSTR c_target = "vs_2_0";
-		LPCSTR c_entry = "main";
-		if (HW.Caps.geometry_major >= 2) c_target = "vs_2_0";
-		else c_target = "vs_1_1";
-
-		if (strstr(data, "main_vs_1_1"))
-		{
-			c_target = "vs_1_1";
-			c_entry = "main_vs_1_1";
-		}
-		if (strstr(data, "main_vs_2_0"))
-		{
-			c_target = "vs_2_0";
-			c_entry = "main_vs_2_0";
-		}
-
-		HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)data, size, c_entry, c_target,
-		                                             D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, (void*&)_vs);
+		_vs->source = _name;
+		HRESULT const _hr = compile_vs(_name, name, m_skinning, _vs);
 
 		VERIFY(SUCCEEDED(_hr));
 
@@ -348,70 +425,9 @@ SPS* CResourceManager::_CreatePS(LPCSTR _name)
 			return register_ps(_ps);
 		}
 
-		string_path shName;
-		const char* pchr = strchr(_name, '(');
-		ptrdiff_t strSize = pchr ? pchr - _name : xr_strlen(_name);
-		strncpy(shName, _name, strSize);
-		shName[strSize] = 0;
-
-		// Open file
-		string_path cname;
-		strconcat(sizeof(cname), cname, ::Render->getShaderPath(),/*_name*/shName, ".ps");
-		FS.update_path(cname, "$game_shaders$", cname);
-
-		// duplicate and zero-terminate
-		IReader* file = FS.r_open(cname);
-		//	TODO: DX10: HACK: Implement all shaders. Remove this for PS
-		if (!file)
-		{
-			string1024 tmp;
-			//	TODO: HACK: Test failure
-			//Memory.mem_compact();
-			xr_sprintf(tmp, "DX10: %s is missing. Replace with stub_default.ps", cname);
-			Msg(tmp);
-			strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".ps");
-			FS.update_path(cname, "$game_shaders$", cname);
-			file = FS.r_open(cname);
-		}
-
-		R_ASSERT2(file, cname);
-		u32 const size = file->length();
-		char* const data = (LPSTR)_alloca(size + 1);
-		CopyMemory(data, file->pointer(), size);
-		data[size] = 0;
-		FS.r_close(file);
-
-		// Select target
-		LPCSTR c_target = "ps_2_0";
-		LPCSTR c_entry = "main";
-		if (strstr(data, "main_ps_1_1"))
-		{
-			c_target = "ps_1_1";
-			c_entry = "main_ps_1_1";
-		}
-		if (strstr(data, "main_ps_1_2"))
-		{
-			c_target = "ps_1_2";
-			c_entry = "main_ps_1_2";
-		}
-		if (strstr(data, "main_ps_1_3"))
-		{
-			c_target = "ps_1_3";
-			c_entry = "main_ps_1_3";
-		}
-		if (strstr(data, "main_ps_1_4"))
-		{
-			c_target = "ps_1_4";
-			c_entry = "main_ps_1_4";
-		}
-		if (strstr(data, "main_ps_2_0"))
-		{
-			c_target = "ps_2_0";
-			c_entry = "main_ps_2_0";
-		}
-
-		HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)data, size, c_entry, c_target,
-		                                             D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, (void*&)_ps);
+		_ps->source = _name;
+		_ps->skinning = Engine.External.GetSkinningMode();
+		HRESULT const _hr = compile_ps(_name, name, _ps->skinning, _ps);
 
 		VERIFY(SUCCEEDED(_hr));
 
@@ -438,7 +454,29 @@ void CResourceManager::_DeletePS(const SPS* ps)
 	Msg("! ERROR: Failed to find compiled pixel-shader '%s'", *ps->cName);
 }
 
+
 //--------------------------------------------------------------------------------------------------------------
+// Compiles a geometry shader's file for a skinning mode into target, cached as name.
+static HRESULT compile_gs(LPCSTR name, int skinning, SGS* target)
+{
+	string_path cname;
+	strconcat(sizeof(cname), cname, ::Render->getShaderPath(), name, ".gs");
+	FS.update_path(cname, "$game_shaders$", cname);
+	IReader* file = FS.r_open(cname);
+	if (!file)
+	{
+		Msg("DX10: %s is missing. Replace with stub_default.gs", cname);
+		strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".gs");
+		FS.update_path(cname, "$game_shaders$", cname);
+		file = FS.r_open(cname);
+	}
+	R_ASSERT2(file, cname);
+	HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)file->pointer(), file->length(), "main", "gs_4_0",
+	                                             D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, skinning, (void*&)target);
+	FS.r_close(file);
+	return _hr;
+}
+
 SGS* CResourceManager::_CreateGS(LPCSTR name)
 {
 	// compile under compileGuard only, so creationGuard users (render thread) don't wait for D3DCompile
@@ -466,38 +504,10 @@ SGS* CResourceManager::_CreateGS(LPCSTR name)
 			return register_gs(_gs);
 		}
 
-		// Open file
-		string_path cname;
-		strconcat(sizeof(cname), cname, ::Render->getShaderPath(), name, ".gs");
-		FS.update_path(cname, "$game_shaders$", cname);
-
-		// duplicate and zero-terminate
-		IReader* file = FS.r_open(cname);
-		//	TODO: DX10: HACK: Implement all shaders. Remove this for PS
-		if (!file)
-		{
-			string1024 tmp;
-			//	TODO: HACK: Test failure
-			//Memory.mem_compact();
-			xr_sprintf(tmp, "DX10: %s is missing. Replace with stub_default.gs", cname);
-			Msg(tmp);
-			strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".gs");
-			FS.update_path(cname, "$game_shaders$", cname);
-			file = FS.r_open(cname);
-		}
-
-		R_ASSERT2(file, cname);
-
-		// Select target
-		LPCSTR c_target = "gs_4_0";
-		LPCSTR c_entry = "main";
-
-		HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)file->pointer(), file->length(), c_entry,
-		                                             c_target, D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, (void*&)_gs);
+		_gs->skinning = Engine.External.GetSkinningMode();
+		HRESULT const _hr = compile_gs(name, _gs->skinning, _gs);
 
 		VERIFY(SUCCEEDED(_hr));
-
-		FS.r_close(file);
 
 		CHECK_OR_EXIT(
 			!FAILED(_hr),
@@ -520,6 +530,161 @@ void CResourceManager::_DeleteGS(const SGS* gs)
 		return;
 	}
 	Msg("! ERROR: Failed to find compiled geometry shader '%s'", *gs->cName);
+}
+
+//--------------------------------------------------------------------------------------------------------------
+namespace
+{
+xrCriticalSection shader_reload_lock;
+bool shader_reload_pending = false;
+xr_string shader_reload_filter;
+
+// The native shader a record wraps, and the name it was created from: vertex and pixel records keep it apart from
+// their variant suffix, the others are named by it.
+ID3DVertexShader*& native(SVS& s) { return s.vs; }
+ID3DPixelShader*& native(SPS& s) { return s.ps; }
+ID3DGeometryShader*& native(SGS& s) { return s.gs; }
+#ifdef USE_DX11
+ID3D11HullShader*& native(SHS& s) { return s.sh; }
+ID3D11DomainShader*& native(SDS& s) { return s.sh; }
+ID3D11ComputeShader*& native(SCS& s) { return s.sh; }
+#endif
+const shared_str& source_of(const SVS& s) { return s.source; }
+const shared_str& source_of(const SPS& s) { return s.source; }
+template <typename T>
+const shared_str& source_of(const T& s) { return s.cName; }
+
+// Compiles a record's current source for the skinning mode it was created under, into fresh.
+HRESULT recompile(SVS& s, SVS& fresh) { return compile_vs(*s.source, *s.cName, s.skinning, &fresh); }
+HRESULT recompile(SPS& s, SPS& fresh) { return compile_ps(*s.source, *s.cName, s.skinning, &fresh); }
+HRESULT recompile(SGS& s, SGS& fresh) { return compile_gs(*s.cName, s.skinning, &fresh); }
+#ifdef USE_DX11
+template <typename T>
+HRESULT recompile(T& s, T& fresh) { return CompileShader(*s.cName, s.skinning, &fresh); }
+#endif
+
+// Swaps a fresh compile of every wanted shader of one kind into its record. A shader that fails to compile keeps
+// its code; the compiler error is in the log.
+template <typename T, typename Map, typename Wanted, typename Retire>
+void reload_kind(Map& map, const Wanted& wanted, const Retire& retire, xr_vector<const void*>& swapped, u32& reloaded,
+	u32& failed)
+{
+	for (auto& it : map)
+	{
+		T* shader = it.second;
+		if (!native(*shader) || !wanted(source_of(*shader)))
+			continue;
+		T fresh{}; // unregistered: its destructor releases what the swap leaves in it
+		if (FAILED(recompile(*shader, fresh)))
+		{
+			++failed;
+			continue;
+		}
+		retire(*shader, fresh);
+		std::swap(native(*shader), native(fresh));
+		std::swap(shader->constants.table, fresh.constants.table);
+		std::swap(shader->constants.m_CBTable, fresh.constants.m_CBTable);
+		swapped.push_back(shader);
+		++reloaded;
+	}
+}
+} // namespace
+
+void CResourceManager::RequestShaderReload(LPCSTR filter)
+{
+	xrCriticalSectionGuard guard(shader_reload_lock);
+	shader_reload_pending = true;
+	shader_reload_filter = filter ? filter : "";
+}
+
+// Recompiles from the current source (loose files are read from disk, so edits to them count) and swaps each new
+// shader into its record, so every pass using it takes it at once.
+void CResourceManager::ServiceShaderReload()
+{
+	xr_string filter;
+	{
+		xrCriticalSectionGuard guard(shader_reload_lock);
+		if (!shader_reload_pending)
+			return;
+		shader_reload_pending = false;
+		filter = shader_reload_filter;
+	}
+	xrCriticalSectionGuard guard(creationGuard);
+	resetShaderSourceIncludes();
+	const auto wanted = [&](const shared_str& source)
+	{
+		return source.size() && (filter.empty() || strstr(*source, filter.c_str()));
+	};
+	const auto keep = [](auto&, auto&) {};
+	// A vertex shader's input layouts were built against its old signature.
+	const auto retire_layouts = [&](SVS& shader, SVS& fresh)
+	{
+		for (SDeclaration* decl : v_declarations)
+		{
+			auto layout = decl->vs_to_layout.find(shader.signature->signature);
+			if (layout != decl->vs_to_layout.end())
+			{
+				_RELEASE(layout->second);
+				decl->vs_to_layout.erase(layout);
+			}
+		}
+		std::swap(shader.signature, fresh.signature);
+	};
+	u32 reloaded = 0, failed = 0;
+	xr_vector<const void*> swapped;
+	reload_kind<SVS>(m_vs, wanted, retire_layouts, swapped, reloaded, failed);
+	reload_kind<SPS>(m_ps, wanted, keep, swapped, reloaded, failed);
+	reload_kind<SGS>(m_gs, wanted, keep, swapped, reloaded, failed);
+#ifdef USE_DX11
+	reload_kind<SHS>(m_hs, wanted, keep, swapped, reloaded, failed);
+	reload_kind<SDS>(m_ds, wanted, keep, swapped, reloaded, failed);
+	reload_kind<SCS>(m_cs, wanted, keep, swapped, reloaded, failed);
+#endif
+
+	// A pass's constant table merges its shaders' tables; rebuild it for the new layouts, keeping each constant's
+	// setup (blender-specific ones included) and binding the standard setups for names that are new.
+	const auto was_swapped = [&](const void* shader)
+	{
+		return shader && std::find(swapped.begin(), swapped.end(), shader) != swapped.end();
+	};
+	for (SPass* pass : v_passes)
+	{
+		const bool changed = was_swapped(pass->ps._get()) || was_swapped(pass->vs._get()) || was_swapped(pass->gs._get())
+#ifdef USE_DX11
+			|| was_swapped(pass->hs._get()) || was_swapped(pass->ds._get()) || was_swapped(pass->cs._get())
+#endif
+			;
+		if (!changed)
+			continue;
+		R_constant_table table;
+		if (pass->ps)
+			table.merge(&pass->ps->constants);
+		if (pass->vs)
+			table.merge(&pass->vs->constants);
+		if (pass->gs)
+			table.merge(&pass->gs->constants);
+#ifdef USE_DX11
+		if (pass->hs)
+			table.merge(&pass->hs->constants);
+		if (pass->ds)
+			table.merge(&pass->ds->constants);
+		if (pass->cs)
+			table.merge(&pass->cs->constants);
+#endif
+		CBlender_Compile mapper;
+		mapper.MapStandardConstants(table);
+		if (pass->constants)
+			for (ref_constant& constant : table.table)
+				if (R_constant* old = pass->constants->get(*constant->name))
+					if (old->handler)
+						constant->handler = old->handler;
+		pass->constants = _CreateConstantTable(table);
+	}
+	RCache.Invalidate();
+	RCache.invalidate_layout_memo();
+	++shader_reload_epoch;
+	Msg("* r__shader_reload: %u shaders reloaded, %u kept after errors%s%s", reloaded, failed, filter.empty() ? "" : ", filter ",
+		filter.c_str());
 }
 
 //--------------------------------------------------------------------------------------------------------------

@@ -168,6 +168,8 @@ void CRender::ResetSVPHistory()
 
 void CRender::Render()
 {
+	// r__shader_reload swaps shaders here, on the thread that draws with them, between frames.
+	dxRenderDeviceRender::Instance().Resources->ServiceShaderReload();
 	if(ps_pfx_volumetric_debug){g_peak_volumetric_debug.Begin(Device.dwFrame);g_peak_volumetric_debug.dx11Seen=true;}
 	PIX_EVENT_C(CRender_Render, dx10_marker_frame);
 	dx10_annotate_frame();

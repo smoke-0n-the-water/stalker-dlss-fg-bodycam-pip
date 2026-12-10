@@ -362,6 +362,7 @@ public:
 		LPCSTR pFunctionName,
 		LPCSTR pTarget,
 		DWORD Flags,
+		int skinning, // the skinning mode the shader is compiled for (its SKIN defines)
 		void*& result
 	) = 0;
 

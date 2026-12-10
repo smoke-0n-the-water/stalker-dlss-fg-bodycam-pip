@@ -10,6 +10,7 @@
 #include "../../Include/xrRender/DebugRender.h" // pip IDebugRender::add_lines
 #include "xrRender_console.h"                   // pip scope_debug
 #include "light_smap_layout.h"
+#include "dxRenderDeviceRender.h" // DEV: the shader reload epoch
 
 extern int ps_r2_shadow_omnipart_vischeck;
 
@@ -268,12 +269,16 @@ void CRender::render_lights(light_Package& LP)
 						}
 						else
 						{
-							if (L->m_moving_frames<32u)
+							// a shader reload replaced the constant tables the static casters' packets hold (r__shader_reload)
+							const u32 epoch = DEV->shader_reload_epoch;
+							if (L->m_moving_frames<32u || L->m_static_epoch != epoch)
 							{
+								L->m_static_epoch = epoch;
 								L->GMLight.RGraph.clear_static<false>();
 								L->GMLight.traverse((CSector*)L->SpatialComponent->spatial.sector, L->X.S.frustum, L->position, L->X.S.combine);
 								L->GMLight.r_dsgraph_capture_static();
-								L->m_moving_frames++;
+								if (L->m_moving_frames < 32u)
+									L->m_moving_frames++;
 							}
 							L->GMLight.r_dsgraph_capture_dynamic(L->ignore_object);
 						}

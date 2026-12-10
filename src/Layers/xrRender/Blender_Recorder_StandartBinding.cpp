@@ -1602,6 +1602,14 @@ bool bus_slot_fits(u32 slot)
 #endif
 
 // Standart constant-binding
+// r__shader_reload: binds the standard setups in a table built outside a blender.
+void CBlender_Compile::MapStandardConstants(R_constant_table& table)
+{
+	ctable = table;
+	SetMapping();
+	table = ctable;
+}
+
 void CBlender_Compile::SetMapping()
 {
 	// matrices

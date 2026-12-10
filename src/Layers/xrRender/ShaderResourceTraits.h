@@ -83,6 +83,28 @@ inline CResourceManager::map_HS& CResourceManager::GetShaderMap() { return m_hs;
 template <>
 inline CResourceManager::map_CS& CResourceManager::GetShaderMap() { return m_cs; }
 
+// Compiles a hull, domain or compute shader's file (name, with any "(defines)") for a skinning mode into target.
+template <typename T>
+inline HRESULT CompileShader(const char* name, int skinning, T* target)
+{
+	string_path shName;
+	const char* pchr = strchr(name, '(');
+	ptrdiff_t strSize = pchr ? pchr - name : xr_strlen(name);
+	strncpy(shName, name, strSize);
+	shName[strSize] = 0;
+
+	string_path cname;
+	strconcat(sizeof(cname), cname, ::Render->getShaderPath(), shName, ShaderTypeTraits<T>::GetShaderExt());
+	FS.update_path(cname, "$game_shaders$", cname);
+	IReader* file = FS.r_open(cname);
+	R_ASSERT2(file, cname);
+	HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)file->pointer(), file->length(), "main",
+	                                             ShaderTypeTraits<T>::GetCompilationTarget(), D3D10_SHADER_PACK_MATRIX_ROW_MAJOR,
+	                                             skinning, (void*&)target);
+	FS.r_close(file);
+	return _hr;
+}
+
 template <typename T>
 inline T* CResourceManager::CreateShader(const char* name)
 {
@@ -114,30 +136,8 @@ inline T* CResourceManager::CreateShader(const char* name)
 			return register_sh(sh);
 		}
 
-		string_path shName;
-		const char* pchr = strchr(name, '(');
-		ptrdiff_t strSize = pchr ? pchr - name : xr_strlen(name);
-		strncpy(shName, name, strSize);
-		shName[strSize] = 0;
-
-		// Open file
-		string_path cname;
-		strconcat(sizeof(cname), cname, ::Render->getShaderPath(),/*name*/shName, ShaderTypeTraits<T>::GetShaderExt());
-		FS.update_path(cname, "$game_shaders$", cname);
-
-		// duplicate and zero-terminate
-		IReader* file = FS.r_open(cname);
-		R_ASSERT2(file, cname);
-
-		// Select target
-		LPCSTR c_target = ShaderTypeTraits<T>::GetCompilationTarget();
-		LPCSTR c_entry = "main";
-
-		// Compile
-		HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)file->pointer(), file->length(), c_entry,
-		                                             c_target, D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, (void*&)sh);
-
-		FS.r_close(file);
+		sh->skinning = Engine.External.GetSkinningMode();
+		HRESULT const _hr = CompileShader(name, sh->skinning, sh);
 
 		VERIFY(SUCCEEDED(_hr));
 

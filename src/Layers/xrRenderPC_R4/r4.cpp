@@ -13,7 +13,8 @@
 #include "../xrRender/xrRender_console.h" // r__shader_debug
 #include "svp_stats.h" // pip render-stats overlay, query pool release on reset/destroy
 #include "svp_lens_lighting.h"
-#include "r4_shader_warmup.h" // pip/3DSS scope shaders compiled ahead while the level loads
+#include "r4_shader_compile_screen.h"
+#include "r4_shader_warmup.h" // pip/3DSS scope shaders compiled ahead at device creation and level load
 
 #include "../xrRenderDX10/3DFluid/dx103DFluidManager.h"
 #include "../xrRenderDX10/dx10GpuTimeline.h"
@@ -21,6 +22,7 @@
 
 #include "../../xrCore/profiler.h"
 #include "../../xrCore/ShaderSourceCRC.h"
+#include "../../xrCore/perf_slow_event.h"
 
 #include "D3DX10Core.h"
 
@@ -559,6 +561,7 @@ void CRender::create()
 
 	m_bMakeAsyncSS = false;
 
+	shader_warmup_start(); // before the main target, which probes the lens glass shaders
 	Target = xr_new<CRenderTarget>(); // Main target
 	TargetMain = Target;
 	TargetSVP = nullptr; // created lazily on first SVP use
@@ -575,6 +578,7 @@ void CRender::create()
 	FluidManager.SetScreenSize(dlss::RenderWidth(), dlss::RenderHeight());
 
 	Device.ModelDefferClear = xr_make_delegate(Models, &CModelPool::DeleteQueuedDeffer);
+	shader_warmup_finish();
 }
 
 void CRender::destroy()
@@ -585,6 +589,8 @@ void CRender::destroy()
 
 	HWOCC.occq_destroy();
 	svp_stats::release(); // pip drop the stats query pool + font with the device
+	shader_warmup_stop(); // a warm-up from device creation when no level loaded since
+	shader_compile_screen_close();
 	extern void sun_cascade_cache_release();
 	sun_cascade_cache_release(); // cached sun cascade shadow maps (R_sun.cpp)
 	xr_delete(Models);
@@ -641,6 +647,7 @@ void CRender::reset_end()
 void CRender::OnFrame()
 {
 	PROF_EVENT("CRender::OnFrame()", PROF_CAT(Rendering));
+	shader_warmup_save_boot_list();
 	texture_stream::tick();
 	
 	Models->DeleteQueue();
@@ -2048,10 +2055,12 @@ HRESULT CRender::shader_compile(
 	LPCSTR pFunctionName,
 	LPCSTR pTarget,
 	DWORD Flags,
+	int skinning,
 	void*& result)
 {
+	PERF_SCOPE("shader_setup", name);
 	ShaderCompileOptions options;
-	shader_compile_options(options, Engine.External.GetSkinningMode());
+	shader_compile_options(options, skinning);
 	D3D_SHADER_MACRO* const defines = options.defines;
 	LPCSTR const sh_name = options.sh_name;
 
@@ -2066,6 +2075,7 @@ HRESULT CRender::shader_compile(
 
 	char extension[3];
 	strncpy_s(extension, pTarget, 2);
+	shader_warmup_record(name, extension, skinning, pFunctionName, Flags);
 	xr_strcat(folder, extension);
 
 	FS.update_path(folder_name, "$game_shaders$", folder);
@@ -2096,11 +2106,15 @@ HRESULT CRender::shader_compile(
 
 	u32 source_crc = 0;
 	if (useGeneratedShaderCache)
+	{
+		PERF_SCOPE("shader_source_validation", name);
 		source_crc = getShaderSourceCrc32(pSrcData, SrcDataLen, ::Render->getShaderPath());
+	}
 
 	// r__shader_debug skips the cache read so a cached optimized blob does not shadow the debug build
 	if (!r__shader_debug && FS.exist(file_name))
 	{
+		PERF_SCOPE("shader_cached_creation", name);
 		IReader* file = FS.r_open(file_name);
 		if (useGeneratedShaderCache)
 		{
@@ -2141,7 +2155,7 @@ HRESULT CRender::shader_compile(
 	if (FAILED(_result))
 	{
 		includer Includer;
-		// pip/3DSS a scope shader the warm-up compiled while the level loaded
+		// compiled ahead by the warm-up (r4_shader_warmup.cpp)
 		LPD3DBLOB pShaderBuf = useGeneratedShaderCache && !r__shader_debug
 			? shader_warmup_take(file_name, source_crc, pFunctionName, Flags) : NULL;
 		LPD3DBLOB pErrorBuf = NULL;
@@ -2149,7 +2163,11 @@ HRESULT CRender::shader_compile(
 		DWORD compileFlags = Flags;
 		if (r__shader_debug)
 			compileFlags |= D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION;
-		_result = pShaderBuf ? S_OK :
+		{ PERF_SCOPE("shader_d3d_compile", name);
+		// at boot on a worker, with the compile screen up (r4_shader_compile_screen.cpp)
+		string256 compile_label;
+		std::snprintf(compile_label, sizeof(compile_label), "%s (%s)", name ? name : "", pTarget ? pTarget : "");
+		_result = pShaderBuf ? S_OK : shader_compile_screen_run([&] { return
 			D3DCompile(
 				pSrcData,
 				SrcDataLen,
@@ -2159,7 +2177,8 @@ HRESULT CRender::shader_compile(
 				compileFlags, 0,
 				&pShaderBuf,
 				&pErrorBuf
-			);
+			); }, compile_label);
+		}
 
 		if (SUCCEEDED(_result))
 		{

@@ -432,7 +432,8 @@ void CRender::level_Load(IReader* fs)
 	// shaders used in earlier sessions, from the cache, before the first frame (see shader_prewarm)
 	shader_prewarm();
 
-	// End
+	// End: the scope shaders the warm-up still compiles finish behind the loading screen, not in play, and go to the cache
+	shader_warmup_finish();
 	pApp->LoadEnd();
 
 	// signal loaded

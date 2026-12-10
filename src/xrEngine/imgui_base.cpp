@@ -11,7 +11,7 @@
 PeakVolumetricDebug::State g_peak_volumetric_debug;
 #include "XR_IOConsole.h"
 
-static const char* GetCustomCompressedFontDataTTF(int* out_size);
+ENGINE_API const char* GetCustomCompressedFontDataTTF(int* out_size);
 static const char* GetIconCompressedFontDataTTF(int* out_size);
 constexpr float xrImGuiFontSize = 16.f;
 
@@ -4984,7 +4984,7 @@ static const unsigned int hack_ttf_compressed_data[220268 / 4] =
     0x24bf8370, 0x65637865, 0x27698770, 0x6e6f630a, 0x6c6f7274, 0x73234a82, 0x88757274, 0x0a0a2481, 0x05000000, 0x8a1428fa, 0x0000009d,
 };
 
-static const char* GetCustomCompressedFontDataTTF(int* out_size)
+ENGINE_API const char* GetCustomCompressedFontDataTTF(int* out_size)
 {
     *out_size = hack_ttf_compressed_size;
     return (const char*)hack_ttf_compressed_data;

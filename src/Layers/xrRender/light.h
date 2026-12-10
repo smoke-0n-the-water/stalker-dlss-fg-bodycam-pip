@@ -43,6 +43,7 @@ public:
 	u32 frame_render;
 	light* m_parent;
 	u8 m_moving_frames;
+	u32 m_static_epoch = 0; // the shader reload its static casters were captured after (CResourceManager::shader_reload_epoch)
 
 	int omnipart_num;
 	int sss_id;

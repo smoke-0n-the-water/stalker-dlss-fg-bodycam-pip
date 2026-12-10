@@ -8,6 +8,9 @@ struct ImGuiContext;
 struct ImFont;
 struct ImFontConfig;
 
+// the engine ImGui font (also the boot compile screen, r4_shader_compile_screen.cpp)
+ENGINE_API const char* GetCustomCompressedFontDataTTF(int* out_size);
+
 namespace xr_imgui
 {
     struct ide_backend;

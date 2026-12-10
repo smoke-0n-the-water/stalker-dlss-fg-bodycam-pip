@@ -26,6 +26,7 @@ typedef	resptr_core<SInputSignature,resptr_base<SInputSignature> >	ref_input_sig
 //////////////////////////////////////////////////////////////////////////
 struct ECORE_API SVS : public xr_resource_named
 {
+	shared_str source; // the name it was created from, before the skinning suffix (r__shader_reload)
 	ID3DVertexShader* vs;
 	R_constant_table constants;
 #if defined(USE_DX10) || defined(USE_DX11)
@@ -42,6 +43,7 @@ typedef resptr_core<SVS, resptr_base<SVS>> ref_vs;
 //////////////////////////////////////////////////////////////////////////
 struct ECORE_API SPS : public xr_resource_named
 {
+	shared_str source; // the name it was created from, before the MSAA suffix (r__shader_reload)
 	ID3DPixelShader* ps;
 	R_constant_table constants;
 	// the shader samples s_base with smp_base, so the object mask can sample base alpha as the pass does

@@ -653,6 +653,7 @@
     <ClInclude Include="scope_glass_head.h" />
     <ClInclude Include="svp_shader_probe.h" />
     <ClInclude Include="svp_frame_burst.h" />
+    <ClInclude Include="r4_shader_compile_screen.h" />
     <ClInclude Include="r4_shader_warmup.h" />
     <ClInclude Include="svp_target.h" />
     <ClInclude Include="svp_target_size.h" />
@@ -936,6 +937,7 @@
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
     <ClCompile Include="r4_rendertarget_phase_3dss_reticle.cpp" />
+    <ClCompile Include="r4_shader_compile_screen.cpp" />
     <ClCompile Include="r4_shader_warmup.cpp" />
     <ClCompile Include="svp_nearblur.cpp" />
     <ClCompile Include="svp_nvg.cpp" />

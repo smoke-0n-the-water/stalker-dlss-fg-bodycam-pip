@@ -378,6 +378,7 @@ public:
 		LPCSTR pFunctionName,
 		LPCSTR pTarget,
 		DWORD Flags,
+		int skinning,
 		void*& result);
 
 	// Information

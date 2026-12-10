@@ -483,6 +483,10 @@ u32 dxRenderDeviceRender::GetCacheStatPolys()
 	return RCache.stat.polys;
 }
 
+#if defined(USE_DX11)
+void shader_compile_screen_frame(bool open); // xrRenderPC_R4/r4_shader_compile_screen.h
+#endif
+
 void dxRenderDeviceRender::Begin()
 {
 #if defined(USE_DX10) || defined(USE_DX11)
@@ -491,6 +495,9 @@ void dxRenderDeviceRender::Begin()
 #ifdef XR_DX12_BRIDGE
     // Select and fence the shared target before OnFrameBegin binds it.
     HW.AcquirePresentationFrame();
+#endif
+#if defined(USE_DX11)
+	shader_compile_screen_frame(true); // the boot's compile screen stays off this frame's target
 #endif
 #if !defined(USE_DX10) && !defined(USE_DX11)
 	CHK_DX(HW.pDevice->BeginScene());
@@ -535,6 +542,7 @@ void dxRenderDeviceRender::Clear()
 void DoAsyncScreenshot();
 #ifdef USE_DX11
 void svp_frame_burst_capture(); // scope renderer debug, xrRenderPC_R4/svp_frame_burst.h
+void shader_compile_screen_fade(); // xrRenderPC_R4/r4_shader_compile_screen.h
 #endif
 
 void dxRenderDeviceRender::End()
@@ -582,6 +590,7 @@ void dxRenderDeviceRender::End()
 		CTimer present_timer;
 		present_timer.Start();
 #ifdef USE_DX11
+		shader_compile_screen_fade(); // the boot's compile screen fades into the first frames
 		svp_frame_burst_capture(); // r__svp_frame_burst saves this frame
 #endif
 #ifdef XR_DX12_BRIDGE
@@ -609,6 +618,7 @@ void dxRenderDeviceRender::End()
 #endif //-USE_DX10
 #if defined(USE_DX11)
 	bus_readback_poll();
+	shader_compile_screen_frame(false);
 #endif
 	//HRESULT _hr		= HW.pDevice->Present( NULL, NULL, NULL, NULL );
 	//if				(D3DERR_DEVICELOST==_hr)	return;			// we will handle this later

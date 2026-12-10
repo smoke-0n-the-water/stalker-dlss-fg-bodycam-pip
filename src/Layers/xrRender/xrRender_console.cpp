@@ -1436,6 +1436,25 @@ public:
 	}
 };
 
+#if defined(USE_DX10) || defined(USE_DX11)
+// Recompiles shaders from their current source without a restart; edits to loose files count.
+class CCC_ShaderReload : public IConsole_Command
+{
+public:
+	CCC_ShaderReload(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+
+	virtual void Execute(LPCSTR args)
+	{
+		dxRenderDeviceRender::Instance().Resources->RequestShaderReload(args);
+	}
+
+	virtual void Info(TInfo& I)
+	{
+		xr_strcpy(I, "[name part] recompile the shaders whose name contains it, all when empty");
+	}
+};
+#endif
+
 //	Allow real-time fog config reload
 #if	(RENDER == R_R3) || (RENDER == R_R4)
 #ifdef	DEBUG
@@ -1986,6 +2005,7 @@ void xrRender_initconsole()
 	svp_console_init(); // true PiP cvars register in svp_console.cpp, DX11-gated inside
 	CMD4(CCC_Integer, "r__gpu_markers", &r__gpu_markers, 0, 1); // per-batch events + resource names
 	CMD4(CCC_Integer, "r__shader_debug", &r__shader_debug, 0, 1); // HLSL debug build, clear shaders_cache + reload
+	CMD1(CCC_ShaderReload, "r__shader_reload");
 	// -gpu_markers / -shader_debug are forced on in execUserScript() after user.ltx loads
 	// forcing them at registration would be pointless, the config runs later and resets them
 

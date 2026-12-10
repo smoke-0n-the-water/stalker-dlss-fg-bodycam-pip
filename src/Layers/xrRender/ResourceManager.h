@@ -271,6 +271,15 @@ public:
     void RetainTransitionTexture(LPCSTR name);
     void ValidateTransitionTextures();
     void ReleaseTransitionTextures();
+	// r__shader_reloads so far: a graph that keeps its packets across frames (a lamp's static casters) holds
+	// constant tables a reload replaces, so it captures again when this changes
+	u32 shader_reload_epoch = 0;
+#endif
+#if defined(USE_DX10) || defined(USE_DX11)
+	// r__shader_reload: recompiles the shaders whose name contains filter (all when empty) from
+	// their current source and swaps them in place. The console asks; the render thread does it at its next frame.
+	void RequestShaderReload(LPCSTR filter);
+	void ServiceShaderReload();
 #endif
 	void StoreNecessaryTextures();
 	void DestroyNecessaryTextures();

@@ -17,8 +17,8 @@ public:
 	sh_list L_constants;
 	sh_list L_matrices;
 
-	LPCSTR detail_texture;
-	R_constant_setup* detail_scaler;
+	LPCSTR detail_texture = nullptr;
+	R_constant_setup* detail_scaler = nullptr;
 
 	BOOL bEditor;
 	BOOL bDetail;
@@ -70,6 +70,8 @@ public:
 
 	void SetParams(int iPriority, bool bStrictB2F);
 	void SetMapping();
+	// Binds the engine's standard constant setups in a table built outside a blender (r__shader_reload).
+	void MapStandardConstants(R_constant_table& table);
 
 	// R1-compiler
 	void PassBegin();
