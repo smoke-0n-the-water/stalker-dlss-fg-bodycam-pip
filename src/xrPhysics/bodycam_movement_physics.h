@@ -12,7 +12,7 @@ namespace BodycamMovementPhysics
 {
 struct Settings
 {
-	bool enable = false; // v0.7.7: off until playtested
+	bool enable = true; // as V0.4; Walter playtested 2026-12-11
 	float step_height = 0.35f; // m: ground this far below the feet keeps the ground state; edges this low are stepped onto
 };
 

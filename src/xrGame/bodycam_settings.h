@@ -65,7 +65,7 @@ struct MouseSmoothingSettings
 // feature's settings while that feature is on, else its own value here. Percent values are 0..100 (200).
 struct NpcSettings
 {
-	bool enable = false; // v0.7.7: off until playtested
+	bool enable = true; // as V0.4; Walter playtested 2026-12-11
 	bool match_player = true;
 	float strength = 100.f; // %, scales every time and error; 0 leaves the engine's own NPC aim.
 	float rank_scale = 50.f; // %, a novice gets 1 + scale times the times and errors, a legend 1 - scale / 2.
