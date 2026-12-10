@@ -38,6 +38,12 @@ void LoadConfig()
 		return;
 	g_config.loaded = true;
 	LPCSTR section = "gunfire_tails";
+	// v0.7.7: the section ships with the Steam Audio gamedata; without it the tails stay inert instead of a FATAL.
+	if (!pSettings->section_exist(section))
+	{
+		Msg("~ [GUNFIRE-TAILS] no [%s] section: gunfire tails are off", section);
+		return;
+	}
 	g_config.outdoor = SteamAudio::SplitList(pSettings->r_string(section, "outdoor"));
 	const xr_vector<xr_string> indoor_list = SteamAudio::SplitList(pSettings->r_string(section, "indoor"));
 	g_config.indoor = indoor_list.empty() ? "" : indoor_list.front();

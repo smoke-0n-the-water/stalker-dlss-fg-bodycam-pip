@@ -68,6 +68,13 @@ void ReadConfig()
 {
 	g_config.materials.push_back({ "default", IPLMaterial{} });
 	LPCSTR section = "steam_audio";
+	// v0.7.7: the sections ship with the Steam Audio gamedata; without them Steam Audio refuses to start (Start).
+	if (!pSettings || !pSettings->section_exist(section) || !pSettings->section_exist("steam_audio_materials"))
+	{
+		Msg("~ [STEAM-AUDIO] no [steam_audio] / [steam_audio_materials] config sections");
+		BuildPhysicsTable();
+		return;
+	}
 	g_config.sources = SplitList(pSettings->r_string(section, "sources"));
 	g_config.dry = SplitList(pSettings->r_string(section, "dry"));
 	g_config.tails = SplitList(pSettings->r_string(section, "tails"));

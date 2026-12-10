@@ -195,6 +195,12 @@ bool Start()
 		return false;
 	}
 	LoadConfig();
+	if (!pSettings->section_exist("steam_audio") || !pSettings->section_exist("steam_audio_materials"))
+	{
+		Msg("! [STEAM-AUDIO] the Steam Audio config sections are missing (gamedata): Steam Audio stays off");
+		g_failed = true;
+		return false;
+	}
 	g_order = std::clamp(g_settings.order, 1, 2);
 	g_channels = (g_order + 1) * (g_order + 1);
 	IPLAudioSettings audio{ kRate, kFrame };
