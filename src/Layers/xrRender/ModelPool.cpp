@@ -748,6 +748,7 @@ void CModelPool::Prefetch()
 
 void CModelPool::Prefetch_One(LPCSTR N, bool assert)
 {
+	Device.WaitSceneRendered(); // GameThread changes this only outside the scene render
 	dxRender_Visual* V = Create(N, 0, assert);
 	if (V)
 		Delete(V,FALSE);

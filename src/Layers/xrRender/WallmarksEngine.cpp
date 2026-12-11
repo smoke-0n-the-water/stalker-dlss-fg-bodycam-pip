@@ -340,6 +340,7 @@ void CWallmarksEngine::AddStaticWallmark(CDB::TRI* pTri, const Fvector* pVerts, 
 void CWallmarksEngine::AddSkeletonWallmark(const Fmatrix* xf, CKinematics* obj, ref_shader& sh, const Fvector& start,
                                            const Fvector& dir, float size, float ttl, bool ignore_opt)
 {
+	RDEVICE.WaitSceneRendered(); // GameThread changes this only outside the scene render
     if (!r_wallmarks_dynamic)
         return;
 

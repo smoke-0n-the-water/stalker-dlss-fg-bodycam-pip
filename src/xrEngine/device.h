@@ -353,6 +353,9 @@ public:
 	xr_delegate<void()> ModelDefferClear;
 
 	std::atomic<bool> isRendering{ false };
+	// GameThread (scheduler, seqParallel, seqFrameMT) runs beside the scene render and the bone thread. Called before
+	// an animation or model change there, it waits until both are done: they read the blends and models it would change.
+	ENGINE_API void WaitSceneRendered();
 
 	// CPU stamps of one frame for the perf hub, written only while frame_record_on
 	// Each field has one writer, and the hub reads them after the join

@@ -306,6 +306,7 @@ MotionID CKinematicsAnimated::ID_Cycle(LPCSTR N)
 
 void CKinematicsAnimated::LL_FadeCycle(u16 part, float falloff, u8 mask_channel /*= (1<<0)*/)
 {
+	RDEVICE.WaitSceneRendered(); // GameThread changes this only outside the scene render
 	BlendSVec& Blend = blend_cycles[part];
 
 	for (u32 I = 0; I < Blend.size(); I++)
@@ -323,6 +324,7 @@ void CKinematicsAnimated::LL_FadeCycle(u16 part, float falloff, u8 mask_channel 
 
 void CKinematicsAnimated::LL_CloseCycle(u16 part, u8 mask_channel /*= (1<<0)*/)
 {
+	RDEVICE.WaitSceneRendered(); // GameThread changes this only outside the scene render
 	if (BI_NONE == part) return;
 	if (part >= MAX_PARTS) return;
 
@@ -434,6 +436,7 @@ CBlend* CKinematicsAnimated::LL_PlayCycle(u16 part, MotionID motion_ID, BOOL bMi
                                           float blendFalloff, float Speed, BOOL noloop, PlayCallback Callback,
                                           LPVOID CallbackParam, u8 channel/*=0*/)
 {
+	RDEVICE.WaitSceneRendered(); // GameThread changes this only outside the scene render
 	// validate and unroll
 	if (!motion_ID.valid()) return 0;
 	if (BI_NONE == part)
@@ -573,6 +576,7 @@ CBlend* CKinematicsAnimated::PlayFX(LPCSTR N, float power_scale)
 CBlend* CKinematicsAnimated::LL_PlayFX(u16 bone, MotionID motion_ID, float blendAccrue, float blendFalloff, float Speed,
                                        float Power)
 {
+	RDEVICE.WaitSceneRendered(); // GameThread changes this only outside the scene render
 	if (!motion_ID.valid()) return 0;
 	if (blend_fx.size() >= MAX_BLENDED) return 0;
 	if (BI_NONE == bone) bone = iRoot;

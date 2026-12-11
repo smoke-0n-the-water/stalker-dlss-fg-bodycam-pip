@@ -165,6 +165,7 @@ void light::set_hud_mode(bool b)
 
 void light::set_active(bool a)
 {
+	RDEVICE.WaitSceneRendered(); // GameThread changes this only outside the scene render
 	if (a)
 	{
 		if (flags.bActive)

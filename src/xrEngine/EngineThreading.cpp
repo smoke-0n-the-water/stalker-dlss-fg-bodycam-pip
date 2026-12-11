@@ -10,6 +10,38 @@
 #include "Irenderable.h"
 #include "../../Include/xrRender/Kinematics.h"
 
+DWORD XRay::Engine::FrameThreadId = 0;
+std::atomic<int> XRay::Engine::BonesPending{0};
+
+namespace
+{
+thread_local bool in_game_thread = false; // this thread is running GameThread
+
+struct scoped_flag
+{
+	bool& flag;
+	explicit scoped_flag(bool& f) : flag(f) { flag = true; }
+	~scoped_flag() { flag = false; }
+};
+
+struct bones_done
+{
+	~bones_done() { XRay::Engine::BonesPending.fetch_sub(1, std::memory_order_acq_rel); }
+};
+} // namespace
+
+void CRenderDevice::WaitSceneRendered()
+{
+	if (!in_game_thread)
+		return;
+	// A wait inside the render can run GameThread inline on the frame thread: the render is suspended under it then,
+	// and spinning here would never let it finish.
+	if (GetCurrentThreadId() == XRay::Engine::FrameThreadId)
+		return;
+	while (isRendering.load(std::memory_order_acquire) || XRay::Engine::BonesPending.load(std::memory_order_acquire) > 0)
+		SwitchToThread();
+}
+
 BOOL mt_Scheduler = TRUE;
 BOOL mt_SchedulerRT = FALSE;
 
@@ -75,6 +107,7 @@ void XRay::Engine::CalculateBonesThread()
 {
 	PROF_THREAD("Secondary Task 3");
 	task_stamp stamp(CRenderDevice::FrameRecord::task_bones);
+	bones_done bones_scope; // the frame raised BonesPending when it queued this
 
 	PROF_EVENT("CalculateBones", PROF_CAT(Animation));
 
@@ -149,6 +182,7 @@ void XRay::Engine::GameThread()
 {
 	PROF_THREAD("Secondary Task 2")
 	task_stamp stamp(CRenderDevice::FrameRecord::task_game);
+	scoped_flag game_scope(in_game_thread);
 		
 	// we has granted permission to execute
 	if (g_hud)

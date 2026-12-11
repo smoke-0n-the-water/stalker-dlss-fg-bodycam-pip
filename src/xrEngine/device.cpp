@@ -595,7 +595,9 @@ void CRenderDevice::on_idle()
 	STOP_PROFILE;
 
     // TODO: Try to move this upper
+    XRay::Engine::FrameThreadId = GetCurrentThreadId();
     secondary_tasks.run(&XRay::Engine::PreRenderPostTransformsThread);
+	XRay::Engine::BonesPending.fetch_add(1, std::memory_order_acq_rel);
 	if (mt_calc_bones)
 		secondary_tasks.run(&XRay::Engine::CalculateBonesThread);
 	else
