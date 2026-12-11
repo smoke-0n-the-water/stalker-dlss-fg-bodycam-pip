@@ -568,10 +568,22 @@ else {
         # rewrote the chairs' physics record too short (NaN positions, 1-2 FPS at the Clear Sky base). Only
         # while the copy MO2 uses is that broken v3.0 script; must beat RE:DONE South (add-ons sit above it).
         "Add-on - REDONE South chair fix"        = $null
+        # pack mod 1 (Bodycam GAMMA Patch 2.1.1) needs 3DSS 5.03+: its scripts call z_3dss_shared and 3DSS's
+        # bus functions, its shaders include s3ds_exposure.h. On 3DSS 5.02 (what v0.7.6 told players to use)
+        # the game crashes at start without these 3DSS 5.05 files + the no-bus shim.
+        "Add-on - 3DSS 5.02 helpers"             = $null
     }
     $addons = [ordered]@{}
     foreach ($k in $patchOpts.Keys) { $addons[$k] = $null }
     foreach ($k in $addonsRest.Keys) { $addons[$k] = $addonsRest[$k] }
+    # 3DSS mod by GAMMA's folder name (the player's own patch install may also hold z_3dss_shared)
+    $tdssOld = @()
+    if ($modlist) {
+        $tdssOld = @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } |
+            Where-Object { $_ -like '*3DSS for GAMMA*' -and -not (Is-PackMod $_) -and
+                (Test-Path -LiteralPath "$modsDir\$_\gamedata\scripts\z_3d_scopes.script") -and
+                -not (Test-Path -LiteralPath "$modsDir\$_\gamedata\scripts\z_3dss_shared.script") })
+    }
     $chairRel = 'gamedata\scripts\redone_add_objects_file_MAR.script'
     $chairWinner = Get-WinningMod $chairRel
     $chairBroken = [bool]($chairWinner -and (Select-String -LiteralPath "$modsDir\$chairWinner\$chairRel" -Pattern 'utils_stpk.set_physic_data' -SimpleMatch -Quiet))
@@ -602,6 +614,7 @@ else {
         if ($k -eq "Add-on - Wearable Devices RC8.1+ users") { $use = $rc82 -and $wearable }
         if ($k -eq "Add-on - 3DSS zoom fix") { $use = $zoomBroken }
         if ($k -eq "Add-on - REDONE South chair fix") { $use = $chairBroken }
+        if ($k -eq "Add-on - 3DSS 5.02 helpers") { $use = $tdssOld.Count -gt 0 }
         if ($patchOpts.Contains($k)) {
             $use = [bool]($patchOpts[$k] | Where-Object { Is-Enabled $_ } | Select-Object -First 1)
             if ($use -and $k -eq "Add-on - Patch Oleh MovementSFX" -and -not $olehOk) { $use = $false }
@@ -618,6 +631,7 @@ else {
                    elseif ($k -eq 'Add-on - 3DSS zoom fix' -and $tdss5) { '(3DSS 5.x does not use it)' }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix') { '(your 3DSS zoom script is not broken)' }
                    elseif ($k -eq 'Add-on - REDONE South chair fix' -and $chairWinner) { '(your RE:DONE South chair script is already fixed)' }
+                   elseif ($k -eq 'Add-on - 3DSS 5.02 helpers') { '(your 3DSS is 5.03 or newer)' }
                    elseif ($k -eq 'Add-on - Patch Oleh MovementSFX' -and -not $olehOk) { "('$olehWinner' replaces Oleh's sound utils; the patched footsteps need Oleh's own)" }
                    else { "(you don't use that mod)" }
             Say "  skipped $k $why"

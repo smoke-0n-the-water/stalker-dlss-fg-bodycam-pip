@@ -1594,6 +1594,31 @@ $scenarios['S64_chair_fix_only_on_broken_redone'] = {
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
 }
 
+# --- 3DSS 5.02 helpers (v0.7.7) ----------------------------------------------------
+# Pack mod 1 (patch 2.1.1) needs 3DSS 5.03+. On 5.02 (no z_3dss_shared.script) the helpers add-on is ticked.
+$tdssHelp = 'Add-on - 3DSS 5.02 helpers'
+$scenarios['S65_3dss502_helpers'] = {
+    $s = New-Scenario 'S65_3dss502_helpers'
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$tdssHelp.zip" @{ 'gamedata\scripts\z_3dss_shared.script' = 'helpers' }
+    $r = $s.Root
+    $tdss = "$r\GAMMA\mods\410- 3DSS for GAMMA"
+    W "$tdss\gamedata\scripts\z_3d_scopes.script" '-- 3dss 5.02'
+    # the player's own patch install holds the helper; it must not count (it is unticked as a conflict)
+    W "$r\GAMMA\mods\Bodycam GAMMA Patch\gamedata\scripts\z_3dss_shared.script" 'their copy'
+    Add-ModLine $s '+Bodycam GAMMA Patch'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$tdssHelp") "3DSS 5.02: helpers ticked"
+    # GAMMA update to 3DSS 5.03+: dropped again
+    W "$tdss\gamedata\scripts\z_3dss_shared.script" '-- 3dss 5.05'
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -notcontains "+$tdssHelp") "3DSS 5.03+: helpers unticked"
+    Check ($script:lastOut -match '3DSS 5.02 helpers \(your 3DSS is 5.03 or newer\)') "says why"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+}
+
 # --- run ---------------------------------------------------------------------
 Write-Host "Slop-Ray installer tests in $base"
 foreach ($k in $scenarios.Keys) {
