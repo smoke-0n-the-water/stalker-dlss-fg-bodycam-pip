@@ -66,7 +66,6 @@ public:
 	// Lain: added
 	CControl_Com* get_capturer(ControlCom::EControlType type);
 	ControlCom::EControlType com_type(CControl_Com*);
-	LPCSTR com_name(CControl_Com*); // boar-diag
 
 
 	void capture_pure(CControl_Com*);

@@ -5,7 +5,6 @@
 #include "control_animation_base.h"
 #include "control_direction_base.h"
 #include "control_movement_base.h"
-#include "boar/boar_diag.h"
 
 namespace
 {
@@ -53,15 +52,6 @@ void CControlRunAttack::activate()
 
 	ctrl_anim->global.set_motion(run_attack_motion(m_object));
 	ctrl_anim->global.actual = false;
-
-	if (boar_diag_enabled(m_object))
-	{
-		const CEntityAlive* enemy = m_object->EnemyMan.get_enemy();
-		boar_diag_msg(m_object, "RA activate motion_stand_attack_run_0=%s dist=%.2f speed=%.2f delays=%u..%u",
-			ctrl_anim->global.get_motion().valid() ? "ok" : "MISSING",
-			enemy ? enemy->Position().distance_to(m_object->Position()) : -1.f,
-			m_man->movement().velocity_current(), m_min_delay, m_max_delay);
-	}
 }
 
 void CControlRunAttack::on_release()
@@ -69,9 +59,6 @@ void CControlRunAttack::on_release()
 	// Every way out waits for the delay. It was set at the animation end only: a charge that ended any other way
 	// (no path to the enemy) started again on the next update, and the monster attacked non-stop.
 	m_time_next_attack = time() + Random.randI(m_min_delay, m_max_delay);
-	if (boar_diag_enabled(m_object))
-		boar_diag_msg(m_object, "RA release next_attack_in=%dms", int(m_time_next_attack) - int(time()));
-
 	m_man->unlock(this, ControlCom::eControlPath);
 	m_man->release_pure(this);
 	m_man->unsubscribe(this, ControlCom::eventAnimationEnd);
@@ -109,8 +96,6 @@ void CControlRunAttack::on_event(ControlCom::EEventType type, ControlCom::IEvent
 	switch (type)
 	{
 	case ControlCom::eventAnimationEnd:
-		if (boar_diag_enabled(m_object))
-			boar_diag_msg(m_object, "RA anim_end");
 		m_time_next_attack = time() + Random.randI(m_min_delay, m_max_delay);
 		m_man->notify(ControlCom::eventRunAttackEnd, 0);
 		break;
@@ -141,12 +126,8 @@ void CControlRunAttack::on_event(ControlCom::EEventType type, ControlCom::IEvent
 			Fvector target_position;
 			target_position.mad(m_object->Position(), dir, path_dist);
 
-			const bool path_ok = m_man->build_path_line(this, target_position, u32(-1),
-			                            velocity_mask | MonsterMovement::eVelocityParameterStand);
-			if (boar_diag_enabled(m_object))
-				boar_diag_msg(m_object, "RA anim_start blend=%s anim_time=%.2fs path_dist=%.2f path=%s",
-					blend ? "ok" : "NULL", anim_time, path_dist, path_ok ? "ok" : "FAILED (ends with no cooldown)");
-			if (!path_ok)
+			if (!m_man->build_path_line(this, target_position, u32(-1),
+			                            velocity_mask | MonsterMovement::eVelocityParameterStand))
 			{
 				m_man->notify(ControlCom::eventRunAttackEnd, 0);
 			}

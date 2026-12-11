@@ -25,7 +25,6 @@
 #include "profiler.h"
 #include "../../../ActorEffector.h"
 #include "../../../../xrEngine/CameraBase.h"
-#include "../boar/boar_diag.h"
 
 void CBaseMonster::feel_sound_new(CObject* who, int eType, CSound_UserDataPtr user_data, const Fvector& Position,
                                   float power)
@@ -91,12 +90,6 @@ void CBaseMonster::HitEntity(const CEntity* pEntity, float fDamage, float impuls
 
 	if (EnemyMan.get_enemy() == pEntity)
 	{
-		if (boar_diag_enabled(this))
-		{
-			LPCSTR anim_name = anim().cur_anim_info().name.c_str();
-			boar_diag_msg(this, "HIT %s dmg=%.2f impulse=%.1f dist=%.2f anim=%s", pEntity->cName().c_str(), fDamage,
-				impulse, pEntity->Position().distance_to(Position()), anim_name ? anim_name : "-");
-		}
 		Fvector position_in_bone_space;
 		position_in_bone_space.set(0.f, 0.f, 0.f);
 

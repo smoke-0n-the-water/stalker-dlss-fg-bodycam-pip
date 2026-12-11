@@ -42,8 +42,6 @@ char* make_xrstr(ControlCom::EControlType e)
 }
 
 
-#include "boar/boar_diag.h"
-
 CControl_Manager::CControl_Manager(CBaseMonster* obj)
 {
 	m_object = obj;
@@ -346,15 +344,8 @@ void CControl_Manager::release_pure(CControl_Com* com)
 }
 
 
-LPCSTR CControl_Manager::com_name(CControl_Com* com)
-{
-	return make_xrstr(com_type(com));
-}
-
 void CControl_Manager::activate(ControlCom::EControlType type)
 {
-	if (boar_diag_enabled(m_object))
-		boar_diag_msg(m_object, "CTRL activate %s", make_xrstr(type));
 	m_control_elems[type]->set_active();
 	check_active_com(m_control_elems[type], eAdd);
 	m_object->on_activate_control(type);
@@ -362,8 +353,6 @@ void CControl_Manager::activate(ControlCom::EControlType type)
 
 void CControl_Manager::deactivate(ControlCom::EControlType type)
 {
-	if (boar_diag_enabled(m_object))
-		boar_diag_msg(m_object, "CTRL deactivate %s", make_xrstr(type));
 	m_control_elems[type]->set_active(false);
 	check_active_com(m_control_elems[type], eRemove);
 }

@@ -30,12 +30,6 @@ public:
 	float _cur_delta, _target_delta;
 	bool look_at_enemy;
 
-	// boar-diag: last observed position/time/state for jump and state-change logging
-	Fvector m_diag_last_pos;
-	u32 m_diag_last_time;
-	int m_diag_last_state;
-	bool m_diag_have_pos;
-
 	virtual bool ability_can_drag() { return true; }
 
 	virtual char* get_monster_class_name() { return "boar"; }
