@@ -7,6 +7,8 @@
 #include "../../../game_object_space.h"
 #include "../control_animation_base.h"
 #include "../control_movement_base.h"
+#include "boar_diag.h"
+#include "../../../actor.h"
 
 
 CAI_Boar::CAI_Boar()
@@ -171,6 +173,9 @@ BOOL CAI_Boar::net_Spawn(CSE_Abstract* DC)
 	_cur_delta = _target_delta = 0.f;
 	_velocity = PI;
 	look_at_enemy = false;
+	m_diag_have_pos = false;
+	m_diag_last_time = 0;
+	m_diag_last_state = -1;
 	return TRUE;
 }
 
@@ -214,4 +219,89 @@ void CAI_Boar::UpdateCL()
 {
 	inherited::UpdateCL();
 	angle_lerp(_cur_delta, _target_delta, _velocity, client_update_fdelta());
+
+	if (!g_Alive() || !boar_diag_enabled(this))
+	{
+		m_diag_have_pos = false;
+		return;
+	}
+
+	const Fvector pos = Position();
+	const u32 now = Device.dwTimeGlobal;
+	if (m_diag_have_pos)
+	{
+		const u32 dt_ms = now - m_diag_last_time;
+		const float moved = pos.distance_to(m_diag_last_pos);
+		// a running boar covers ~8 m/s; more than twice that, or 1.5 m in one step, is a jump
+		const float allowed = _max(1.5f, 16.f * float(dt_ms) / 1000.f);
+		if (moved > allowed)
+		{
+			LPCSTR anim_name = anim().cur_anim_info().name.c_str();
+			boar_diag_msg(this, "JUMP moved=%.2fm in %ums (allowed %.2f) anim=%s", moved, dt_ms, allowed,
+				anim_name ? anim_name : "-");
+		}
+	}
+	m_diag_last_pos = pos;
+	m_diag_last_time = now;
+	m_diag_have_pos = true;
+
+	const int state = StateMan ? int(StateMan->get_state_type()) : -1;
+	if (state != m_diag_last_state)
+	{
+		const CEntityAlive* enemy = EnemyMan.get_enemy();
+		boar_diag_msg(this, "STATE %d -> %d enemy=%s dist=%.2f", m_diag_last_state, state,
+			enemy ? enemy->cName().c_str() : "-", enemy ? enemy->Position().distance_to(pos) : -1.f);
+		m_diag_last_state = state;
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+// boar-diag helpers
+
+int ps_ai_boar_diag = 1;
+
+bool boar_diag_enabled(const CBaseMonster* monster)
+{
+	if (!ps_ai_boar_diag || !monster) return false;
+	if (ps_ai_boar_diag >= 2) return true;
+	if (!g_actor) return false;
+	return monster->Position().distance_to_sqr(g_actor->Position()) < 60.f * 60.f;
+}
+
+void boar_diag_msg(const CBaseMonster* monster, LPCSTR format, ...)
+{
+	static u32 second = 0, lines = 0;
+	const u32 now_second = Device.dwTimeGlobal / 1000;
+	if (now_second != second)
+	{
+		second = now_second;
+		lines = 0;
+	}
+	if (++lines > 200) return;
+
+	string1024 text;
+	va_list args;
+	va_start(args, format);
+	_vsnprintf_s(text, sizeof(text), _TRUNCATE, format, args);
+	va_end(args);
+
+	float dist = -1.f;
+	if (g_actor) dist = monster->Position().distance_to(g_actor->Position());
+	Msg("[BoarDiag] t=%u f=%u %s id=%u actor_dist=%.1f %s", Device.dwTimeGlobal, Device.dwFrame,
+		monster->cName().c_str(), u32(monster->ID()), dist, text);
+}
+
+LPCSTR boar_diag_motion(CBaseMonster* monster, const MotionID& motion, LPSTR output, u32 capacity)
+{
+	if (!motion.valid())
+	{
+		xr_strcpy(output, capacity, "INVALID");
+		return output;
+	}
+	shared_str name = monster->anim().GetAnimTranslation(motion);
+	if (name.size())
+		xr_strcpy(output, capacity, name.c_str());
+	else
+		xr_sprintf(output, capacity, "%u:%u", u32(motion.slot), u32(motion.idx));
+	return output;
 }

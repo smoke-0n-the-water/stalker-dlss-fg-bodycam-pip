@@ -3,6 +3,7 @@
 #include "BaseMonster/base_monster.h"
 #include "control_manager.h"
 #include "profiler.h"
+#include "boar/boar_diag.h"
 
 //#ifdef _DEBUG
 //#include "control_animation_base.h"
@@ -113,6 +114,23 @@ void CControlAnimation::play()
 void CControlAnimation::play_part(SAnimationPart& part, PlayCallback callback)
 {
 	VERIFY(part.get_motion().valid());
+
+	if (boar_diag_enabled(m_object))
+	{
+		string128 name;
+		CControl_Com* capturer = m_man->get_capturer(ControlCom::eControlAnimation);
+		boar_diag_msg(m_object, "ANIM play %s part=%s by=%s", boar_diag_motion(m_object, part.get_motion(), name, sizeof(name)),
+			&part == &m_data.global ? "global" : (&part == &m_data.legs ? "legs" : "torso"),
+			capturer ? m_man->com_name(capturer) : "-");
+	}
+	if (!part.get_motion().valid())
+	{
+		// diag build: stock dereferences a null motion def here
+		if (boar_diag_enabled(m_object))
+			boar_diag_msg(m_object, "! ANIM play with INVALID motion, skipped");
+		part.actual = true;
+		return;
+	}
 
 	u16 bone_or_part = m_skeleton_animated->LL_GetMotionDef(part.get_motion())->bone_or_part;
 	if (bone_or_part == u16(-1)) bone_or_part = m_skeleton_animated->LL_PartID("default");
