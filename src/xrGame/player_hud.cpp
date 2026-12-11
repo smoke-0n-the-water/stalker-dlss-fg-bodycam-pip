@@ -2879,6 +2879,12 @@ void player_hud::create_script_anim_item_model(LPCSTR section)
 	::Render->hud_loading = true;
 	script_anim_item_model = ::Render->model_Create(pSettings->r_string(section, "item_visual"))->dcast_PKinematicsAnimated();
 	::Render->hud_loading = false;
+	// like the hands and attached items: no distance culling. With the camera-relative HUD (F8) the model's
+	// position is near the HUD origin, so its distance from the world camera reads as far away and the
+	// scene graph discarded it (FDDA consumables vanished from the hands)
+	if (script_anim_item_model)
+		if (IRenderVisual* visual = script_anim_item_model->dcast_RenderVisual())
+			visual->MarkIgnoreOptimization(TRUE);
 
 	::luabind::functor<void> funct;
 	if (ai().script_engine().functor("_G.player_hud__OnCreateHudMotionItem", funct))

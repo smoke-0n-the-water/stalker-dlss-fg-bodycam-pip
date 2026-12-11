@@ -724,7 +724,7 @@ void CDSGraphManager::add_Dynamic(IRenderVisual* piVisual, Fmatrix* xform)
 		// Add all children, doesn't perform any tests
 		CKinematics* pV = (CKinematics*)pVisual;
 		BOOL _use_lod = FALSE;
-		if (pV->m_lod && !get_UI3D())
+		if (pV->m_lod && !get_UI3D() && !get_HUD()) // HUD models sit at the eye; in the F8 HUD frame the distance below is not from the eye
 		{
 			Fvector Tpos;
 			float D;
@@ -792,7 +792,7 @@ void CDSGraphManager::add_Dynamic(dxRender_Visual* pVisual, Fmatrix* xform)
 		// Add all children, doesn't perform any tests
 		CKinematics* pV = (CKinematics*)pVisual;
 		BOOL _use_lod = FALSE;
-		if (pV->m_lod && !get_UI3D())
+		if (pV->m_lod && !get_UI3D() && !get_HUD()) // HUD models sit at the eye; in the F8 HUD frame the distance below is not from the eye
 		{
 			Fvector Tpos;
 			float D;
