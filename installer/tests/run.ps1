@@ -1642,6 +1642,36 @@ $scenarios['S66_steam_audio_cache_off_once'] = {
     Check ((ML $s) -contains "+$steamCache") "ticked after uninstall"
 }
 
+# --- v0.7.7: the Atmospherics MO2 uses decides RC8.1+, not any ticked RC8.2 ------------------------
+# RC8.2 ticked but RC8 Hotfix 4 above it: the RC8.1+ add-ons put RC8.2's HUD header and calls on HF4's
+# shaders (player crashes 2026-12-11). The winning atmos_hud_mtl.h decides: RC8.1+'s defines ATMOS_HUD_MS_PBR.
+$scenarios['S67_atmos_winner_decides_rc81'] = {
+    $s = New-Scenario 'S67_atmos_winner_decides_rc81'
+    $r = $s.Root
+    $r82 = 'Atmospherics 2.69 RC8.2'; $hf4 = 'xx-290- Atmospherics v2.69 RC8 Hotfix 4 - Hippobot'
+    $wd = 'xx-Wearable Devices v0.9.4 - Sulik, Jeremussy, & Wiarubane'; $sil = 'xx-Silencer Overheat v1.9.1 - 8BitCat'
+    Add-AtmosAddonZip $s; Add-AtmosRc82AddonZip $s; Add-SilencerAddonZip $s; Add-WdAddonZip $s
+    Add-SilencerMod $s $sil $silOld; Add-WdMod $s $wd
+    Add-AtmosRc82Mod $s $r82
+    W "$r\GAMMA\mods\$r82\gamedata\shaders\r3\atmos_hud_mtl.h" "#define ATMOS_HUD_MS_PBR 0.021505f"
+    Add-AtmosMod $s $hf4                                  # added last = higher priority: HF4 wins
+    W "$r\GAMMA\mods\$hf4\gamedata\shaders\r3\atmos_hud_mtl.h" "#define ATMOS_HUD_MS_ENCODED 0.064516f"
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$atmosAddon") "HF4 wins: RC7/RC8 add-on ticked"
+    Check ((ML $s) -notcontains "+$atmosRc82Addon") "HF4 wins: RC8.2 add-on not ticked"
+    Check ((ML $s) -notcontains "+$silAddon") "HF4 wins: Silencer RC8.1+ add-on not ticked"
+    Check ((ML $s) -notcontains "+$wdAddon") "HF4 wins: WD RC8.1+ add-on not ticked"
+    # the player unticks HF4: RC8.2 wins, the RC8.1+ add-ons come in
+    W "$r\$mlRel" (((ML $s) -replace "^\+$([regex]::Escape($hf4))$", "-$hf4") -join "`r`n") + "`r`n"
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$atmosRc82Addon" -and (ML $s) -notcontains "+$atmosAddon") "RC8.2 wins: RC8.2 add-on, not the RC7/RC8 one"
+    Check ((ML $s) -contains "+$silAddon" -and (ML $s) -contains "+$wdAddon") "RC8.2 wins: Silencer and WD add-ons ticked"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+}
+
 # --- run ---------------------------------------------------------------------
 Write-Host "Slop-Ray installer tests in $base"
 foreach ($k in $scenarios.Keys) {

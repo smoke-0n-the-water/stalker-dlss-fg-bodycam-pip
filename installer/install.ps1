@@ -490,6 +490,14 @@ else {
     # RC8.1 / RC8.2 (a file only they ship, or the name) take their own add-on instead of the
     # RC7/RC8 one: their own headers with the per-frame noise held still under the upscaler.
     $rc82 = (Is-Enabled "*Atmospherics*RC8.[12]*") -or (Is-EnabledByFile 'gamedata\shaders\r3\atmos_pbr_code.h')
+    # v0.7.7: what counts is the Atmospherics MO2 actually uses. With RC8.2 ticked but RC8 Hotfix 4 above
+    # it, the RC8.1+ add-ons put RC8.2's HUD header and calls on HF4's shaders: crash at load (Wearable
+    # Devices) or on drawing a weapon (Silencer Overheat) (player reports 2026-12-11). The winning
+    # atmos_hud_mtl.h decides when there is one: only RC8.1+'s defines ATMOS_HUD_MS_PBR.
+    $atmosHud = Get-WinningMod 'gamedata\shaders\r3\atmos_hud_mtl.h'
+    if ($atmosHud) {
+        $rc82 = [bool](Select-String -LiteralPath "$modsDir\$atmosHud\gamedata\shaders\r3\atmos_hud_mtl.h" -Pattern 'ATMOS_HUD_MS_PBR' -SimpleMatch -Quiet)
+    }
     if ($rc82) {
         # Mods made for RC8.0 that break RC8.1 / RC8.2 shaders (found by Tools\shader_compat, 2026-11-26).
         # Only warnings: what to install is the player's call.
