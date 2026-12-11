@@ -52,6 +52,7 @@ public:
     u32 streamDemandSince = 0;
     u32 streamWidth = 0;
     u32 streamHeight = 0;
+    u32 streamTops = ~0u; // bit m: mip m can head a texture (block-compressed: width and height multiples of 4)
     u32 streamHintFrame = 0;
     u32 streamLastVisible = 0;
     u32 streamFadeStart = 0;

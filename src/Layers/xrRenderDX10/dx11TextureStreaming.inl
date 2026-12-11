@@ -16,16 +16,36 @@ namespace
 constexpr size_t max_requests = 256;
 constexpr size_t max_retired = 4;
 // The driver's VRAM budget for this process (DXGI 1.4; DXVK reports VK_EXT_memory_budget).
-// Over r__tex_stream_vram_pct of it, no texture is upgraded; a nearly full card makes
-// DXVK texture creation stall.
+// The target is the smaller of r__tex_stream_vram_pct of it and the player's r__tex_stream_budget.
+// Over the target no texture is upgraded (a nearly full card makes DXVK texture creation stall); well under it
+// (`rich`) every visible texture streams to full detail, since the on-screen size estimate undershoots tiled
+// textures on large objects (terrain, walls) and leaves them blurry.
 struct vram_budget
 {
 	IDXGIAdapter1* source = nullptr; // HW adapter the query interface came from (changes on device re-creation)
 	IDXGIAdapter3* adapter = nullptr;
 	bool over = false;
-	u64 budget = 0, usage = 0;
+	bool rich = false;
+	u64 budget = 0, usage = 0, target = 0, card = 0;
 	u32 checked = 0;
+	u32 setting = ~0u;
+	u32 logged = 0;
 };
+// Fast start: for 20 s after a level load (from the first smooth frame) or a texture budget change, issues are not
+// spaced and uploads go twice as fast, so the low streaming bases (and the textures of a mid-game Off) sharpen in
+// seconds. Frames slower than usual still skip uploads.
+u32 burst_until = 0;
+bool burst_pending = false;
+bool burst(u32 now)
+{
+	return now < burst_until;
+}
+void start_burst(u32 now, LPCSTR why)
+{
+	burst_until = now + 20000;
+	burst_pending = false;
+	Msg("* [STREAM-VRAM] fast start for 20 s (%s)", why);
+}
 vram_budget& vram()
 {
 	static vram_budget value;
@@ -44,6 +64,9 @@ void update_vram(u32 now)
 		if (v.source)
 			v.source->QueryInterface(__uuidof(IDXGIAdapter3), (void**)&v.adapter);
 		Msg("* [STREAM-VRAM] budget query %s", v.adapter ? "available" : "unavailable; no VRAM budget");
+		DXGI_ADAPTER_DESC1 desc{};
+		v.card = v.source && SUCCEEDED(v.source->GetDesc1(&desc)) ? u64(desc.DedicatedVideoMemory) : 0;
+		v.setting = ~0u;
 	}
 	DXGI_QUERY_VIDEO_MEMORY_INFO info{};
 	if (!v.adapter || FAILED(v.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) || !info.Budget)
@@ -55,12 +78,84 @@ void update_vram(u32 now)
 	v.budget = info.Budget;
 	v.usage = info.CurrentUsage;
 	const bool was = v.over;
-	const u64 target = v.budget / 100 * u64(ps_r__tex_stream_vram_pct);
+	u64 target = ps_r__tex_stream_vram_pct > 0 ? v.budget / 100 * u64(ps_r__tex_stream_vram_pct) : v.budget;
+	const u32 gb = ps_r__tex_stream_budget;
+	u64 cap = 0;
+	if (gb == 0 && v.card)   // auto: the card's memory less 1.5 GB or 15%, whichever is more
+		cap = v.card - (std::min)(v.card / 2, (std::max)(u64(1536) << 20, v.card / 100 * 15));
+	else if (gb > 0 && gb < 100)
+		cap = u64(gb) << 30;
+	if (cap)
+		target = (std::min)(target, cap);
+	v.target = target;
+	if (v.setting != gb)
+	{
+		const bool changed = v.setting != ~0u;
+		v.setting = gb;
+		Msg("* [STREAM-VRAM] texture budget %s: %llu MB (card %llu MB, driver budget %llu MB, %d%%)",
+			gb == 0 ? "auto" : gb == 200 ? "off" : gb >= 100 ? "unlimited" : "fixed", target >> 20, v.card >> 20, v.budget >> 20,
+			ps_r__tex_stream_vram_pct);
+		if (changed)
+			start_burst(now, "budget changed");
+	}
 	// 3% hysteresis so the policy does not flip every query near the target
 	v.over = ps_r__tex_stream_vram_pct > 0 && (was ? v.usage + v.budget / 100 * 3 > target : v.usage > target);
+	// full detail while at least 768 MB or 1/8 of the target is still free (3% hysteresis)
+	const u64 headroom = (std::max)(u64(768) << 20, target / 8);
+	const bool was_rich = v.rich;
+	v.rich = !v.over && (was_rich ? v.usage + headroom < target + v.budget / 100 * 3 : v.usage + headroom < target);
+	if (was_rich != v.rich && now - v.logged > 10000)
+	{
+		v.logged = now;
+		Msg("* [STREAM-VRAM] %s: game uses %llu of %llu MB", v.rich ? "full detail streaming" : "near the texture budget, on-screen size picks the detail",
+			v.usage >> 20, target >> 20);
+	}
 	if (was != v.over && perf_capture::enabled())
 		Msg("[STREAM-VRAM] async=%u frame=%u over=%u usage_mb=%llu budget_mb=%llu", now, RDEVICE.dwFrame, unsigned(v.over),
 			v.usage >> 20, v.budget >> 20);
+}
+// r__tex_stream 0, or the menu's Off budget: textures load whole and stay at full detail.
+bool stream_on()
+{
+	return ps_r__tex_stream && ps_r__tex_stream_budget != 200;
+}
+// Streaming speed follows the texture budget: a small card gets textures slowly (less disk and upload work per
+// frame, less to hold), a big one fast. Index 0-3 by the budget in GB: under 3.5, 7, 13, more.
+u32 stream_speed()
+{
+	const u64 gb = vram().target >> 30;
+	return gb == 0 ? 1u : gb < 4 ? 0u : gb < 7 ? 1u : gb < 13 ? 2u : 3u;
+}
+u64 stream_rate() // nominal payload rate, bytes/s
+{
+	static const u64 rates[] = { 32, 64, 128, 256 };
+	return rates[stream_speed()] << 20;
+}
+u32 stream_chunks() // 2 MiB upload command lists per frame, doubled in a fast start
+{
+	static const u32 chunks[] = { 1, 1, 2, 4 };
+	return chunks[stream_speed()] * (burst(timeGetTime()) ? 2 : 1);
+}
+// Mips that can head a texture: block-compressed formats need the top mip's width and height in multiples of 4
+// (CreateTexture2D fails otherwise, and a failed upgrade stopped streaming the texture: it stayed at its low base).
+bool block_format(u32 format)
+{
+	return (format >= 70 && format <= 84) || (format >= 94 && format <= 99);
+}
+u32 chain_tops(const dds_layout& layout)
+{
+	u32 tops = 0;
+	for (u32 m = 0; m < layout.count && m < 32; ++m)
+		if (!block_format(layout.format) || (layout.mips[m].width % 4 == 0 && layout.mips[m].height % 4 == 0))
+			tops |= 1u << m;
+	return tops;
+}
+// The nearest mip at or more detailed than `mip` that can head a texture; `floor` must be one.
+u32 snap_top(u32 tops, u32 mip, u32 floor)
+{
+	while (mip > floor && !(tops >> mip & 1))
+		--mip;
+	return mip;
 }
 constexpr u64 fnv_basis = 14695981039346656037ull;
 void fnv1a(u64& hash, const void* data, size_t size)
@@ -680,14 +775,14 @@ u32 visible_demand(const CTexture& t, float pixels)
 	u32 demand = t.streamMinimumMip;
 	while (demand < t.streamBaseMip && size / float(1u << (demand - t.streamMinimumMip)) > pixels)
 		++demand;
-	return demand;
+	return snap_top(t.streamTops, demand, t.streamMinimumMip);
 }
 }
 // Over the VRAM budget only full-detail demand (UI, sky, the HUD weapon) is upgraded; the rest waits until textures out
 // of view have dropped back to their base.
 bool upgrade_allowed(const CTexture& t)
 {
-	return !ps_r__tex_stream || !vram().over || t.streamDemand == t.streamMinimumMip;
+	return !stream_on() || !vram().over || t.streamDemand == t.streamMinimumMip;
 }
 void request(const ref_texture& texture)
 {
@@ -723,7 +818,7 @@ void hint(Shader* shader, float ssa, bool hud)
 	const float priority = (std::max)(pixels, urgent ? 100000.f : 0.f);
 	// The HUD weapon is always close and large on screen; a sphere misjudges its unwrapped textures. Zero SSA has no
 	// size estimate.
-	const bool fullDemand = hud || pixels <= 0.f || !ps_r__tex_stream;
+	const bool fullDemand = hud || pixels <= 0.f || !stream_on() || vram().rich;
 	static const bool coalesce = !strstr(Core.Params, "-perf_stream_uncached_hints");
 	static const bool verify = !!strstr(Core.Params, "-perf_verify_stream_hints");
 	if (coalesce && shader->streamHintFrame == RDEVICE.dwFrame &&
@@ -807,6 +902,8 @@ void tick()
 	auto& s = current();
 	const u32 now = timeGetTime();
 	update_vram(now);
+	if (burst_pending && RDEVICE.fTimeDelta < .05f && !s.residents.empty())
+		start_burst(now, "level loaded");
 	constexpr u32 hold = 5000; // ms unseen, or at a lower stable demand, before a downgrade
 	static u32 last_report = 0;
 	if (now - last_report >= 30000)
@@ -846,7 +943,7 @@ void tick()
 		}
 		if (age <= hold && now - t.streamDemandSince > hold && !t.streamRequested && t.streamMip < t.streamDemand)
 			queue(ref);
-		if (ps_r__tex_stream && age > hold && !t.streamRequested && t.streamMip < t.streamBaseMip)
+		if (stream_on() && age > hold && !t.streamRequested && t.streamMip < t.streamBaseMip)
 		{
 			t.streamDemand = t.streamBaseMip;
 			t.streamPriority = 0;
@@ -891,16 +988,21 @@ void tick()
 			{
 				if (RDEVICE.fTimeDelta > (std::max)(.025f, s.frame_average * 1.2f))
 					return;
-				CTimer upload_timer;
-				upload_timer.Start();
-				PERF_SCOPE("texture_stream_upload", *t.cName, RDEVICE.dwFrame);
-				auto*& command = s.result.uploads[s.result.next_upload++];
-				HW.pContext->ExecuteCommandList(command, TRUE);
-				_RELEASE(command);
-				const float cost = upload_timer.GetElapsed_ms_f();
-				s.result.upload_ms += cost;
-				s.result.upload_max_ms = (std::max)(s.result.upload_max_ms, cost);
-				// One command list (at most 2 MiB) per frame, even when a submission is cheap.
+				// 1-4 command lists (at most 2 MiB each) per frame by the texture budget, even when a submission is cheap.
+				for (u32 n = stream_chunks(); n && s.result.next_upload < s.result.uploads.size(); --n)
+				{
+					CTimer upload_timer;
+					upload_timer.Start();
+					PERF_SCOPE("texture_stream_upload", *t.cName, RDEVICE.dwFrame);
+					auto*& command = s.result.uploads[s.result.next_upload++];
+					HW.pContext->ExecuteCommandList(command, TRUE);
+					_RELEASE(command);
+					const float cost = upload_timer.GetElapsed_ms_f();
+					s.result.upload_ms += cost;
+					s.result.upload_max_ms = (std::max)(s.result.upload_max_ms, cost);
+					if (cost > 2.f)
+						break;
+				}
 				return;
 			}
 			if (!s.result.upload_signaled)
@@ -982,9 +1084,14 @@ void tick()
 		}
 		s.create_average = .8f * s.create_average + .2f * s.result.create_ms;
 		// Space issues so measured creation work stays near 1 ms per 16.7 ms frame
-		// and the nominal payload rate under 64 MiB/s.
-		const u64 spacing = (std::max)(u64(16), u64(s.result.bytes) * 1000 / (64u * 1024u * 1024u));
-		s.next_issue = GetTickCount64() + (std::max)(spacing, u64(s.create_average * 17.f));
+		// and the nominal payload rate under 32-256 MiB/s by the texture budget.
+		if (burst(now))
+			s.next_issue = GetTickCount64() + (std::max)(u64(s.result.bytes) * 1000 / (stream_rate() * 4), u64(s.create_average * 4.f));
+		else
+		{
+			const u64 spacing = (std::max)(u64(16), u64(s.result.bytes) * 1000 / stream_rate());
+			s.next_issue = GetTickCount64() + (std::max)(spacing, u64(s.create_average * 17.f));
+		}
 		if (perf_capture::enabled() && s.completed + s.discarded <= 8192)
 			Msg("[TEXTURE-STREAM] frame=%u adopted=%u mip=%u bytes=%u read_ms=%.3f create_ms=%.3f start_async=%u "
 				"ready_async=%u down=%u allocate_ms=%.3f upload_ms=%.3f upload_max_ms=%.3f chunks=%u name=%s",
@@ -1100,6 +1207,7 @@ void drain()
 		r.release();
 	s.old.clear();
 	s.next_issue = 0;
+	burst_pending = true;
 	s.queue_floor = 0.f;
 	memory_report("drain_after");
 	if (!perf_capture::enabled())
@@ -1144,7 +1252,7 @@ ID3DBaseTexture* CTexture::TryLoadStreamBase(u32& bytes)
 {
 	using namespace texture_stream;
 	// Disabled bump maps substitute their payloads in texture_load().
-	if (!ps_r__tex_stream) // streaming off: load the whole chain
+	if (!stream_on()) // streaming off: load the whole chain
 		return nullptr;
 	if (is_stream_excluded(*cName))
 	{
@@ -1170,10 +1278,22 @@ ID3DBaseTexture* CTexture::TryLoadStreamBase(u32& bytes)
 	product base;
 	u32 minimum = 0;
 	u32 first = 0;
+	u32 tops = ~0u;
 	if (direct)
 	{
 		minimum = layout.cube ? 0u : (std::min)(u32(get_texture_load_lod(path)), layout.count - 1);
-		first = layout.first_at_most(256, minimum);
+		tops = chain_tops(layout);
+		// Full detail must be able to head a texture (else load whole: odd-sized bump maps); the base is moved
+		// to a more detailed mip that can.
+		if (!(tops >> minimum & 1))
+		{
+			++fallbacks;
+			if (perf_capture::enabled())
+				Msg("[TEXTURE-STREAM-COVERAGE] path=original reason=not_block_aligned width=%u height=%u name=%s",
+					layout.mips[minimum].width, layout.mips[minimum].height, *cName);
+			return nullptr;
+		}
+		first = snap_top(tops, layout.first_at_most(256, minimum), minimum);
 		if (!create_product(input, layout, first, base, false))
 		{
 			++fallbacks;
@@ -1195,6 +1315,7 @@ ID3DBaseTexture* CTexture::TryLoadStreamBase(u32& bytes)
 	}
 	streamMip = streamBaseMip = first;
 	streamMinimumMip = minimum;
+	streamTops = tops;
 	streamDemand = minimum;
 	streamSourceKey = key;
 	streamStableDemand = minimum;

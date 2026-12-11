@@ -462,6 +462,7 @@ extern ECORE_API int ps_r__tex_evict_interval;
 extern ECORE_API int ps_r__tex_nowait;
 extern ECORE_API int ps_r__tex_stream_vram_pct;
 extern ECORE_API int ps_r__tex_stream;
+extern ECORE_API u32 ps_r__tex_stream_budget;
 extern ECORE_API int ps_r__tex_wait_log;
 extern ECORE_API int ps_r__tex_vram_log;
 // Phase 3a: unload idle textures while VRAM is over budget

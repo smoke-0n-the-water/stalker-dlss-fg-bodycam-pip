@@ -639,6 +639,14 @@ int ps_r__tex_wait_log  = 0;  // log frames whose render thread waited at least 
 int ps_r__tex_vram_log  = 0;  // seconds between VRAM usage/budget lines, 0 = off
 int ps_r__tex_stream_vram_pct  = 90; // streaming VRAM target, percent of the driver budget; 0 = no budget
 int ps_r__tex_stream           = 1;  // 0: drawn textures go to full detail and stay there, new textures load whole
+// Texture streaming budget (Video > Basic): how much video memory the game may fill before textures stop going to
+// full detail. Under it (with room to spare) every visible texture streams to full detail; near it the on-screen size
+// estimate picks the detail; over it only the weapon, UI and sky are upgraded. auto = the card's memory less a reserve,
+// 2-24 GB, unlimited = only the driver's budget (r__tex_stream_vram_pct), off = no streaming (as r__tex_stream 0:
+// textures load whole). The id is the GB count. A bigger budget also streams faster (dx11TextureStreaming.inl).
+xr_token tex_stream_budget_token[] = {{"auto", 0}, {"2gb", 2}, {"3gb", 3}, {"4gb", 4}, {"6gb", 6}, {"8gb", 8}, {"10gb", 10},
+	{"12gb", 12}, {"16gb", 16}, {"20gb", 20}, {"24gb", 24}, {"unlimited", 100}, {"off", 200}, {nullptr, 0}};
+u32 ps_r__tex_stream_budget = 0;
 // Texture Residency was retired for Texture Streaming (v0.7.7). These r__tex_res_* values are still
 // registered so user.ltx and the residency MCM page load without errors, but nothing reads them.
 int ps_r__tex_res_budget_target = 80; // master switch for VRAM pressure trimming: 0 = off, any other value = on (default 80; the % itself is no longer used). Only active with pack mod 7 ticked (tex_residency.ltx)
@@ -743,6 +751,20 @@ public:
         return m_visible.data();
     }
 };
+
+// The menu lists budgets up to the card's memory, and Off (whole textures) only on 8 GB cards and up.
+static bool TexStreamBudgetSupported(unsigned id)
+{
+    DXGI_ADAPTER_DESC1 desc{};
+    if (!HW.m_pAdapter || FAILED(HW.m_pAdapter->GetDesc1(&desc)) || !desc.DedicatedVideoMemory)
+        return true;
+    const u64 mb = u64(desc.DedicatedVideoMemory) >> 20;
+    if (id == 0 || id == 100)
+        return true;
+    if (id == 200)
+        return mb >= 7680;
+    return u64(id) * 1024 <= mb + 512;
+}
 
 #ifdef XR_DX12_BRIDGE
 // same/off are always valid; the DLSS multipliers follow r_frame_generation's own support test.
@@ -2356,6 +2378,11 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__tex_vram_log",         &ps_r__tex_vram_log,         0,   3600 );
 	CMD4(CCC_Integer, "r__tex_stream_vram_pct",  &ps_r__tex_stream_vram_pct,  0,   100  );
 	CMD4(CCC_Integer, "r__tex_stream",           &ps_r__tex_stream,           0,   1    );
+#if defined(USE_DX11)
+	CMD4(CCC_SupportedToken, "r__tex_stream_budget", &ps_r__tex_stream_budget, tex_stream_budget_token, &TexStreamBudgetSupported);
+#else
+	CMD3(CCC_Token,   "r__tex_stream_budget",    &ps_r__tex_stream_budget,    tex_stream_budget_token);
+#endif
 	CMD4(CCC_Integer, "r__tex_res_budget_target", &ps_r__tex_res_budget_target, 0, 100  );
 	CMD4(CCC_Integer, "r__tex_res_idle_s",       &ps_r__tex_res_idle_s,       5,   3600 );
 	CMD4(CCC_Integer, "r__tex_res_batch_mb",     &ps_r__tex_res_batch_mb,     16,  4096 );
