@@ -1619,6 +1619,29 @@ $scenarios['S65_3dss502_helpers'] = {
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
 }
 
+# --- Steam Audio cache off by default (v0.7.7) ----------------------------------------
+# Its baked data makes the engine switch Steam Audio on by itself. Unticked once per install; a
+# player's re-tick is kept on re-runs; the uninstaller ticks it back.
+$steamCache = 'Xray Monolith Bodycam Steam Audio Cache'
+$scenarios['S66_steam_audio_cache_off_once'] = {
+    $s = New-Scenario 'S66_steam_audio_cache_off_once'
+    $r = $s.Root
+    W "$r\GAMMA\mods\$steamCache\gamedata\steam_audio\l01_escape.bin" 'baked'
+    Add-ModLine $s "+$steamCache"
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "-$steamCache") "cache mod unticked on install"
+    Check ($script:lastOut -match 'Steam Audio is off by default') "summary says so"
+    # the player ticks it again: a re-run keeps it
+    W "$r\$mlRel" (((ML $s) -replace "^-$([regex]::Escape($steamCache))$", "+$steamCache") -join "`r`n") + "`r`n"
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$steamCache") "player's re-tick kept on re-run"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$steamCache") "ticked after uninstall"
+}
+
 # --- run ---------------------------------------------------------------------
 Write-Host "Slop-Ray installer tests in $base"
 foreach ($k in $scenarios.Keys) {

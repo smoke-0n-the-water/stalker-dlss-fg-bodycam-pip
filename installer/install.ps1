@@ -449,6 +449,16 @@ $tickNames = @{}; $dropNames = @{}
 # streaming budget.
 $texPattern = '7 - Tex Residency Classes*'
 $texResMigrate = $false
+# v0.7.7: Steam Audio is off by default. A mod with baked level data in gamedata\steam_audio (Bodycam's
+# "Steam Audio Cache", downloaded separately) makes the engine switch it on by itself at the first level
+# (snd_steam_audio_auto), and it costs FPS in big levels (Jupiter). Unticked once per install (the record
+# remembers); a player who ticks it again keeps it. The uninstaller ticks it back.
+$steamCachePattern = '*Steam Audio Cache*'
+$steamCacheOff = @()
+if ($modlist -and -not ($sr.Record -and $sr.Record.steamCacheOff)) {
+    $steamCacheOff = @($lines | Where-Object { $_.StartsWith('+') -and $_.Substring(1) -like $steamCachePattern } | ForEach-Object { $_.Substring(1) })
+    foreach ($n in $steamCacheOff) { $dropNames[$n] = $false }
+}
 Head "MO2 mods to unpack"
 $installed = New-Object System.Collections.Generic.List[string]
 $modPlan = New-Object System.Collections.Generic.List[object]
@@ -1249,6 +1259,7 @@ try {
     if ($sr.Record.shaderCache.stalePending) { $sr.Record.shaderCache.stale = $sr.Record.shaderCache.stalePending; $sr.Record.shaderCache.Remove('stalePending') }
     if ($legacy3dss) { $sr.Record.legacy3dss = @{ backup = 'GAMMA\3DSS_backup'; mod = $(if ($tdss) { $tdss.Name } else { '' }) } }
     $sr.Record.texResOn = $true
+    $sr.Record.steamCacheOff = $true
     Complete-Run $sr 'installed'
     if ($old -and $old -ne $sr.Record.shaderCache.stale -and $old.StartsWith("$($sr.Dir)\runs\") -and (Test-Path -LiteralPath $old)) {
         # a shader cache we moved inside our own .slopray\runs folder: regenerated data
@@ -1288,6 +1299,7 @@ Say "  add-ons: $(if ($addOns.Count) { $addOns -join ', ' } else { 'none needed'
 Say "  MO2 mods ticked by installer: $(if ($modlist) { 'yes' } else { 'NO (tick them by hand, see below)' })"
 if ($sssRevert) { Say "  SSS24 found: switched back to SSS 23.5 ($($sssRevert.Mods -join ', ') unticked). The uninstaller brings SSS24 back." }
 foreach ($t in $texNote) { Say "  $t" }
+if ($steamCacheOff.Count) { Say "  Steam Audio is off by default: unticked '$($steamCacheOff -join "', '")' (it switches Steam Audio on, costs FPS in big levels). Tick it again in MO2 to use it." }
 Say "  your replaced files: $($sr.Dir)\backup (kept until you remove them)"
 foreach ($n in $sr.Notes) { Warn $n }
 if ($sr.Notes.Count) { Say "  recovery folder: $($sr.Dir)\recovery" }
