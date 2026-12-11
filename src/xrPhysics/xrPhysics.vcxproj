@@ -361,6 +361,8 @@
     <ClCompile Include="debug_output.cpp" />
     <ClCompile Include="DisablingParams.cpp" />
     <ClCompile Include="dRayMotions.cpp" />
+    <ClCompile Include="bodycam_movement_probe.cpp" />
+    <ClCompile Include="bodycam_movement_physics_host.cpp" />
     <ClCompile Include="ElevatorState.cpp" />
     <ClCompile Include="ExtendedGeom.cpp" />
     <ClCompile Include="Geometry.cpp" />
@@ -440,6 +442,8 @@
     <ClInclude Include="debug_output.h" />
     <ClInclude Include="DisablingParams.h" />
     <ClInclude Include="dRayMotions.h" />
+    <ClInclude Include="bodycam_movement_probe.h" />
+    <ClInclude Include="bodycam_movement_physics.h" />
     <ClInclude Include="ElevatorState.h" />
     <ClInclude Include="ExtendedGeom.h" />
     <ClInclude Include="Geometry.h" />

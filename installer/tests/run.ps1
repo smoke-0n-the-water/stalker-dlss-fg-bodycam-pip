@@ -968,10 +968,9 @@ $scenarios['S29c_old_sss_below_235_and_atmos'] = {
 }
 
 
-# --- Texture Residency ON by default again (v0.7.3) -------------------------------------
-# Pack mod 7 ships the MCM menu + class rules; the engine runs residency only while mod 7 is ticked.
-# Once per install (the record remembers it) mod 7 is ticked and the master switch goes to 80;
-# after that a re-run keeps whatever the player chose (unticking mod 7 = off).
+# --- Texture Residency retired (v0.7.7) ---------------------------------------------
+# Texture Streaming replaced it. Pack mod 7 is still shipped (its MCM page loads) but installed
+# UNTICKED, and the installer no longer writes r__tex_res_budget_target or a "Residency ON" message.
 $texMod = '7 - Tex Residency Classes'
 $texKey = 'r__tex_res_budget_target'
 function Add-TexResMod ($s) {
@@ -983,56 +982,37 @@ function Set-LtxTex ($s, $v) {
     W "$($s.Root)\Anomaly\appdata\user.ltx" (($l -join "`r`n") + "`r`n")
 }
 
-$scenarios['S37_texres_on_fresh_install'] = {
-    $s = New-Scenario 'S37_texres_on_fresh_install'
+$scenarios['S37_texres_off_fresh_install'] = {
+    $s = New-Scenario 'S37_texres_off_fresh_install'
     Add-TexResMod $s
     $pre = Snap $s.Root
     $c = Install $s
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ((Ltx $s) -match "(?m)^$texKey 80\s*$") "user.ltx has $texKey 80"
-    Check ((ML $s) -contains "+$texMod") "mod 7 ticked ($((ML $s) -join ' | '))"
-    Check ($script:lastOut -match 'Texture Residency is ON' -and $script:lastOut -match 'untick .7 - Tex Residency Classes.') "message says it is on and how to turn it off"
+    Check ((Ltx $s) -notmatch "(?m)^$texKey ") "user.ltx has no $texKey written"
+    Check ((ML $s) -contains "-$texMod") "mod 7 installed unticked ($((ML $s) -join ' | '))"
+    Check ($script:lastOut -notmatch 'Texture Residency is ON') "no Residency ON message"
+    Check ($script:lastOut -match 'Texture streaming budget') "points to the streaming budget setting"
     Check ($script:lastOut -notmatch [string][char]0x2014) "no em dash in the output"
     $c = Uninstall $s
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     Assert-BackToOriginal $pre $s.Root "fresh tree back to original after uninstall"
 }
 
-# what a v0.7.1 / v0.7.2 install left: 0 written by the installer, mod 7 unticked, texResOff in the record
-$scenarios['S38_texres_on_upgrade_from_071'] = {
-    $s = New-Scenario 'S38_texres_on_upgrade_from_071'
+# an upgrade from v0.7.3-v0.7.6: mod 7 ticked and 80 written by the old installer
+$scenarios['S38_texres_unticked_on_upgrade'] = {
+    $s = New-Scenario 'S38_texres_unticked_on_upgrade'
     Add-TexResMod $s
     $r = $s.Root
     $c = Install $s
     Check ($c -eq 0) "first install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Set-LtxTex $s 0
-    W "$r\$mlRel" (((ML $s) -replace "^\+$([regex]::Escape($texMod))$", "-$texMod") -join "`r`n") + "`r`n"
-    $recPath = "$r\.slopray\record.json"
-    $rec = Rec $s
-    if ($rec.PSObject.Properties['texResOn']) { $rec.PSObject.Properties.Remove('texResOn') }
-    $rec | Add-Member -NotePropertyName texResOff -NotePropertyValue $true -Force
-    [IO.File]::WriteAllText($recPath, ($rec | ConvertTo-Json -Depth 8), $utf8)
+    Set-LtxTex $s 80
+    W "$r\$mlRel" (((ML $s) -replace "^-$([regex]::Escape($texMod))$", "+$texMod") -join "`r`n") + "`r`n"
     $c = Install $s
     Check ($c -eq 0) "upgrade exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ((Ltx $s) -match "(?m)^$texKey 80\s*$" -and (Ltx $s) -notmatch "(?m)^$texKey 0") "0 replaced by 80 once"
-    Check ((ML $s) -contains "+$texMod") "mod 7 ticked on upgrade"
-    Check ($script:lastOut -match 'Texture Residency is ON') "upgrade message says it is on"
+    Check ((ML $s) -contains "-$texMod" -and -not ((ML $s) -contains "+$texMod")) "mod 7 unticked on upgrade"
+    Check ((Ltx $s) -match "(?m)^$texKey 80\s*$") "the player's value is left alone (the engine ignores it)"
     $c = Uninstall $s
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-}
-
-$scenarios['S39_texres_player_opt_out_kept_on_rerun'] = {
-    $s = New-Scenario 'S39_texres_player_opt_out_kept_on_rerun'
-    Add-TexResMod $s
-    $r = $s.Root
-    $c = Install $s
-    Check ($c -eq 0) "first install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Set-LtxTex $s 0
-    W "$r\$mlRel" (((ML $s) -replace "^\+$([regex]::Escape($texMod))$", "-$texMod") -join "`r`n") + "`r`n"
-    $c = Install $s
-    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ((Ltx $s) -match "(?m)^$texKey 0\s*$") "player's 0 kept on re-run"
-    Check ((ML $s) -contains "-$texMod" -and -not ((ML $s) -contains "+$texMod")) "player's untick of mod 7 kept on re-run"
 }
 
 # --- Atmos, pack check, HAGS (v0.7.1 T2) -------------------------------------------
@@ -1543,6 +1523,100 @@ $scenarios['S62_zoomfix_broken_3dss'] = {
     Check ((ML $s) -contains "+$own") "the player's own zoom fix stays ticked (was unticked as a conflict before v0.7.4)"
     Check ((ML $s) -notcontains "+$zoomAddon") "and the add-on is not needed on top of it"
     $c = Uninstall $s
+}
+
+# --- Bodycam GAMMA Patch 2.1.1 options + RE:DONE South chair fix (v0.7.7) --------------
+# Each patch option add-on is ticked only when GAMMA's mod (by folder name) is ticked. Oleh's footstep
+# option needs Oleh's own sound utils winning, not Dark Signal's. The chair fix only while the RE:DONE
+# South script MO2 uses is the broken v3.0 one.
+$optFdda = 'Add-on - Patch FDDA Redone'; $optArt = 'Add-on - Patch Artefacts Reinvention'; $optOleh = 'Add-on - Patch Oleh MovementSFX'
+$chairAddon = 'Add-on - REDONE South chair fix'
+$chairRel = 'gamedata\scripts\redone_add_objects_file_MAR.script'
+function Add-PatchOptZips ($s) {
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$optFdda.zip" @{ 'gamedata\scripts\lam2.script' = 'patched lam2' }
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$optArt.zip" @{ 'gamedata\scripts\perk_based_artefacts.script' = 'patched pba' }
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$optOleh.zip" @{ 'gamedata\scripts\footstep_sounds.script' = 'patched steps' }
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$chairAddon.zip" @{ $chairRel = 'fixed chair'; 'gamedata\scripts\marsh_school_chair_packet.script' = 'packet' }
+}
+
+$scenarios['S63_patch_options_by_mod_name'] = {
+    $s = New-Scenario 'S63_patch_options_by_mod_name'
+    Add-PatchOptZips $s
+    $r = $s.Root
+    # FDDA ticked; Demonized's Perk-Based Artefacts ships the same script name as Artefacts Reinvention
+    W "$r\GAMMA\mods\447- FDDA Redone - lizzardman\gamedata\scripts\lam2.script" 'fdda'
+    Add-ModLine $s '+447- FDDA Redone - lizzardman'
+    W "$r\GAMMA\mods\52- Perk-Based Artefacts - Demonized\gamedata\scripts\perk_based_artefacts.script" 'pba'
+    Add-ModLine $s '+52- Perk-Based Artefacts - Demonized'
+    W "$r\GAMMA\mods\G.A.M.M.A. Artefacts Reinvention\gamedata\scripts\perk_based_artefacts.script" 'reinvention'
+    Add-ModLine $s '-G.A.M.M.A. Artefacts Reinvention'
+    # Oleh ticked, but Dark Signal's oleh_sound_utils (no get_outfit_params) wins
+    W "$r\GAMMA\mods\Oleh's Extended MovementSFX\gamedata\scripts\oleh_sound_utils.script" 'function get_outfit_params() end'
+    W "$r\GAMMA\mods\xx-Dark Signal v5 - Shrike\gamedata\scripts\oleh_sound_utils.script" 'function other() end'
+    Add-ModLine $s "+Oleh's Extended MovementSFX"
+    Add-ModLine $s '+xx-Dark Signal v5 - Shrike'
+    # the player's own install of the patch (FOMOD name) must not count, and is unticked as a conflict
+    W "$r\GAMMA\mods\Bodycam GAMMA Patch\gamedata\scripts\perk_based_artefacts.script" 'their patch'
+    Add-ModLine $s '+Bodycam GAMMA Patch'
+    $pre = Snap $r
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $ml = ML $s
+    Check ($ml -contains "+$optFdda") "FDDA option ticked"
+    Check ($ml -notcontains "+$optArt") "Artefacts option not ticked (Reinvention is off; same file name in Demonized's mod)"
+    Check ($ml -notcontains "+$optOleh") "Oleh option not ticked while Dark Signal's sound utils win"
+    Check ($script:lastOut -match 'replaces Oleh') "says why Oleh's option was skipped"
+    Check ($ml -contains '-Bodycam GAMMA Patch') "player's own patch install unticked"
+    Check ($ml -notcontains "+$chairAddon") "chair fix not ticked without RE:DONE South"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Assert-BackToOriginal $pre $r "tree back to original after uninstall"
+}
+
+$scenarios['S64_chair_fix_only_on_broken_redone'] = {
+    $s = New-Scenario 'S64_chair_fix_only_on_broken_redone'
+    Add-PatchOptZips $s
+    $r = $s.Root
+    $redone = 'xx-REDone Collection Vol.1 South v3.0 - eAkman'
+    W "$r\GAMMA\mods\$redone\$chairRel" "local data = utils_stpk.get_physic_data(se_obj)`r`nutils_stpk.set_physic_data(data, se_obj)`r`n"
+    Add-ModLine $s "+$redone"
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$chairAddon") "chair fix ticked on RE:DONE South v3.0"
+    $ml = ML $s
+    Check ([array]::IndexOf($ml, "+$chairAddon") -lt [array]::IndexOf($ml, "+$redone")) "chair fix above RE:DONE South in priority"
+    # a RE:DONE update that no longer rewrites the record: the add-on is dropped again
+    W "$r\GAMMA\mods\$redone\$chairRel" "-- fixed upstream`r`n"
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -notcontains "+$chairAddon") "chair fix unticked once RE:DONE no longer has the broken script"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+}
+
+# --- 3DSS 5.02 helpers (v0.7.7) ----------------------------------------------------
+# Pack mod 1 (patch 2.1.1) needs 3DSS 5.03+. On 5.02 (no z_3dss_shared.script) the helpers add-on is ticked.
+$tdssHelp = 'Add-on - 3DSS 5.02 helpers'
+$scenarios['S65_3dss502_helpers'] = {
+    $s = New-Scenario 'S65_3dss502_helpers'
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$tdssHelp.zip" @{ 'gamedata\scripts\z_3dss_shared.script' = 'helpers' }
+    $r = $s.Root
+    $tdss = "$r\GAMMA\mods\410- 3DSS for GAMMA"
+    W "$tdss\gamedata\scripts\z_3d_scopes.script" '-- 3dss 5.02'
+    # the player's own patch install holds the helper; it must not count (it is unticked as a conflict)
+    W "$r\GAMMA\mods\Bodycam GAMMA Patch\gamedata\scripts\z_3dss_shared.script" 'their copy'
+    Add-ModLine $s '+Bodycam GAMMA Patch'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$tdssHelp") "3DSS 5.02: helpers ticked"
+    # GAMMA update to 3DSS 5.03+: dropped again
+    W "$tdss\gamedata\scripts\z_3dss_shared.script" '-- 3dss 5.05'
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -notcontains "+$tdssHelp") "3DSS 5.03+: helpers unticked"
+    Check ($script:lastOut -match '3DSS 5.02 helpers \(your 3DSS is 5.03 or newer\)') "says why"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
 }
 
 # --- run ---------------------------------------------------------------------

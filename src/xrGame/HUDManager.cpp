@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "HUDManager.h"
+#include "../xrCore/perf_slow_event.h"
 #include "hudtarget.h"
 #include "actor.h"
 #include "../xrEngine/igame_level.h"
@@ -140,6 +141,7 @@ void CHUDManager::OnFrame()
 
     if (!mt_ui)
     {
+        PERF_SCOPE("hud_ui", "pUIGame->OnFrame");
         if (pUIGame)
         {
             PROF_EVENT("UIGame::OnFrame", PROF_CAT(UI));
@@ -147,8 +149,15 @@ void CHUDManager::OnFrame()
         }
     }
 
-	PP.CameraPick();
-	g_player_hud->OnFrame();
+	{
+		PERF_SCOPE("hud_pick", "CameraPick");
+		PP.CameraPick();
+	}
+	{
+		PERF_SCOPE("hud_player_hud", "g_player_hud->OnFrame");
+		g_player_hud->OnFrame();
+	}
+	PERF_SCOPE("hud_pick", "DoPick");
 	DoPick(PP);
 }
 

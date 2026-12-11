@@ -3,12 +3,14 @@
 
 #include "SoundRender_CoreA.h"
 #include "SoundRender_TargetA.h"
+#include "steam_audio.h"
 #include "SoundRender_Environment.h"
 
 #include "xrEngine/pure.h"
 #include "xrEngine/XR_IOConsole.h"
 
 #include <AL/efx.h>
+#include <AL/alext.h>
 
 BOOL reverb_overwrite = FALSE;
 
@@ -365,8 +367,9 @@ void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 		return;
 	}
 
+	std::lock_guard<std::recursive_mutex> render(render_mutex); // targets and OpenAL are the render's
 	bReady = false;
-	pause_emitters(true);
+	SteamAudio::Shutdown(); // Steam Audio stops whole for the switch and starts again on the next update (steam_audio.cpp)
 
 	for (u32 it = 0; it < s_targets.size(); it++)
 	{
@@ -396,7 +399,6 @@ void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 	LoadEffect();
 
 	restart_emitters();
-	pause_emitters(false);
 	bReady = true;
 
 	Msg("SOUND: Switched to device: %s", deviceDesc.name);
@@ -554,8 +556,26 @@ void CSoundRender_CoreA::set_master_volume(float f)
 	}
 }
 
+bool CSoundRender_CoreA::get_output_loudness(float& momentary, float& short_term, float& peak)
+{
+	if (!bPresent || !pDevice)
+		return false;
+	// Device independent: alcGetProcAddress reads the static ALC function table.
+	static const auto get_loudness = FUNCTION_CAST(LPALCGETOUTPUTLOUDNESSDMN,
+		alcGetProcAddress(nullptr, "alcGetOutputLoudnessDMN"));
+	ALCfloat values[3];
+	if (!get_loudness || get_loudness(pDevice, values) != ALC_TRUE)
+		return false;
+	momentary = values[0];
+	short_term = values[1];
+	peak = values[2];
+	return true;
+}
+
 void CSoundRender_CoreA::_clear()
 {
+	stop_audio_thread(); // before the targets, the emitters and OpenAL go
+	SteamAudio::Shutdown(); // Steam Audio threads, before the OpenAL context goes (steam_audio.cpp)
 	inherited::_clear();
 	// remove targets
 	CSoundRender_Target* T = nullptr;
@@ -585,6 +605,8 @@ void CSoundRender_CoreA::update_listener(const Fvector& P, const Fvector& D, con
 	inherited::update_listener(P, D, N, dt);
 
 	Listener.curVelocity.sub(P, Listener.position);
+	// The first update can have a zero timer delta.
+	dt = _valid(dt) && dt > 0.f ? dt : EPS_S;
 
 	const float smoothing = soundSmoothingParams::getTimeDeltaSmoothing();
 	const float velocity_scale = dt > EPS_S ? soundSmoothingParams::power / dt : 0.f;
@@ -610,4 +632,5 @@ void CSoundRender_CoreA::update_listener(const Fvector& P, const Fvector& D, con
 	A_CHK(alListener3f (AL_POSITION,Listener.position.x,Listener.position.y,-Listener.position.z));
 	A_CHK(alListener3f (AL_VELOCITY, Listener.prevVelocity.x, Listener.prevVelocity.y, -Listener.prevVelocity.z));
 	A_CHK(alListenerfv (AL_ORIENTATION,&Listener.orientation[0].x));
+	SteamAudio::OnFrame(P, D, N, Listener.prevVelocity); // Steam Audio listener, with the velocity OpenAL gets (steam_audio.cpp)
 }

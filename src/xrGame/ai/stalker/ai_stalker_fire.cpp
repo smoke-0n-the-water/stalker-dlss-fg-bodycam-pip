@@ -54,6 +54,7 @@
 #include "../../trajectories.h"
 #include "script_hit.h"
 #include "../../xrServerEntities/script_engine.h"
+#include "../../bodycam_npc_handling.h"
 
 using namespace StalkerSpace;
 
@@ -148,6 +149,9 @@ float CAI_Stalker::GetWeaponAccuracy() const
 			base *= (m_disp_run_stand * g_dispersion_factor + g_dispersion_base); // fallback to worst aim if state could not determined, this should never happen (tm)
 	}
 
+	if (Bodycam::NpcHandlingActive()) // Bodycam NPC handling: movement-linked spread
+		base = Bodycam::NpcAccuracy(*this, base);
+
 	if (const auto* func = stalker_weapon_accuracy_callback())
 	{
 		base = (*func)(lua_game_object(), W ? W->lua_game_object() : nullptr, base, movement().body_state(), movement().movement_type());
@@ -158,6 +162,8 @@ float CAI_Stalker::GetWeaponAccuracy() const
 
 void CAI_Stalker::g_fireParams(const CHudItem* pHudItem, Fvector& P, Fvector& D)
 {
+	// Bodycam NPC handling: only a weapon asking for its shot (pHudItem) gets the NPC rules' aim offset; the AI's own
+	// line-of-fire check (update_can_kill_info) and scripts pass no item and see the engine's aim.
 	//.	VERIFY				(inventory().ActiveItem());
 	if (!inventory().ActiveItem())
 	{
@@ -221,6 +227,8 @@ void CAI_Stalker::g_fireParams(const CHudItem* pHudItem, Fvector& P, Fvector& D)
 			{
 				P = eye_matrix.c;
 				D = eye_matrix.k;
+				if (pHudItem && Bodycam::NpcHandlingActive()) // Bodycam NPC handling: the shot follows the NPC rules' aim
+					Bodycam::NpcAimDirection(*this, D);
 				if (weapon_shot_effector().IsActive())
 					D = weapon_shot_effector_direction(D);
 				VERIFY(!fis_zero(D.square_magnitude()));
@@ -228,6 +236,8 @@ void CAI_Stalker::g_fireParams(const CHudItem* pHudItem, Fvector& P, Fvector& D)
 			else
 			{
 				D.setHP(-movement().m_head.current.yaw, -movement().m_head.current.pitch);
+				if (pHudItem && Bodycam::NpcHandlingActive()) // Bodycam NPC handling: the shot follows the NPC rules' aim
+					Bodycam::NpcAimDirection(*this, D);
 				if (weapon_shot_effector().IsActive())
 					D = weapon_shot_effector_direction(D);
 				Center(P);
@@ -245,6 +255,8 @@ void CAI_Stalker::g_fireParams(const CHudItem* pHudItem, Fvector& P, Fvector& D)
 		{
 			P = eye_matrix.c;
 			D = eye_matrix.k;
+			if (pHudItem && Bodycam::NpcHandlingActive()) // Bodycam NPC handling: the shot follows the NPC rules' aim
+				Bodycam::NpcAimDirection(*this, D);
 			if (weapon_shot_effector().IsActive())
 				D = weapon_shot_effector_direction(D);
 
@@ -279,6 +291,9 @@ void CAI_Stalker::g_WeaponBones(int& L, int& R1, int& R2)
 
 void CAI_Stalker::Hit(SHit* pHDS)
 {
+	if (Bodycam::NpcProbeEnabled())
+		Bodycam::NpcProbeHit(*this, *pHDS);
+
 	//хит может меняться в зависимости от ранга (новички получают больше хита, чем ветераны)
 	SHit HDS = *pHDS;
 	HDS.add_wound = true;
@@ -1000,8 +1015,12 @@ bool CAI_Stalker::fire_make_sense()
 // shot effector stuff
 void CAI_Stalker::on_weapon_shot_start(CWeapon* weapon)
 {
-	weapon_shot_effector().SetRndSeed(m_weapon_shot_random_seed);
-	weapon_shot_effector().Shot(weapon);
+	// Bodycam NPC handling: its recoil takes the shot instead of the shot effector, so it is not kicked twice.
+	if (!Bodycam::NpcHandlingActive() || !Bodycam::NpcShot(*this, *weapon))
+	{
+		weapon_shot_effector().SetRndSeed(m_weapon_shot_random_seed);
+		weapon_shot_effector().Shot(weapon);
+	}
 
 	{
 		::luabind::functor<void> funct;

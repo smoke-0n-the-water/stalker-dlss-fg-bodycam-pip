@@ -47,6 +47,7 @@ public:
 	virtual void stop();
 	virtual void update();
 	virtual void fill_parameters();
+	void update_pitch();
 	void source_changed();
 };
 #endif

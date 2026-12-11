@@ -1,5 +1,5 @@
 # ===========================================================================
-#  1-click installer: GAMMA v0.7.6-dev (DX12 + frame gen + bodycam + PiP
+#  1-click installer: GAMMA v0.7.7-dev (DX12 + frame gen + bodycam + PiP
 #  scopes + DLSS/FSR)
 #
 #  PLAIN TEXT SCRIPT. Read it in Notepad first if you like. It:
@@ -49,7 +49,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $pack = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module "$pack\SlopRay.psm1" -Force -DisableNameChecking
-$PackVersion = 'v0.7.6-dev'
+$PackVersion = 'v0.7.7-dev'
 $OptiDefault = '0.1.35'      # the F5 version in STEP 6 itself; others are "STEP 6\F5 <version>"
 $fail = 0
 $todo = New-Object System.Collections.Generic.List[string]
@@ -443,12 +443,12 @@ function Install-GlossyAddon ($name) {
 # --- 6. unpack mods ------------------------------------------------------
 # modlist edits collected below: tick = force "+", drop = remove line (true) or untick (false)
 $tickNames = @{}; $dropNames = @{}
-# Texture Residency is ON by default again from v0.7.3 (off in v0.7.1-v0.7.2). The engine runs it only
-# while pack mod 7 (menu + class rules) is ticked, so unticking mod 7 in MO2 turns it off. Once per
-# install (the record remembers it) mod 7 is ticked and the master switch goes to 80; after that a
-# re-run keeps whatever the player chose.
+# v0.7.7: Texture Streaming replaced Texture Residency. Pack mod 7 is still shipped (its MCM page and
+# cvars load without errors) but installed UNTICKED: the engine no longer reads its settings. The
+# installer no longer writes r__tex_res_budget_target. Texture detail is Video > Basic > Texture
+# streaming budget.
 $texPattern = '7 - Tex Residency Classes*'
-$texResMigrate = -not ($sr.Record -and $sr.Record.texResOn)
+$texResMigrate = $false
 Head "MO2 mods to unpack"
 $installed = New-Object System.Collections.Generic.List[string]
 $modPlan = New-Object System.Collections.Generic.List[object]
@@ -521,7 +521,36 @@ else {
             $todo.Add($oddMsg)
         }
     }
-    $addons = [ordered]@{
+    # Bodycam GAMMA Patch 2.1.1 options (v0.7.7): the patch's FOMOD says "tick every mod you have enabled":
+    # each option is that mod's file patched for the Bodycam engine, and installing it without the mod brings
+    # that mod's script back. Found by GAMMA's mod folder name, not by file: several share a file name with
+    # unrelated mods (actor_effects, perk_based_artefacts, vks_custom, depth_of_field). Lowest priority of the
+    # add-ons, so the Better Beef's NVGs add-on still beats the SSS 23 one (depth_of_field.ps).
+    $patchOpts = [ordered]@{
+        "Add-on - Patch FDDA Redone"         = @('*FDDA Redone*')
+        "Add-on - Patch Beef's NVG"          = @("*Beef*NVG*")
+        "Add-on - Patch Weapon Inertia"      = @('*Weapon Inertia Expanded*')
+        "Add-on - Patch Camera Reanimation"  = @('*Camera Reanimation*')
+        "Add-on - Patch Lower Weapon Sprint" = @('*Lower*Sprint*', '410- 3DSS for GAMMA*')
+        "Add-on - Patch SVU Reanimation"     = @('*SVU Reanimation*')
+        "Add-on - Patch VSSK Reanimation"    = @('*VSSK Reanimation*', '*Winchester 1892*')
+        "Add-on - Patch 3D PDA Animations"   = @('*3D PDA and Headlamp*')
+        "Add-on - Patch Artefacts Reinvention" = @('*Artefacts Reinvention*')
+        "Add-on - Patch Guards Spawner"      = @('*Guards Spawner*')
+        "Add-on - Patch Tactical Compass"    = @('*Tactical Compass*')
+        "Add-on - Patch Oleh MovementSFX"    = @("*Oleh*MovementSFX*")
+        "Add-on - Patch Audio Expansion"     = @('*Audio Expansion*')
+        "Add-on - Patch Boomsticks"          = @('*Boomsticks*Sharpsticks*')
+        "Add-on - Patch SSS 23"              = @('*Screen Space Shaders 23*')
+        "Add-on - Patch Doom Inspect"        = @('*Doom-like weapon inspection*')
+        "Add-on - Patch Fast Pistol Swap"    = @('*Fast Pistol Swap*')
+    }
+    # Oleh's footstep script calls oleh_sound_utils.get_outfit_params; Dark Signal Amplified Footsteps
+    # (v5) replaces oleh_sound_utils without it, so with Dark Signal winning the option crashes on a step.
+    $olehUtils = 'gamedata\scripts\oleh_sound_utils.script'
+    $olehWinner = Get-WinningMod $olehUtils
+    $olehOk = -not $olehWinner -or (Select-String -LiteralPath "$modsDir\$olehWinner\$olehUtils" -Pattern 'get_outfit_params' -SimpleMatch -Quiet)
+    $addonsRest = [ordered]@{
         # SSS 23 ssfx_il/ssfx_sss_ext + grass fallback + DLSS history fix. ONLY without RC7:
         # RC7 ships its own for every IL/SSR option ("IL Atmospherics", "SSR - Atmospherics"),
         # and an SSS copy on top of them = shader compile error (X3017)
@@ -535,7 +564,29 @@ else {
         "Add-on - Glossy Puddles Overhaul users" = "*Glossy Puddles Overhaul*"
         "Add-on - Viper 2 flip crash fix"        = "*Viper2*SuperCustom*"
         "Add-on - 3DSS zoom fix"                 = $null
+        # Bling's Marsh School Chair Physics Fix (v0.7.7): RE:DONE South v3.0's two Great Swamps chair scripts
+        # rewrote the chairs' physics record too short (NaN positions, 1-2 FPS at the Clear Sky base). Only
+        # while the copy MO2 uses is that broken v3.0 script; must beat RE:DONE South (add-ons sit above it).
+        "Add-on - REDONE South chair fix"        = $null
+        # pack mod 1 (Bodycam GAMMA Patch 2.1.1) needs 3DSS 5.03+: its scripts call z_3dss_shared and 3DSS's
+        # bus functions, its shaders include s3ds_exposure.h. On 3DSS 5.02 (what v0.7.6 told players to use)
+        # the game crashes at start without these 3DSS 5.05 files + the no-bus shim.
+        "Add-on - 3DSS 5.02 helpers"             = $null
     }
+    $addons = [ordered]@{}
+    foreach ($k in $patchOpts.Keys) { $addons[$k] = $null }
+    foreach ($k in $addonsRest.Keys) { $addons[$k] = $addonsRest[$k] }
+    # 3DSS mod by GAMMA's folder name (the player's own patch install may also hold z_3dss_shared)
+    $tdssOld = @()
+    if ($modlist) {
+        $tdssOld = @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } |
+            Where-Object { $_ -like '*3DSS for GAMMA*' -and -not (Is-PackMod $_) -and
+                (Test-Path -LiteralPath "$modsDir\$_\gamedata\scripts\z_3d_scopes.script") -and
+                -not (Test-Path -LiteralPath "$modsDir\$_\gamedata\scripts\z_3dss_shared.script") })
+    }
+    $chairRel = 'gamedata\scripts\redone_add_objects_file_MAR.script'
+    $chairWinner = Get-WinningMod $chairRel
+    $chairBroken = [bool]($chairWinner -and (Select-String -LiteralPath "$modsDir\$chairWinner\$chairRel" -Pattern 'utils_stpk.set_physic_data' -SimpleMatch -Quiet))
     # GAMMA's 3DSS 4.x ships zzz_mspizza_Godis_ZoomCalc.script with a C-style /* */ comment: Lua cannot
     # parse it ("Failed to load script") and the scope zoom control never runs. The add-on is the repaired
     # file (plus alt sights left alone, else zoom 0 blacked out the main scope). Only on 3DSS 4.x while the
@@ -562,6 +613,12 @@ else {
         if ($k -eq "Add-on - Silencer Overheat RC8.1+ users") { $use = $rc82 -and $silencer }
         if ($k -eq "Add-on - Wearable Devices RC8.1+ users") { $use = $rc82 -and $wearable }
         if ($k -eq "Add-on - 3DSS zoom fix") { $use = $zoomBroken }
+        if ($k -eq "Add-on - REDONE South chair fix") { $use = $chairBroken }
+        if ($k -eq "Add-on - 3DSS 5.02 helpers") { $use = $tdssOld.Count -gt 0 }
+        if ($patchOpts.Contains($k)) {
+            $use = [bool]($patchOpts[$k] | Where-Object { Is-Enabled $_ } | Select-Object -First 1)
+            if ($use -and $k -eq "Add-on - Patch Oleh MovementSFX" -and -not $olehOk) { $use = $false }
+        }
         # Better Beef's (not plain Beef's): its nightvision_gen_1.ps needs NVGParams from its
         # night_vision.h; without this add-on mod 3/4 win that header = shader FATAL
         if (-not $use -and $k -eq "Add-on - Better Beef's NVGs users") { $use = Is-EnabledByFileText 'gamedata\shaders\r3\nightvision_gen_1.ps' 'NVGParams' }
@@ -573,6 +630,9 @@ else {
                    elseif ($k -like '*Wearable Devices*' -and $wearable) { '(only for Atmospherics RC8.1 / RC8.2)' }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix' -and $tdss5) { '(3DSS 5.x does not use it)' }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix') { '(your 3DSS zoom script is not broken)' }
+                   elseif ($k -eq 'Add-on - REDONE South chair fix' -and $chairWinner) { '(your RE:DONE South chair script is already fixed)' }
+                   elseif ($k -eq 'Add-on - 3DSS 5.02 helpers') { '(your 3DSS is 5.03 or newer)' }
+                   elseif ($k -eq 'Add-on - Patch Oleh MovementSFX' -and -not $olehOk) { "('$olehWinner' replaces Oleh's sound utils; the patched footsteps need Oleh's own)" }
                    else { "(you don't use that mod)" }
             Say "  skipped $k $why"
             # from an earlier run, for a mod no longer used (e.g. back to stock Atmos): untick
@@ -779,6 +839,8 @@ $conflicts = @(
     'Bodycam Scope Effects Guard - *',   # old list-based guard; mod 6 replaces it (both drive scope_effects_enable)
     '3 - DLSS-FSR3 Compat Patch (m1RAGE5)', '5 - DX12 Frame Gen menu',
     'Bodycam-GAMMA-Patch*', 'Bodycam-Grass-Optimisation*',
+    'Bodycam GAMMA Patch*',                                 # the player's own MO2/FOMOD install of the patch (pack mod 1 = 2.1.1)
+    'Marsh School Chair Physics Fix*',                      # Bling's fix installed by hand; the pack add-on is the same files
     '3 - DLSS-FSR3 Compat Patch remerged (*',               # v0.5.0/v0.5.1 mod 3 (0.71); current one is skipped above
     'Add-on - Glossy Puddles Overhaul users (*',            # manual Glossy zips; the installer builds its own
     'Add-on - Glossy (*',                                   # the same zips, short names from v0.7.1 (path length)
@@ -811,7 +873,7 @@ function Build-Modlist {
     $was = Get-ModlistState $lines
     for ($i = $installed.Count - 1; $i -ge 0; $i--) {
         $n = $installed[$i]; $mark = '+'
-        if ($n -like $texPattern) { $mark = $(if ($texResMigrate -or $was[$n] -ne '-') { '+' } else { '-' }) }
+        if ($n -like $texPattern) { $mark = '-' }
         $top += "$mark$n"
     }
     return , (@($head) + $top + $rest)
@@ -1241,6 +1303,6 @@ Say "  $k. NVIDIA App: Smooth Motion OFF for Anomaly (else DX12 crashes)."; $k++
 Say "  $k. MO2 dropdown: pick 'Anomaly (DX12 + Frame Gen)' > Run."
 Say "     First launch rebuilds shaders, looks frozen a few minutes. Wait."
 Say ""
-Say "  Texture Residency is on (mod '7 - Tex Residency Classes'). To turn it off: untick that mod in MO2."
+Say "  Texture detail: Settings > Video > Basic > Texture streaming budget (Auto by default)."
 Say ""
 Pause-End $(if ($fail -gt 0) { 1 } else { 0 })

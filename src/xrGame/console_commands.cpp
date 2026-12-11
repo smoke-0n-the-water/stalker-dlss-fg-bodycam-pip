@@ -87,6 +87,7 @@ extern float psCAM_ATTACHED_FOV;
 extern float psSqueezeVelocity;
 extern float g_step_sound_distance;
 extern float g_step_particle_distance;
+namespace SteamAudio { void RegisterConsoleCommands(); } // steam_audio_console.cpp
 
 // Lua
 extern int psLUA_GCSTEP;
@@ -220,6 +221,7 @@ extern float legs_spine_offset_y;
 extern BOOL legs_in_demo_record;
 extern BOOL legs_in_low_crouch;
 extern BOOL legs_attach_to_camera;
+extern BOOL g_item_spawn_placement;
 extern BOOL legs_render_attachments_shadow;
 extern BOOL legs_shadow_item_pose;
 
@@ -2708,7 +2710,7 @@ public:
             return;
 
         collide::rq_result l_rq;
-        if (Level().ObjectSpace.RayPick(Device.vCameraPosition, Device.vCameraDirection, 1000.f, collide::rqtBoth, l_rq, Level().CurrentControlEntity()))
+        if (Level().ObjectSpace.RayPick(Device.frame_camera.position, Device.frame_camera.direction, 1000.f, collide::rqtBoth, l_rq, Level().CurrentControlEntity()))
         {
             int count = 1;
             string256 string;
@@ -2723,7 +2725,7 @@ public:
                 pos.identity();
                 pos.k.set(Level().CurrentControlEntity()->XFORM().k);
                 Fvector::generate_orthonormal_basis_normalized(pos.k, pos.j, pos.i);
-                pos.c.set(Fvector(Device.vCameraPosition).add(Fvector(Device.vCameraDirection).mul(l_rq.range)));
+                pos.c.set(Fvector(Device.frame_camera.position).add(Fvector(Device.frame_camera.direction).mul(l_rq.range)));
                 pParticle->UpdateParent(pos, zero_vel);
                 GamePersistent().ps_needtoplay.push_back(pParticle);
             }
@@ -2739,6 +2741,7 @@ public:
 
 void CCC_RegisterCommands()
 {
+	SteamAudio::RegisterConsoleCommands(); // Steam Audio settings (steam_audio_console.cpp)
 	//Not needed for a singleplayer-only mod
 	//g_OptConCom.Init();
 
@@ -3005,6 +3008,7 @@ void CCC_RegisterCommands()
     CMD4(CCC_Integer, "g_legs_in_demo_record", &legs_in_demo_record, 0, 1);
     CMD4(CCC_Integer, "g_legs_in_low_crouch", &legs_in_low_crouch, 0, 1);
     CMD4(CCC_Integer, "g_legs_attach_to_camera", &legs_attach_to_camera, 0, 1);
+    CMD4(CCC_Integer, "g_item_spawn_placement", &g_item_spawn_placement, 0, 1);
     CMD4(CCC_Integer, "g_legs_render_attachments_shadow", &legs_render_attachments_shadow, 0, 1);
     CMD4(CCC_Integer, "g_legs_shadow_item_pose", &legs_shadow_item_pose, 0, 1); // shadow gun stays in the shadow hands
 

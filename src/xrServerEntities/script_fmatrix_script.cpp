@@ -11,6 +11,30 @@
 
 using namespace luabind;
 
+// Scripts convert with the frame's main camera (CRenderDevice::frame_camera), not the viewport being drawn.
+static Fmatrix& hud_to_world(Fmatrix& m)
+{
+	const auto& c = Device.frame_camera;
+	return Device.hud_to_world(m, c.project_hud, c.view, c.inv_view, c.inv_project);
+}
+
+static Fmatrix& custom_to_world(Fmatrix& m, Fmatrix& project)
+{
+	const auto& c = Device.frame_camera;
+	return Device.hud_to_world(m, project, c.view, c.inv_view, c.inv_project);
+}
+
+static Fmatrix& cam_to_world(Fmatrix& m)
+{
+	return custom_to_world(m, Device.frame_camera.project_cam);
+}
+
+static Fmatrix& world_to_hud(Fmatrix& m)
+{
+	const auto& c = Device.frame_camera;
+	return Device.world_to_hud(m, c.project_hud, c.view, c.inv_view, c.inv_project);
+}
+
 Fvector get_matrix_hpb(Fmatrix* self)
 {
 	Fvector temp;
@@ -94,10 +118,10 @@ void CScriptFmatrix::script_register(lua_State* L)
 			.def("mirrorZ_over", &Fmatrix::mirrorZ_over, return_reference_to<1>())
 			.def("mirrorZ_add", &Fmatrix::mirrorZ_add, return_reference_to<1>())
 			.def("getHPB", &get_matrix_hpb)
-			.def("hud_to_world", &Fmatrix::hud_to_world, return_reference_to<1>())
-			.def("cam_to_world", &Fmatrix::cam_to_world, return_reference_to<1>())
-			.def("world_to_hud", &Fmatrix::world_to_hud, return_reference_to<1>())
-			.def("custom_to_world", &Fmatrix::custom_to_world, return_reference_to<1>()),
+			.def("hud_to_world", &hud_to_world, return_reference_to<1>())
+			.def("cam_to_world", &cam_to_world, return_reference_to<1>())
+			.def("world_to_hud", &world_to_hud, return_reference_to<1>())
+			.def("custom_to_world", &custom_to_world, return_reference_to<1>()),
 
 			class_<Fquaternion>("quaternion")
 			.def(constructor<>())

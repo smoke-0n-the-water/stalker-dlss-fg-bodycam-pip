@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "light.h"
+#include "xrRender_console.h"
 
 #include "QueryHelper.h"
 #include "../../xrEngine/IGame_Level.h"
@@ -164,6 +165,7 @@ void light::set_hud_mode(bool b)
 
 void light::set_active(bool a)
 {
+	RDEVICE.WaitSceneRendered(); // GameThread changes this only outside the scene render
 	if (a)
 	{
 		if (flags.bActive)
@@ -546,7 +548,8 @@ void light::optimize_smap_size()
 	// factors
 	float	factor0				= powf	(ssa, 0.5f);		// ssa is quadratic
 	//float	factor1				= powf	(intensity, 0.0625f);		// less perceptually important?
-	float	factor2				= powf	(duel_dot, 0.25f);		// difficult to fast-change this -> visible
+	// with the static shadow cache the size must not follow the view direction: turning would redraw every cached map
+	float	factor2				= light_shadow_cache_active() ? 1.f : powf	(duel_dot, 0.25f);		// difficult to fast-change this -> visible
 	float	factor3				= powf	(sizefactor, 0.25f);		// this shouldn't make much difference
 	float	factor4				= powf	(widefactor, 0.5f);		// make it linear ???
 	float	factor				= ps_r2_ls_squality * factor0 /** factor1*/ * factor2 * factor3 * factor4;
@@ -555,6 +558,26 @@ void light::optimize_smap_size()
 	u32 _size					= iFloor( factor * SMAP_adapt_optimal );
 	if (_size<SMAP_adapt_min)	_size	= SMAP_adapt_min;
 	if (_size>SMAP_adapt_max)	_size	= SMAP_adapt_max;
+	if (light_shadow_cache_active())
+	{
+		// Static shadow cache: three sizes, kept until the wanted size is 15% past them, so the
+		// atlas layout (and the cache) survives walking and turning.
+		const u32 steps[3] = { SMAP_adapt_min, (SMAP_adapt_min + SMAP_adapt_max) / 2, SMAP_adapt_max };
+		u32 want = steps[0];
+		for (u32 s : steps)
+		{
+			if (_size * 100 >= s * 85)
+				want = s;
+		}
+		bool keep = false;
+		for (u32 s : steps)
+		{
+			if (u32(_cached_size) == s && _size * 100 >= s * 85 && _size * 100 <= s * 115)
+				keep = true;
+		}
+		X.S.size = keep ? u32(_cached_size) : want;
+		return;
+	}
 	int _epsilon				= iCeil	(float(_size)*0.01f);
 	int _diff					= _abs	(int(_size)-int(_cached_size));
 	X.S.size					= (_diff>=_epsilon)?_size:_cached_size;

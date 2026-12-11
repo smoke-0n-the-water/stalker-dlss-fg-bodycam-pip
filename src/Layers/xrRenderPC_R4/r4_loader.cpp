@@ -324,6 +324,7 @@ void tree_ib_reorder(u32 ib_id, u16* data, u32 ib_count, u32& cursor)
 
 void CRender::level_Load(IReader* fs)
 {
+    dxRenderDeviceRender::Instance().Resources->ValidateTransitionTextures();
 	R_ASSERT(0!=g_pGameLevel);
 	R_ASSERT(!b_loaded);
 
@@ -431,7 +432,8 @@ void CRender::level_Load(IReader* fs)
 	// shaders used in earlier sessions, from the cache, before the first frame (see shader_prewarm)
 	shader_prewarm();
 
-	// End
+	// End: the scope shaders the warm-up still compiles finish behind the loading screen, not in play, and go to the cache
+	shader_warmup_finish();
 	pApp->LoadEnd();
 
 	// signal loaded
@@ -615,12 +617,17 @@ void CRender::shader_prewarm_release()
 
 void CRender::level_Unload()
 {
+#ifdef USE_DX11
+    texture_stream::drain(); // Render-thread boundary, before resources or VFS aliases change.
+#endif
 	if (0 == g_pGameLevel) return;
 	if (!b_loaded) return;
 
 	shader_warmup_stop();
 	shader_prewarm_release();
 	scope_vslr_destroy(); // scope reflections hold this level's sectors and captured scene
+	extern void light_shadow_cache_release();
+	light_shadow_cache_release(); // cached shadow maps of this level's lights (lights_render.cpp)
 	GMBase.clear();
 	GMRainWet.clear();
 	for (sun::cascade& cascade : m_sun_cascades)
@@ -681,6 +688,7 @@ void CRender::level_Unload()
 
 	//*** Shaders
 	Shaders.clear_and_free();
+	dxRenderDeviceRender::Instance().Resources->ReleasePinnedShaders();
 
 	const bool clearResources = psDeviceFlags2.test(rsClearAllResources);
 	if (psDeviceFlags2.test(rsClearModels) || clearResources)

@@ -154,9 +154,11 @@ void newGetZoomDelta(const float scope_factor, float& delta, const float min_zoo
 	delta = pow(scope_factor / min_zoom_factor, 1.0f / steps);
 }
 
-void GetZoomData(const float scope_factor, const float zoom_step_count, float min_zoom_setting, float& delta, float& min_zoom_factor)
+void GetZoomData(const float scope_factor, const float zoom_step_count, float min_zoom_setting, float& delta, float& min_zoom_factor,
+	float reference_fov = 0.f)
 {
-	float def_fov = float(g_fov);
+	// Weapon optics supply a fixed reference; binocular callers retain their existing camera behavior.
+	const float def_fov = reference_fov > 0.f ? reference_fov : float(g_fov);
 	float min_zoom_k = 0.3f;
 	float delta_factor_total = def_fov - scope_factor;
 	VERIFY(delta_factor_total > 0);

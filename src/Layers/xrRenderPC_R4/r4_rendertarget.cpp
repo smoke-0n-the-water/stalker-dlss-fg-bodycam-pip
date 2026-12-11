@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "svp_eye_adaptation.h"
 #include "scope_vslr_renderer.h"
 #include "../xrRender/resourcemanager.h"
 #include "blender_light_occq.h"
@@ -646,78 +647,15 @@ void generate_jitter(DWORD* dest, u32 elem_count)
 		*dest = color_rgba(samples[2 * it].x, samples[2 * it].y, samples[2 * it + 1].y, samples[2 * it + 1].x);
 }
 
-#if USE_DX11
-void CRenderTarget::SetActive(bool force)
-{
-	const bool isMain = this == RImplementation.TargetMain;
-	if (isMain)
-	{
-		// main restores from the persistent swapchain RTV/DSV, not HW.pBaseRT, which SetActive
-		// clobbers per target so re-reading it would capture the SVP RT and freeze the screen
-		baseRT = HW.secret_pBaseRT;
-		baseZB = HW.secret_pBaseZB;
-	}
-	HW.pBaseRT = baseRT;
-	HW.pBaseZB = baseZB;
-
-	if (!force && RImplementation.Target == this)
-	{
-		for (auto& r : RenderTargetRemaps)
-			r.first->surface_set(r.second->pSurface);
-		return;
-	}
-
-	auto m = Device.matrices[isMain ? 0 : 1];
-	if (g_pGamePersistent)
-	{
-		g_pGamePersistent->m_pGShaderConstants->hud_params.w = !isMain;
-		Device.m_SecondViewport.m_render_pass_is_svp = !isMain;
-		RImplementation.SetMatrices(m.mView, m.mProject, m.mProjectHud);
-	}
-	RImplementation.Target = this;
-
-	RImplementation.ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
-
-	Device.dwWidth = Width;
-	Device.dwHeight = Height;
-	Device.fASPECT = (float)Height / (float)Width;
-	Device.fWidth_2 = Width >> 1;
-	Device.fHeight_2 = Height >> 1;
-
-	// the bind cache keys on STextureList/CTexture identity (R_Backend set_Textures), so the
-	// surface_set remap below is invisible to it, a full invalidate forces every RT/texture/
-	// matrix/constant to re-bind for this viewport (non-MT calls RCache.Invalidate here too)
-	RCache.Invalidate();
-
-	// point the stock-named textures at this viewport's RTs (restore for the main)
-	for (auto& r : RenderTargetRemaps)
-		r.first->surface_set(r.second->pSurface);
-
-	// Under an upscaler the main scene targets are render-sized while Width/Height stay at display
-	// size. A mid-frame switch back to the main target (after the SVP pass, the bodycam Reference
-	// Image, the stock PiP image) must restore the RENDER-size viewport: with the display-size one,
-	// every later full-screen pass draws into only the top-left part of the render-size targets and
-	// the upscaler shows that part magnified ("Corner Zoom", 2x at DLSS Performance). Outside the
-	// DLSS scene RenderScreenWidth() is Device.dwWidth (= Width, set above), so this is a no-op there.
-	if (isMain)
-		set_viewport_size(HW.pContext, (float)RenderScreenWidth(), (float)RenderScreenHeight());
-	else
-		set_viewport_size(HW.pContext, (float)Width, (float)Height);
-	RCache.set_RT(baseRT, 0);
-	RCache.set_RT(nullptr, 1);
-	RCache.set_RT(nullptr, 2);
-	RCache.set_RT(nullptr, 3);
-	RCache.set_ZB(baseZB);
-}
-#endif
-
 CRenderTarget::CRenderTarget()
 	: CRenderTarget(nullptr, Device.dwWidth, Device.dwHeight)
 {
 }
 
 CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
-	: Width(width), Height(height)
+	// PostWidth/PostHeight: V0.4's display-size names. Here the main target is display-sized and the
+	// scene stage is dlss::RenderWidth()/RenderHeight(), so the post extent is the target's own.
+	: Width(width), Height(height), PostWidth(width), PostHeight(height)
 {
 	// The FSR3/DLSS context belongs to the main target only. The SVP scope target is
 	// created/deleted mid-frame (first aim, size change), so re-initializing the upscaler
@@ -910,7 +848,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			rt_MSAADepth = createUnique(r2_RT_MSAAdepth, w, h, D3DFMT_D24S8, SampleCount);
 		}
 
-		rt_tempzb = createUnique("$user$temp_zb", w, h, D3DFMT_D24S8); // Redotix99: for 3D Shader Based Scopes
+		// Redotix99's 3D shader scope depth copy: main view only, created by its first copy (r4_R_render.cpp)
 
 		// select albedo & accum
 		if (RImplementation.o.mrtmixdepth)
@@ -954,7 +892,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			rt_Generic = createUnique(r2_RT_generic, w, h, D3DFMT_A8R8G8B8, 1);
 		}
 
-		rt_fakescope = createUnique(r2_RT_scopert, w, h, D3DFMT_A8R8G8B8, 1); //crookr fakescope
+		if (isMain) // the fakescope and night vision passes that read it never run in the scope pass
+			rt_fakescope = createUnique(r2_RT_scopert, w, h, D3DFMT_A8R8G8B8, 1); //crookr fakescope
 
 		//--DSR-- HeatVision_start
 		rt_Heat = createUnique(r2_RT_heat, w, h, D3DFMT_A8R8G8B8, SampleCount);
@@ -994,7 +933,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		}
 
 		// pip mipped svp color source, feeds the near-blur prefilter so each sparse ring area-averages
-		if (!isMain)
+		if (!isMain && rt_secondVP->pSurface)
 		{
 			D3D_TEXTURE2D_DESC md;
 			rt_secondVP->pSurface->GetDesc(&md);
@@ -1002,9 +941,14 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			md.BindFlags = D3D_BIND_SHADER_RESOURCE | D3D_BIND_RENDER_TARGET;
 			md.MiscFlags = D3D_RESOURCE_MISC_GENERATE_MIPS;
 			md.CPUAccessFlags = 0;
-			R_CHK(HW.pDevice->CreateTexture2D(&md, 0, &m_svp_nb_mip_surf));
+			HW.pDevice->CreateTexture2D(&md, 0, &m_svp_nb_mip_surf); // out of memory: svp_nearblur reads the image itself
 			m_svp_nb_mip_tex = dxRenderDeviceRender::Instance().Resources->_CreateTexture("$user$svp_nb_mip");
 			m_svp_nb_mip_tex->surface_set(m_svp_nb_mip_surf);
+			// one texel per 16 px tile (NB_TILE in svp_nearblur_common.h)
+			rt_svp_nb_reach[0].create("$user$svp_nb_reach", (w + 15) / 16, (h + 15) / 16, D3DFMT_R16F);
+			rt_svp_nb_reach[1].create("$user$svp_nb_reach_tmp", (w + 15) / 16, (h + 15) / 16, D3DFMT_R16F);
+			// position z alone (fp16 like rt_Position), a quarter of the bytes per gather depth tap
+			rt_svp_nb_z.create("$user$svp_nb_z", w, h, D3DFMT_R16F);
 		}
 
 		if (ps_r4_atlas)
@@ -1051,7 +995,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		else
 			rt_ssfx_prev_frame = createUnique(r2_RT_ssfx_prev_frame, w, h, D3DFMT_A8R8G8B8); // Temp RT
 
-		rt_ssfx_motion_vectors = createUnique(r2_RT_ssfx_motion_vectors, w, h, D3DFMT_A16B16G16R16F, SampleCount); // HUD mask & Velocity buffer
+		rt_ssfx_motion_vectors =
+			createUnique(r2_RT_ssfx_motion_vectors, w, h, D3DFMT_A16B16G16R16F, SampleCount); // HUD mask & Velocity buffer
 		
 		rt_ssfx = createUnique(r2_RT_ssfx, w, h, D3DFMT_A8R8G8B8); // Temp RT
 		rt_ssfx_temp = createUnique(r2_RT_ssfx_temp, w, h, D3DFMT_A8R8G8B8); // Temp RT
@@ -1186,15 +1131,20 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		if (RImplementation.o.nullrt) nullrt = (D3DFORMAT)MAKEFOURCC('N', 'U', 'L', 'L');
 
 		u32 size = RImplementation.o.smapsize;
-		// the svp never rasterizes a shadow map, it reads the main atlas through the stock texture name
-		const bool smap_alloc = isMain || ps_r__svp_smap_alloc != 0;
-		if (smap_alloc)
+		// one shadow atlas: the svp target shares the main maps and never remaps their stock names, so
+		// every svp pass that samples s_smap reads them; its gbuffer rain map reuses the main atlas,
+		// which is free between the main rain draw and the shared lighting pass
+		if (isMain)
 			rt_smap_depth = createUnique(r2_RT_smap_depth, size, size, depth_format);
+		else
+			rt_smap_depth = RImplementation.TargetMain->rt_smap_depth;
 
 		if (RImplementation.o.dx10_minmax_sm)
 		{
-			if (smap_alloc)
+			if (isMain)
 				rt_smap_depth_minmax = createUnique(r2_RT_smap_depth_minmax, size / 4, size / 4, D3DFMT_R32F);
+			else
+				rt_smap_depth_minmax = RImplementation.TargetMain->rt_smap_depth_minmax;
 			CBlender_createminmax TempBlender;
 			s_create_minmax_sm.create(&TempBlender, "null");
 		}
@@ -1423,7 +1373,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 
 	//if (RImplementation.o.ssao_blur_on)
 	//{
-	//	u32		w = Device.dwWidth, h = Device.dwHeight;
+	//	u32		w = Width, h = Height;
 	//	rt_ssao_temp.create			(r2_RT_ssao_temp, w, h, D3DFMT_G16R16F, SampleCount);
 	//	s_ssao.create				(b_ssao, "r2\\ssao");
 
@@ -1486,7 +1436,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	if (isMain)
 	{
 		reticle_glow_create(); // 3DSS reticle glow targets and passes (r4_rendertarget_phase_3dss_reticle.cpp)
-		scope_glass_compose_create(); // scope glass composition passes (svp_optics.cpp)
+		scope_glass_shade_create(); // scope glass shading passes (svp_optics.cpp)
 	}
 
 	// Build textures
@@ -1508,7 +1458,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 
 			R_CHK(HW.pDevice->CreateTexture2D(&desc, 0, &t_ss_async));
 		}
-		// Build material(s)
+		// Build material(s). These and the noise are shared by name: the main target makes and releases them.
+		if (isMain)
 		{
 			//	Create immutable texture.
 			//	So we need to init data _before_ the creation.
@@ -1618,7 +1569,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		}
 
 		// Build noise table
-		if (1)
+		if (isMain)
 		{
 			// Surfaces
 			//D3DLOCKED_RECT				R[TEX_jitter_count];
@@ -1946,9 +1897,13 @@ CRenderTarget::~CRenderTarget()
 	}
 	if (this == RImplementation.TargetMain) scope_vslr_destroy();
 	_RELEASE(t_ss_async);
+	if (m_svp_nb_mip_tex)
+		m_svp_nb_mip_tex->surface_set(nullptr);
+	_RELEASE(m_svp_nb_mip_surf);
 
 	// Textures
-	t_material->surface_set(NULL);
+	if (t_material)
+		t_material->surface_set(NULL);
 
 #ifdef DEBUG
 	_SHOW_REF					("t_material_surf",t_material_surf);
@@ -1957,6 +1912,8 @@ CRenderTarget::~CRenderTarget()
 
 	t_LUM_src->surface_set(NULL);
 	t_LUM_dest->surface_set(NULL);
+	if (this == RImplementation.TargetMain)
+		SvpEyeAdaptation::Release();
 
 #ifdef DEBUG
 	ID3DBaseTexture*	pSurf = 0;
@@ -1982,14 +1939,16 @@ CRenderTarget::~CRenderTarget()
 	// Jitter
 	for (int it = 0; it < TEX_jitter_count; it++)
 	{
-		t_noise[it]->surface_set(NULL);
+		if (t_noise[it])
+			t_noise[it]->surface_set(NULL);
 #ifdef DEBUG
 		_SHOW_REF("t_noise_surf[it]",t_noise_surf[it]);
 #endif // DEBUG
 		_RELEASE(t_noise_surf[it]);
 	}
 
-	t_noise_mipped->surface_set(NULL);
+	if (t_noise_mipped)
+		t_noise_mipped->surface_set(NULL);
 #ifdef DEBUG
 	_SHOW_REF("t_noise_surf_mipped",t_noise_surf_mipped);
 #endif // DEBUG

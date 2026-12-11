@@ -8,6 +8,9 @@
 #include "stdafx.h"
 #include "igame_level.h"
 #include "igame_persistent.h"
+#include "Render.h"
+#include "GameMtlLib.h"
+#include "../xrSound/steam_audio.h"
 
 #include "dedicated_server_only.h"
 #include "no_single.h"
@@ -167,7 +170,10 @@ struct _SoundProcessor : public pureFrame
 
 		{
 
-		::Sound->update(Device.vCameraPosition, Device.vCameraDirection, Device.vCameraTop);
+		// The frame's main camera: the render thread rewrites the camera fields per viewport and pass meanwhile, and a
+		// listener read mid-pass (at the world origin) cut every sound off for an update
+		::Sound->set_listener_object(g_pGameLevel ? g_pGameLevel->CurrentViewEntity() : nullptr); // own_sound (V0.4)
+		::Sound->update(Device.frame_camera.position, Device.frame_camera.direction, Device.frame_camera.top);
 		}
 
 		Device.Statistic->Sound.End();
@@ -1208,6 +1214,22 @@ int APIENTRY WinMain_impl(HINSTANCE hInstance,
 	InitSettings();
 	Msg(SLOPRAY_ENGINE_VERSION);
 
+	// -steam_audio_bake <level>: bake the level's Steam Audio data and quit; the engine never starts.
+	// -steam_audio_bake_coarse <level>: only its coarse path layer.
+	const bool coarse_only = strstr(Core.Params, "-steam_audio_bake_coarse ") != nullptr;
+	LPCSTR flag = coarse_only ? "-steam_audio_bake_coarse " : "-steam_audio_bake ";
+	if (LPCSTR bake = strstr(Core.Params, flag))
+	{
+		string64 level{};
+		sscanf(bake + xr_strlen(flag), "%63s", level);
+		GMLib.Load(false);
+		xr_vector<SteamAudio::BakeMaterial> library;
+		for (GameMtlIt m = GMLib.FirstMaterial(); m != GMLib.LastMaterial(); ++m)
+			library.push_back({ u32((*m)->GetID()), (*m)->m_Name.c_str(), !!(*m)->Flags.test(SGameMtl::flPassable),
+				!!(*m)->Flags.test(SGameMtl::flDynamic) });
+		return SteamAudio::BakeLevel(level, coarse_only, library.data(), u32(library.size()));
+	}
+
 	if (IsLoadDiagnosticsEnabled())
 	{
 		FS_FileSet fset;
@@ -1563,6 +1585,7 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 	}
 	else if (E == eDisconnect)
 	{
+		if (!Engine.Event.Peek("KERNEL:start")) Render->FinishLevelTransition();
 		ls_header[0] = '\0';
 		ls_tip_number[0] = '\0';
 		ls_tip[0] = '\0';
@@ -1668,6 +1691,7 @@ void CApplication::LoadEnd()
 		Console->Execute("stat_memory");
 		}
 
+		Render->FinishLevelTransition(); // texture reuse across a level change: drop the retained set
 		g_appLoaded = TRUE;
 		if (g_pGameLevel)
 			EngineErrorLogger::SetContext(EngineErrorLogger::Context::Level, g_pGameLevel->name().c_str());

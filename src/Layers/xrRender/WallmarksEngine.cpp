@@ -340,6 +340,7 @@ void CWallmarksEngine::AddStaticWallmark(CDB::TRI* pTri, const Fvector* pVerts, 
 void CWallmarksEngine::AddSkeletonWallmark(const Fmatrix* xf, CKinematics* obj, ref_shader& sh, const Fvector& start,
                                            const Fvector& dir, float size, float ttl, bool ignore_opt)
 {
+	RDEVICE.WaitSceneRendered(); // GameThread changes this only outside the scene render
     if (!r_wallmarks_dynamic)
         return;
 
@@ -499,14 +500,17 @@ void CWallmarksEngine::Render()
             FVF::LIT* w_verts, * w_start;
             BeginStream(hGeom, w_offset, w_verts, w_start);
 
-            // A mark can have more vertices than one lock (static marks are uncapped and can reach 22k
-            // triangles on dense geometry), so write it in chunks that fit, flushing between them.
+            // A mark can hold more vertices than one lock (uncapped marks reach 22k triangles on dense level
+            // geometry): write it in whole triangles, flushing and relocking whenever the lock is full.
+            // write(first, count) emits vertices [first, first + count) of the mark and returns false to stop.
             auto write_bounded = [&](u32 total, BOOL suppress_cull, auto&& write)
             {
+                const u32 lock_cap = (max_verts - 1) / 3 * 3; // the stream is flushed at max_verts
                 for (u32 first = 0; first < total;)
                 {
-                    const u32 count = _min(total - first, max_verts);
-                    if (u32(w_verts - w_start) + count > max_verts)
+                    const u32 room = (max_verts - 1 - u32(w_verts - w_start)) / 3 * 3;
+                    const u32 count = _min(total - first, lock_cap);
+                    if (room < count)
                     {
                         FlushStream(hGeom, slot->shader, w_offset, w_verts, w_start, suppress_cull);
                         BeginStream(hGeom, w_offset, w_verts, w_start);
@@ -536,6 +540,10 @@ void CWallmarksEngine::Render()
                         Device.Statistic->RenderDUMP_WMS_Count++;
                         float dst = Device.vCameraPosition.distance_to_sqr(W->bounds.P);
                         float ssa = W->bounds.R * W->bounds.R / dst;
+#ifdef USE_DX11
+                        if (ssa >= ssaCLIP)
+                            texture_stream::hint(slot->shader._get(), ssa);
+#endif
                         if (ssa >= ssaCLIP)
                         {
                             write_bounded(u32(W->verts.size()), FALSE, [&](u32 first, u32 count)
@@ -579,6 +587,10 @@ void CWallmarksEngine::Render()
                     Device.Statistic->RenderDUMP_WMD_Count++;
                     float dst = Device.vCameraPosition.distance_to_sqr(W->m_Bounds.P);
                     float ssa = W->m_Bounds.R * W->m_Bounds.R / dst;
+#ifdef USE_DX11
+                    if (ssa >= ssaCLIP)
+                        texture_stream::hint(slot->shader._get(), ssa);
+#endif
                     if (ssa < ssaCLIP)
                         continue;
 

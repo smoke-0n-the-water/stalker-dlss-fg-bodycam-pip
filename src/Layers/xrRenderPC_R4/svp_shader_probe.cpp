@@ -14,7 +14,7 @@ bool svp_pixel_shader_compiles(LPCSTR name)
     void* result = &probe;
     // shader_compile only reads the profile's leading "p" and picks the real one itself.
     const HRESULT compiled = ::Render->shader_compile(name, static_cast<DWORD const*>(file->pointer()),
-        file->length(), "main", "ps_2_0", D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, result);
+        file->length(), "main", "ps_2_0", D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, Engine.External.GetSkinningMode(), result);
     FS.r_close(file);
     return SUCCEEDED(compiled);
 }

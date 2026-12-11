@@ -341,6 +341,29 @@ float ps_r2_dhemi_light_scale = 0.2f;
 float ps_r2_dhemi_light_flow = 0.1f;
 int ps_r2_dhemi_count = 5; // 5
 int ps_r2_shadow_omnipart_vischeck = 1;
+// Shadow maps drawn per frame for point/spot lights (a point light uses up to 6). The nearest lights keep
+// their shadows; the rest still light the scene, without a shadow. 0 = no limit.
+int ps_r__light_shadow_budget = 24;
+// Shadow budget priority: lights whose centre is outside this cone (degrees, around the view direction)
+// count as r__light_shadow_budget_behind times farther. 0 = no cone, nearest first.
+int ps_r__light_shadow_budget_fov = 120;
+float ps_r__light_shadow_budget_behind = 3.f;
+// ms a light that had its shadow keeps a 30% nearer priority, so lights at the cut-off do not swap (0 = off).
+int ps_r__light_shadow_budget_hold = 500;
+// Static shadow cache: how many still lights keep the depth of their level geometry between frames (2.3 MB
+// each at 768, 9 MB at 1536); only moving things are redrawn. 0 = off.
+int ps_r__light_shadow_cache = 384;
+// Its video memory cap in MB: -1 = from the card (off at 4 GB and below, 128/256/512/1024 MB at 6/8/12/16 GB), 0 = off.
+int ps_r__light_shadow_cache_mb = -1;
+// While the game uses more than this percent of the driver's video memory budget, no light is added and the
+// oldest are freed (texture streaming keeps its memory). 0 = ignore the budget.
+int ps_r__light_shadow_cache_vram_pct = 95;
+// 1 logs frames whose main-thread render time is far over the recent average, split by phase ([FrameSpike]).
+int ps_r__spike_log = 0;
+// Sun shadow cascade refresh: frames each far cascade reuses its last shadow map before drawing it again
+// (0 = every frame). The near cascade always redraws. A camera turn, move or sun change redraws at once.
+int ps_r__sun_cache_mid = 1;
+int ps_r__sun_cache_far = 2;
 int ps_r2_wait_sleep = 0;
 int ps_r2_qsync = 0;
 
@@ -614,6 +637,18 @@ int ps_r__tex_evict_interval   = 600;
 int ps_r__tex_nowait    = 1;  // a still-loading texture binds nothing for the frame instead of stalling it
 int ps_r__tex_wait_log  = 0;  // log frames whose render thread waited at least this many ms on texture loads, 0 = off
 int ps_r__tex_vram_log  = 0;  // seconds between VRAM usage/budget lines, 0 = off
+int ps_r__tex_stream_vram_pct  = 90; // streaming VRAM target, percent of the driver budget; 0 = no budget
+int ps_r__tex_stream           = 1;  // 0: drawn textures go to full detail and stay there, new textures load whole
+// Texture streaming budget (Video > Basic): how much video memory the game may fill before textures stop going to
+// full detail. Under it (with room to spare) every visible texture streams to full detail; near it the on-screen size
+// estimate picks the detail; over it only the weapon, UI and sky are upgraded. auto = the card's memory less a reserve,
+// 2-24 GB, unlimited = only the driver's budget (r__tex_stream_vram_pct), off = no streaming (as r__tex_stream 0:
+// textures load whole). The id is the GB count. A bigger budget also streams faster (dx11TextureStreaming.inl).
+xr_token tex_stream_budget_token[] = {{"auto", 0}, {"2gb", 2}, {"3gb", 3}, {"4gb", 4}, {"6gb", 6}, {"8gb", 8}, {"10gb", 10},
+	{"12gb", 12}, {"16gb", 16}, {"20gb", 20}, {"24gb", 24}, {"unlimited", 100}, {"off", 200}, {nullptr, 0}};
+u32 ps_r__tex_stream_budget = 0;
+// Texture Residency was retired for Texture Streaming (v0.7.7). These r__tex_res_* values are still
+// registered so user.ltx and the residency MCM page load without errors, but nothing reads them.
 int ps_r__tex_res_budget_target = 80; // master switch for VRAM pressure trimming: 0 = off, any other value = on (default 80; the % itself is no longer used). Only active with pack mod 7 ticked (tex_residency.ltx)
 int ps_r__tex_res_preset        = 0;  // VRAM tier: 0 auto (from the DXGI budget), 1-6 = 4/6/8/12/16/20+ GB, 7 custom (the cvars below)
 int ps_r__tex_res_high_pct      = 96; // start trimming when DXGI usage passes this % of the budget
@@ -655,6 +690,7 @@ float dm_current_fade = 47.5; //float(2*dm_current_size)-.5f;
 #endif
 float ps_current_detail_density = 0.6f;
 float ps_current_detail_height = 1.0f;
+bool details_reload_pending = false;
 xr_token ext_quality_token[] = {
 	{"qt_off", 0},
 	{"qt_low", 1},
@@ -715,6 +751,20 @@ public:
         return m_visible.data();
     }
 };
+
+// The menu lists budgets up to the card's memory, and Off (whole textures) only on 8 GB cards and up.
+static bool TexStreamBudgetSupported(unsigned id)
+{
+    DXGI_ADAPTER_DESC1 desc{};
+    if (!HW.m_pAdapter || FAILED(HW.m_pAdapter->GetDesc1(&desc)) || !desc.DedicatedVideoMemory)
+        return true;
+    const u64 mb = u64(desc.DedicatedVideoMemory) >> 20;
+    if (id == 0 || id == 100)
+        return true;
+    if (id == 200)
+        return mb >= 7680;
+    return u64(id) * 1024 <= mb + 512;
+}
 
 #ifdef XR_DX12_BRIDGE
 // same/off are always valid; the DLSS multipliers follow r_frame_generation's own support test.
@@ -907,6 +957,23 @@ public:
 
 //-AVO
 #endif
+
+// Rebuild details on next frame
+class CCC_DetailsReload : public IConsole_Command
+{
+public:
+	CCC_DetailsReload(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+
+	virtual void Execute(LPCSTR args)
+	{
+		if (!RImplementation.b_loaded)
+		{
+			Log("! details_reload: no level loaded");
+			return;
+		}
+		details_reload_pending = true;
+	}
+};
 
 class CCC_tf_Aniso : public CCC_Integer
 {
@@ -1407,6 +1474,25 @@ public:
 	}
 };
 
+#if defined(USE_DX10) || defined(USE_DX11)
+// Recompiles shaders from their current source without a restart; edits to loose files count.
+class CCC_ShaderReload : public IConsole_Command
+{
+public:
+	CCC_ShaderReload(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+
+	virtual void Execute(LPCSTR args)
+	{
+		dxRenderDeviceRender::Instance().Resources->RequestShaderReload(args);
+	}
+
+	virtual void Info(TInfo& I)
+	{
+		xr_strcpy(I, "[name part] recompile the shaders whose name contains it, all when empty");
+	}
+};
+#endif
+
 //	Allow real-time fog config reload
 #if	(RENDER == R_R3) || (RENDER == R_R4)
 #ifdef	DEBUG
@@ -1685,50 +1771,6 @@ public:
 	virtual void Info(TInfo& I) { xr_strcpy(I, sizeof(I), "dump every tracked texture's size/state to a CSV in the logs folder"); }
 };
 
-// Phase 1: queue a one-off LOD swap for a single texture, by name (as tex_res_dump prints it).
-class CCC_TexResSetLod : public IConsole_Command
-{
-public:
-	CCC_TexResSetLod(LPCSTR N) : IConsole_Command(N) {}
-
-	virtual void Execute(LPCSTR args)
-	{
-		string256 name = {};
-		int lod = 0;
-		if (!args || !args[0] || sscanf_s(args, "%255s %d", name, (unsigned)sizeof(name), &lod) != 2)
-		{
-			Msg("! usage: tex_res_set_lod <name> <lod>");
-			return;
-		}
-		CTexture* T = DEV->_FindTexture(name);
-		if (!T)
-		{
-			Msg("! [TexRes] no such texture: %s", name);
-			return;
-		}
-		DEV->QueueTextureSwap(ref_texture(T), u32(_max(0, lod)));
-		Msg("* [TexRes] queued swap: %s -> lod %d", name, lod);
-	}
-
-	virtual void Info(TInfo& I) { xr_strcpy(I, sizeof(I), "tex_res_set_lod <name> <lod> - queue a LOD swap for one texture"); }
-};
-
-// Phase 1: demote then promote back N loaded, non-pinned textures - watch for a blank frame.
-class CCC_TexResSelftest : public IConsole_Command
-{
-public:
-	CCC_TexResSelftest(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
-
-	virtual void Execute(LPCSTR args)
-	{
-		int count = 8;
-		if (args && args[0]) sscanf_s(args, "%d", &count);
-		DEV->TexResSelftest(u32(_max(1, count)));
-	}
-
-	virtual void Info(TInfo& I) { xr_strcpy(I, sizeof(I), "tex_res_selftest [count=8] - demote then promote back N loaded textures"); }
-};
-
 //-----------------------------------------------------------------------
 void xrRender_initconsole()
 {
@@ -1787,6 +1829,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__tree_ib_reorder", &ps_r__tree_ib_reorder, 0, 1);
 	CMD4(CCC_Integer, "r__shader_prewarm", &ps_r__shader_prewarm, 0, 1);
 	CMD4(CCC_Integer, "r__tex_holder_diag", &ps_r__tex_holder_diag, 0, 1);
+	CMD1(CCC_DetailsReload, "details_reload");
 
 #ifdef DEBUG
 	CMD4(CCC_Float,		"r__detail_l_ambient",	&ps_r__Detail_l_ambient,	.5f,	.95f	);
@@ -2000,6 +2043,7 @@ void xrRender_initconsole()
 	svp_console_init(); // true PiP cvars register in svp_console.cpp, DX11-gated inside
 	CMD4(CCC_Integer, "r__gpu_markers", &r__gpu_markers, 0, 1); // per-batch events + resource names
 	CMD4(CCC_Integer, "r__shader_debug", &r__shader_debug, 0, 1); // HLSL debug build, clear shaders_cache + reload
+	CMD1(CCC_ShaderReload, "r__shader_reload");
 	// -gpu_markers / -shader_debug are forced on in execUserScript() after user.ltx loads
 	// forcing them at registration would be pointless, the config runs later and resets them
 
@@ -2224,6 +2268,16 @@ void xrRender_initconsole()
 	CMD3(CCC_Mask, "r__optimize_shadow_geom", &psDeviceFlags2, rsOptShadowGeom);
 
 	CMD4(CCC_Integer, "r2_shadow_omnipart_vischeck", &ps_r2_shadow_omnipart_vischeck, 0, 1);
+	CMD4(CCC_Integer, "r__light_shadow_budget", &ps_r__light_shadow_budget, 0, 512);
+	CMD4(CCC_Integer, "r__light_shadow_budget_fov", &ps_r__light_shadow_budget_fov, 0, 360);
+	CMD4(CCC_Float, "r__light_shadow_budget_behind", &ps_r__light_shadow_budget_behind, 1.f, 100.f);
+	CMD4(CCC_Integer, "r__light_shadow_budget_hold", &ps_r__light_shadow_budget_hold, 0, 5000);
+	CMD4(CCC_Integer, "r__light_shadow_cache", &ps_r__light_shadow_cache, 0, 1024);
+	CMD4(CCC_Integer, "r__light_shadow_cache_mb", &ps_r__light_shadow_cache_mb, -1, 8192);
+	CMD4(CCC_Integer, "r__light_shadow_cache_vram_pct", &ps_r__light_shadow_cache_vram_pct, 0, 100);
+	CMD4(CCC_Integer, "r__spike_log", &ps_r__spike_log, 0, 1);
+	CMD4(CCC_Integer, "r__sun_cache_mid", &ps_r__sun_cache_mid, 0, 3);
+	CMD4(CCC_Integer, "r__sun_cache_far", &ps_r__sun_cache_far, 0, 3);
 	CMD4(CCC_Integer, "r2_wait_sleep", &ps_r2_wait_sleep, 0, 1);
 	CMD4(CCC_Integer, "r2_qsync", &ps_r2_qsync, 0, 1);
 
@@ -2322,6 +2376,13 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__tex_nowait",           &ps_r__tex_nowait,           0,   1    );
 	CMD4(CCC_Integer, "r__tex_wait_log",         &ps_r__tex_wait_log,         0,   1000 );
 	CMD4(CCC_Integer, "r__tex_vram_log",         &ps_r__tex_vram_log,         0,   3600 );
+	CMD4(CCC_Integer, "r__tex_stream_vram_pct",  &ps_r__tex_stream_vram_pct,  0,   100  );
+	CMD4(CCC_Integer, "r__tex_stream",           &ps_r__tex_stream,           0,   1    );
+#if defined(USE_DX11)
+	CMD4(CCC_SupportedToken, "r__tex_stream_budget", &ps_r__tex_stream_budget, tex_stream_budget_token, &TexStreamBudgetSupported);
+#else
+	CMD3(CCC_Token,   "r__tex_stream_budget",    &ps_r__tex_stream_budget,    tex_stream_budget_token);
+#endif
 	CMD4(CCC_Integer, "r__tex_res_budget_target", &ps_r__tex_res_budget_target, 0, 100  );
 	CMD4(CCC_Integer, "r__tex_res_idle_s",       &ps_r__tex_res_idle_s,       5,   3600 );
 	CMD4(CCC_Integer, "r__tex_res_batch_mb",     &ps_r__tex_res_batch_mb,     16,  4096 );
@@ -2333,8 +2394,6 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__tex_res_demotes_inflight", &ps_r__tex_res_demotes_inflight, 1, 256);
 	CMD4(CCC_Integer, "r__tex_res_swap_mb",      &ps_r__tex_res_swap_mb,      1,   256  );
 	CMD1(CCC_TexResDump, "tex_res_dump");
-	CMD1(CCC_TexResSetLod, "tex_res_set_lod");
-	CMD1(CCC_TexResSelftest, "tex_res_selftest");
 	CMD4(CCC_Integer, "r__swapchain_buffers", &ps_r__swapchain_buffers, 2, 3);
 	CMD4(CCC_Integer, "r__max_frame_latency", &ps_r__max_frame_latency, 0, 4);
 	CMD4(CCC_Integer, "r__sun_minmax_lean", &ps_r__sun_minmax_lean, 0, 1);

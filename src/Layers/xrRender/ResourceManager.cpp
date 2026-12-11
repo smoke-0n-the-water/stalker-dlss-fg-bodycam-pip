@@ -3,6 +3,7 @@
 //////////////////////////////////////////////////////////////////////
 
 #include "stdafx.h"
+#include "../../xrCore/perf_slow_event.h"
 #include "xrRender_console.h"
 #pragma hdrstop
 
@@ -25,112 +26,22 @@
 void fix_texture_name(LPSTR fn);
 
 #if RENDER == R_R4
-namespace
-{
-constexpr LPCSTR scope_glass_materials_section = "scope_glass_materials";
-
-bool normalize_first_texture(LPCSTR textures, string_path& result)
-{
-	if (!textures)
-		return false;
-
-	while (*textures && isspace(static_cast<unsigned char>(*textures)))
-		++textures;
-
-	u32 length = 0;
-	while (textures[length] && textures[length] != ',' && length + 1 < sizeof(result))
-	{
-		result[length] = textures[length] == '/' ? '\\' : textures[length];
-		++length;
-	}
-
-	while (length && isspace(static_cast<unsigned char>(result[length - 1])))
-		--length;
-
-	result[length] = '\0';
-	if (!length)
-		return false;
-
-	xr_strlwr(result);
-	fix_texture_name(result);
-	return result[0] != '\0';
-}
-
-void normalize_texture_name(string_path& texture)
-{
-	for (LPSTR it = texture; *it; ++it)
-		if (*it == '/')
-			*it = '\\';
-
-	xr_strlwr(texture);
-	fix_texture_name(texture);
-}
-
-bool configured_scope_glass_texture(LPCSTR texture, string_path& replacement)
-{
-	if (!pSettings || !pSettings->section_exist(scope_glass_materials_section))
-		return false;
-
-	const CInifile::Sect& materials = pSettings->r_section(scope_glass_materials_section);
-	for (const CInifile::Item& material : materials.Data)
-	{
-		const u32 item_count = _GetItemCount(*material.second, '|');
-		if (item_count < 1 || item_count > 2)
-			continue;
-
-		string_path configured = {};
-		_GetItem(*material.second, 0, configured, '|');
-		normalize_texture_name(configured);
-		if (xr_strcmp(texture, configured) != 0)
-			continue;
-
-		if (item_count == 2)
-		{
-			_GetItem(*material.second, 1, replacement, '|');
-			normalize_texture_name(replacement);
-		}
-		return true;
-	}
-
-	return false;
-}
-
-constexpr LPCSTR scope_glass_source_shaders_section = "scope_glass_source_shaders";
-
-// models\model is always a glass source. A config may name more shaders a script can swap onto
-// the same glass texture at runtime (3DSS 5.x see-through ADS), so the glass keeps its material.
-// That exception is for true PiP only: with PiP off the swap keeps its stock effect. The swap
-// re-creates the shader on each aim, so a mode change takes effect on the next aim.
+// The shaders a mesh on a 3DSS eyepiece may carry and still be drawn as scope glass (scope_glass_eyepiece.cpp):
+// models\model, and those [scope_glass_source_shaders] names, which scripts swap onto the same glass at runtime
+// (3DSS 5.x see-through ADS) or which ship as lens materials.
 bool scope_glass_source_shader(LPCSTR shader)
 {
+	constexpr LPCSTR section = "scope_glass_source_shaders";
+	if (!shader)
+		return false;
 	if (!stricmp(shader, "models\\model"))
 		return true;
-	if (!scope_svp_enabled || !pSettings || !pSettings->section_exist(scope_glass_source_shaders_section))
+	if (!pSettings || !pSettings->section_exist(section))
 		return false;
-	for (const CInifile::Item& item : pSettings->r_section(scope_glass_source_shaders_section).Data)
+	for (const CInifile::Item& item : pSettings->r_section(section).Data)
 		if (!stricmp(shader, *item.first))
 			return true;
 	return false;
-}
-
-bool route_scope_glass_material(LPCSTR shader, LPCSTR textures, string1024& routed_textures)
-{
-	if (!ps_r__scope_glass || !shader || !scope_glass_source_shader(shader))
-		return false;
-
-	string_path texture = {};
-	string_path replacement = {};
-	if (!normalize_first_texture(textures, texture) || !configured_scope_glass_texture(texture, replacement))
-		return false;
-
-	xr_strcpy(routed_textures, replacement[0] ? replacement : textures);
-
-	if (ps_r__scope_glass_debug)
-		Msg("[scope-glass] %s/%s -> models\\scope_glass/%s", shader, texture,
-			replacement[0] ? replacement : texture);
-
-	return true;
-}
 }
 #endif
 
@@ -286,7 +197,7 @@ void CResourceManager::_DeleteElement(const ShaderElement* S)
 Shader* CResourceManager::_cpp_Create(IBlender* B, LPCSTR s_shader, LPCSTR s_textures, LPCSTR s_constants,
                                       LPCSTR s_matrices)
 {
-	xrCriticalSectionGuard guard(creationGuard);
+	xrCriticalSectionGuard guard(compileGuard);
 
 	CBlender_Compile C;
 	Shader S;
@@ -383,11 +294,7 @@ Shader* CResourceManager::_cpp_Create(IBlender* B, LPCSTR s_shader, LPCSTR s_tex
 			S.E[0]->passes[0]->ps->hud_disabled = TRUE;
 	}
 
-	// Search equal in shaders array
-	for (u32 it = 0; it < v_shaders.size(); it++)
-		if (S.equal(v_shaders[it])) return v_shaders[it];
-
-	// Create _new_ entry
+	// Search equal in shaders array, or create _new_ entry (under creationGuard)
 	Shader* ResultShader = _CreateShader(&S);
 	return ResultShader;
 }
@@ -439,20 +346,12 @@ Shader* CResourceManager::Create(IBlender* B, LPCSTR s_shader, LPCSTR s_textures
 
 Shader* CResourceManager::Create(LPCSTR s_shader, LPCSTR s_textures, LPCSTR s_constants, LPCSTR s_matrices)
 {
+    PERF_SCOPE("material_create", s_shader);
 	//#ifndef DEDICATED_SERVER
 #ifndef _EDITOR
 	if (!g_dedicated_server)
 #endif
 	{
-#if RENDER == R_R4
-		string1024 scope_glass_textures = {};
-		if (route_scope_glass_material(s_shader, s_textures, scope_glass_textures))
-		{
-			s_shader = "models\\scope_glass";
-			s_textures = scope_glass_textures;
-		}
-#endif
-
 		//	TODO: DX10: When all shaders are ready switch to common path
 #if defined(USE_DX10) || defined(USE_DX11)
 		if (_lua_HasShader(s_shader))
@@ -569,6 +468,9 @@ void CResourceManager::DeferredUpload()
 
 void CResourceManager::DeferredUnload()
 {
+#ifdef USE_DX11
+    texture_stream::drain(); // Render-thread boundary, before resources or VFS aliases change.
+#endif
     if(!RDEVICE.b_is_Ready)return;
 #if defined(USE_DX10) || defined(USE_DX11)
     DrainTextureLoads();
@@ -584,6 +486,9 @@ void CResourceManager::DeferredUnload()
 
 void CResourceManager::UnloadAllTexturesOnLevelUnload()
 {
+#ifdef USE_DX11
+    texture_stream::drain(); // Render-thread boundary, before resources or VFS aliases change.
+#endif
 #if defined(USE_DX10) || defined(USE_DX11)
     DrainTextureLoads();
     ReleasePrefetchedTextures();
@@ -615,6 +520,12 @@ void CResourceManager::UnloadAllTexturesOnLevelUnload()
         LPCSTR name = pair.first;
         if (strncmp(name, "ui\\", 3) == 0 || strncmp(name, "ui/", 3) == 0)
             continue;
+
+#ifdef USE_DX11
+        // The destination level uses it too (r4_level_transition.cpp): keep it loaded.
+        if (std::find(transitionTextures.begin(), transitionTextures.end(), texture) != transitionTextures.end())
+            continue;
+#endif
 
         textures_to_unload.emplace_back(texture);
     }

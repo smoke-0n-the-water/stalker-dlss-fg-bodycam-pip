@@ -237,6 +237,9 @@ public:
 	float get_CustomFOV() const { return val_fCustomFOV; }
 	bool i_mask[fl_max]{};//deffered,forward,wmarks,normal,shmap,val_invisible,val_hud,val_cam_attached
 	EHudVisualRole val_hud_role = hud_unknown;
+	u32 val_busTag = 0;
+	void set_BusTag(u32 tag) { val_busTag = tag; }
+	u32 get_BusTag() { return val_busTag; }
 
 	virtual void add_Static(IRenderVisual* pVisual, CFrustum& frustum, u32 planes) = 0;
 	virtual void add_Dynamic(IRenderVisual* piVisual, Fmatrix* xform) = 0;
@@ -245,7 +248,7 @@ public:
 	virtual void set_Object(IRenderable* O = nullptr) = 0;
 	IRenderable* get_Object() { return val_pObject; }
 
-	virtual void set_HUD(bool V = false) { i_mask[fl_hud]=V; }
+	virtual void set_HUD(bool V = false) { i_mask[fl_hud]=V; val_busTag = 0; }
 	virtual bool get_HUD() { return i_mask[fl_hud]; }
 	virtual void set_HUD_Role(EHudVisualRole role = hud_unknown) { val_hud_role = role; }
 	virtual EHudVisualRole get_HUD_Role() { return val_hud_role; }
@@ -322,7 +325,8 @@ public:
 
 public:
 	// options
-	bool hud_loading;
+	// per thread: the spawn prefetch thread loads models while the main thread holds this up for HUD models
+	static thread_local bool hud_loading;
 	s32 m_MSAASample;
 
 	BENCH_SEC_SCRAMBLEMEMBER1
@@ -358,6 +362,7 @@ public:
 		LPCSTR pFunctionName,
 		LPCSTR pTarget,
 		DWORD Flags,
+		int skinning, // the skinning mode the shader is compiled for (its SKIN defines)
 		void*& result
 	) = 0;
 
@@ -486,6 +491,13 @@ public:
 	virtual ~IRender_interface();
 protected:
 	virtual void ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* memory_writer) = 0;
+public:
+	// Texture reuse across a level change (r4_level_transition.cpp); appended to keep the existing slots.
+	virtual void PrepareLevelTransition(LPCSTR) {}
+	virtual void FinishLevelTransition() {}
+	// The instance is a weapon with its magnifier flipped aside, up_visual its model with the magnifier up
+	// (V0.4 scope glass by geometry, scope_glass_eyepiece.cpp); appended to keep the existing slots.
+	virtual void scope_glass_flipped(IRenderVisual* instance, LPCSTR up_visual) {}
 };
 
 //extern ENGINE_API IRender_interface* Render;

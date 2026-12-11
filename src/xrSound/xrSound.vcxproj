@@ -361,6 +361,22 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="steam_audio.h" />
+    <ClInclude Include="steam_audio_internal.h" />
+    <ClInclude Include="steam_audio_bake_identity.h" />
+    <ClInclude Include="steam_audio_cache.h" />
+    <ClInclude Include="audio_cache_decompress.h" />
+    <ClInclude Include="audio_cache_compress.h" />
+    <ClInclude Include="audio_cache_encode.h" />
+    <ClInclude Include="crc32c.h" />
+    <ClInclude Include="steam_audio_bake.h" />
+    <ClInclude Include="steam_audio_bake_bvh.h" />
+    <ClInclude Include="steam_audio_bake_level.h" />
+    <ClInclude Include="steam_audio_bake_planner.h" />
+    <ClInclude Include="steam_audio_bake_regions.h" />
+    <ClInclude Include="steam_audio_gains.h" />
+    <ClInclude Include="steam_audio_slots.h" />
+    <ClInclude Include="steam_audio_sources.h" />
     <ClInclude Include="cl_intersect.h" />
     <ClInclude Include="NotificationClient.h" />
     <ClInclude Include="OpenALDeviceList.h" />
@@ -391,6 +407,33 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release-AVX|x64'">
       </PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="audio_cache_decompress.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="audio_cache_compress.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\steam_audio_serialization;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="steam_audio_bake.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\steam_audio_serialization;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="steam_audio_bake_engine.cpp" />
+    <ClCompile Include="..\3rd party\zstd\zstd.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <ClCompile Include="steam_audio.cpp" />
+    <ClCompile Include="steam_audio_baked.cpp" />
+    <ClCompile Include="steam_audio_config.cpp" />
+    <ClCompile Include="steam_audio_debug.cpp" />
+    <ClCompile Include="steam_audio_emitters.cpp" />
+    <ClCompile Include="steam_audio_local.cpp" />
+    <ClCompile Include="steam_audio_mixer.cpp" />
+    <ClCompile Include="steam_audio_scene.cpp" />
+    <ClCompile Include="steam_audio_simulation.cpp" />
     <ClCompile Include="NotificationClient.cpp" />
     <ClCompile Include="OpenALDeviceList.cpp" />
     <ClCompile Include="sound.cpp" />

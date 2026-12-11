@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../xrRender/reticle_glow_settings.h"
 #include <functional> // pip draw_scope phase bind callback
 #include "../xrRender/ColorMapManager.h"
 #include "../xrRender/light_db.h"
@@ -7,6 +8,7 @@
 #include "svp_reference_packet.h"
 #include "svp_reference_material_lifetime.h"
 #include "svp_reference_sky_capture.h"
+#include "../../xrEngine/shader_bus.h"
 class light;
 class dxRender_Visual;
 
@@ -119,6 +121,9 @@ public:
 	ref_rt rt_baseZB;
 	// SVP RTs are created $svp-suffixed and remapped over the stock names in SetActive
 	xr_vector<std::pair<ref_texture, ref_rt>> RenderTargetRemaps;
+	// UPSCALER: targets the scene and the post stage both use, with display-size twins that trade resources at the upscale
+	xr_vector<std::pair<ref_rt, ref_rt>> upscaler_twins;
+	bool upscaler_post = false;
 
 	// MRT-path
 	ref_rt rt_Depth; // Z-buffer like - initial depth
@@ -146,6 +151,8 @@ public:
 	ref_rt rt_secondVP;	// 32bit		(r,g,b,a) --//#SM+#-- +SecondVP+
 	ID3DTexture2D* m_svp_nb_mip_surf = nullptr; // pip mip-prefiltered svp color for near-blur
 	ref_texture m_svp_nb_mip_tex; // pip holds the all-mip srv for GenerateMips
+	ref_rt rt_svp_nb_reach[2]; // pip near-blur per-tile CoC reach, ping-pong for the dilation
+	ref_rt rt_svp_nb_z; // pip near-blur depth, the exact fp16 z of rt_Position
 
 
 	ref_rt rt_fakescope;	// crookr fakescope
@@ -252,11 +259,32 @@ public:
 	//bool RVelocity;
 
 	ref_rt rt_tempzb; // Redotix99: for 3D Shader Based Scopes
+	ref_rt rt_bus_mask; // shader bus mask, R32F, tag times 2^-24
+	ref_rt rt_bus_object_id; // shader bus object ids, R32F, id + 1 times 2^-24
+	ref_rt rt_bus_mask_layer; // shader bus mask layer, R32F, layer bits times 2^-24
+	ref_rt rt_bus_particle_mask; // shader bus particle tags, R32F, tag times 2^-24
+	ref_rt rt_bus_cover_mask; // shader bus forward and hidden coverage tags, R32F, tag times 2^-24
+	ref_rt rt_bus_cover_object_id; // shader bus forward and hidden coverage ids, R32F, id + 1 times 2^-24
+	ref_rt rt_bus_cover_layer; // shader bus forward and hidden coverage layer, R32F, layer bits times 2^-24
+	ref_rt rt_bus_hidden_depth; // shader bus hidden coverage depth, D24S8, the scene depth and hidden tagged objects
+	ref_shader s_bus_hidden_resolve; // the scene depth into the hidden coverage depth inside a rectangle
+	ref_geom& bus_quad() { return g_combine; } // the screen quad geometry, for the bus passes drawn outside the target
+	ref_ps s_bus_mask;
+	ref_ps s_bus_mask_particle;
+	ref_ps s_bus_mask_particle_add;
+	ref_ps s_bus_mask_particle_alpha_add;
+	ref_ps s_bus_mask_cutout;
+	ref_ps s_bus_mask_blend;
+	ID3DBlendState* bs_bus_mask = nullptr;
 
 	ref_shader s_ssfx_dumb;
 
 	// pip scope lens glue shaders, created lazily (never at init) so a setup without the PiP mod is unaffected
 	ref_shader s_scope_color_write;
+    ref_shader s_scope_reference_weapon_dof, s_scope_reference_weapon_dof_blur[2];
+    ref_rt rt_scope_reference_weapon_dof_blur[2];
+    ref_rt rt_scope_reference_weapon_dof;
+    u32 scope_reference_weapon_dof_frame = u32(-1);
     ref_shader s_scope_reference_filter;
     ref_rt rt_scope_reference_filter[4]; // highlights, horizontal blur, vertical blur, dispersion
     ref_texture t_scope_reference_filter_source;
@@ -276,6 +304,13 @@ public:
     ref_rt rt_scope_reference_fog[2];
     ref_texture t_scope_reference_fog_blur;
     ref_rt rt_scope_reference_scene_temp;
+    // TAA of the Reference capture (scope_reference_capture_taa): its HDR history and the frame and
+    // scope session it was written in, so a gap or a new scope starts it from the current image.
+    ref_rt rt_scope_reference_taa_history;
+    ref_shader s_scope_reference_taa;
+    u32 scope_reference_taa_frame = u32(-1);
+    u32 scope_reference_taa_session = 0;
+    bool scope_reference_taa_shader_checked = false, scope_reference_taa_shader_present = false;
     ref_texture t_scope_reference_scene_source;
     ref_texture t_scope_reference_particle_display;
     ref_shader s_scope_reference_reticle;
@@ -289,38 +324,30 @@ public:
     u32 scope_reference_composited_frame = u32(-1);
     u32 scope_glass_deferred_frame = u32(-1);
     IRenderable* scope_glass_deferred_owner = nullptr; // valid while scope_glass_deferred_current()
+    ref_shader s_reflex_glass_tint[6];
     ref_shader s_scope_glass_deferred[6]; // by skinning mode -1..4; -1 is the soft-skinned shader
     bool scope_glass_deferred_current() const { return scope_glass_deferred_frame == Device.dwFrame; }
     void phase_scope_glass_deferred();
-    // lens glass composition (svp_optics.cpp, scope_glass_compose.h): the glass's own radiance at its
-    // pixels, after the installed combine, or under night vision into its light buffer before it
-    ref_shader s_scope_glass_compose, s_scope_glass_compose_nvg;
-    void scope_glass_compose_create();
-    bool scope_glass_compose_begin(bool night_vision);
-    void scope_glass_compose_draw(u32 offset);
-    // bind(shader) sets the element and the combine's constants, as for the installed combine.
-    template <typename Bind> void phase_scope_glass_combine(Bind&& bind, u32 offset)
-    {
-        if (!scope_glass_compose_begin(false)) return;
-        bind(s_scope_glass_compose);
-        scope_glass_compose_draw(offset);
-    }
-    template <typename Bind> void phase_scope_glass_night_vision(Bind&& bind, u32 offset)
-    {
-        if (!scope_glass_compose_begin(true)) return;
-        u_setrt(rt_Accumulator, nullptr, nullptr, baseZB);
-        bind(s_scope_glass_compose_nvg);
-        scope_glass_compose_draw(offset);
-        u_setrt(rt_Generic_0, rt_Generic_1, rt_Heat, baseZB);
-    }
-    // The late forward glass layer is RGB; under night vision with deferred glass the combine has
-    // already encoded the target and the deferred glass carries the lens.
+    // Lens glass shading (svp_optics.cpp, scope_glass_shading.h): the glass mesh drawn again over its own
+    // depth after the installed combine, or under night vision into its light buffer before it.
+    ref_shader s_scope_glass_shade[4][6]; // [shade, night vision, image, edge][skinning mode -1..4]
+    bool scope_glass_shade_compiles = false;
+    void scope_glass_shade_create();
+    ref_shader& scope_glass_material(ScopeGlassPass pass, int skinning, bool hud);
+    void scope_glass_shade_bind();
+    void phase_scope_glass_shade(bool night_vision);
+    void phase_scope_glass_image();
+    void phase_scope_glass_edge();
+    u32 combine_quad();
+    void combine_bind(const ref_shader& shader);
+    void combine_constants();
+    // The late forward glass layer draws the lens only without deferred glass.
     bool scope_glass_forward_layer_allowed() const;
     ref_shader s_scope_glass_fallback;
 	ref_shader s_scope_depth_write;
 	ref_shader s_scope_debug; // pip r__scope_debug on-screen multi-view inspector overlay
-	ref_shader s_scope_lensfx; // pip r__svp_lensfx additive lens FX (CA, distortion, exit-pupil dimming)
 	ref_shader s_svp_nearblur; // pip near-field defocus on the scope image (svpscope 2)
+	ref_shader s_svp_nb_z, s_svp_nb_tile, s_svp_nb_dilate; // pip near-blur tile CoC and reach dilation
 	ref_shader s_svp_distort_stamp; // pip neutral distort-mask stamp over the composited lens
 	ref_shader s_svp_taa_stamp; // pip raw taa skip mask over the composited lens
 	ref_shader s_svp_lens_motion; // frame generation: the scope image's motion over the lens mesh
@@ -343,12 +370,12 @@ public:
 	ID3DTexture2D* t_ss_async; //32bit		(r,g,b,a) is situated in the system memory
 
 	// Textures
-	ID3DTexture3D* t_material_surf;
+	ID3DTexture3D* t_material_surf = nullptr;
 	ref_texture t_material;
 
-	ID3DTexture2D* t_noise_surf [TEX_jitter_count];
+	ID3DTexture2D* t_noise_surf [TEX_jitter_count] = {};
 	ref_texture t_noise [TEX_jitter_count];
-	ID3DTexture2D* t_noise_surf_mipped;
+	ID3DTexture2D* t_noise_surf_mipped = nullptr;
 	ref_texture t_noise_mipped;
 private:
 	// OCCq
@@ -374,6 +401,8 @@ private:
 	ref_shader s_accum_spot;
 	ref_shader s_accum_reflected;
 	ref_shader s_accum_volume;
+	// Shadow bindings expire with the target and its shaders.
+	ref_selement m_sun_volume_binding, m_spot_volume_binding;
 	ref_shader s_blur;
 	ref_shader s_dof;
 	ref_shader s_pp_bloom;
@@ -587,11 +616,15 @@ public:
 	// dims at creation, the SVP target is square so svpCamera reads these for its aspect
 	const u32 Width;
 	const u32 Height;
+	// UPSCALER: size of the post stage, which draws the scope image and reticles; display size for an upscaled main view
+	const u32 PostWidth;
+	const u32 PostHeight;
 
 	CRenderTarget();
 	CRenderTarget(LPCSTR name, u32 width, u32 height);
 	~CRenderTarget();
 	void SetActive(bool force = false);
+	void RemapTextures();
 	void accum_point_geom_create();
 	void accum_point_geom_destroy();
 	void accum_omnip_geom_create();
@@ -626,53 +659,85 @@ public:
 	bool svp_nvg_pass();
 	void phase_fakescope(); //crookr
 	void phase_heatvision(); //--DSR-- HeatVision
-	void phase_3DSSReticle(bool object_lens_pass); // PiP object lens early, reticle/depth overlays late
+	void phase_scope_object_lens(); // PiP object lens, early in the forward pass
+	void phase_3DSSReticle(); // image, reticle and depth overlays, late
+	void ensure_lens_shaders();
+	void draw_reticle_deferred();
+	void draw_pip_lens(const ref_shader& scope_image_shader, bool referenceImage, bool svp);
+	void draw_pip_image(const ref_shader& scope_image_shader);
+	void draw_reference_image(bool reflex_in_svp);
+	void draw_pip_reticle(const ref_shader& scope_image_shader, bool svp);
+	void draw_stock_reticles();
 	// 3DSS reticle glow, drawn into its own targets and added after bloom and tone mapping
 	// (r4_rendertarget_phase_3dss_reticle.cpp)
-	ref_rt rt_reticle_emission, rt_reticle_glow_source; // the lit cores, and the same weighted by glow strength
+	ref_rt rt_tube_source;
+	ref_texture t_tube_reticle;
+	ref_shader s_tube_illumination;
+	u32 tube_source_frame = u32(-1);
+	u32 tube_composed_frame = u32(-1);
+	void tube_illumination_composite(const ref_rt& target, bool night_vision);
+	ref_rt rt_reticle_emission, rt_reticle_glow_source; // illumination and fibre emission
 	ref_rt rt_reticle_image_emission, rt_reticle_image_glow; // both as the lenses copy the frame
 	ref_rt rt_reticle_glow_full, rt_reticle_glow_half[2], rt_reticle_glow_quarter[2]; // the glow lobes
+	ref_rt rt_reticle_fibre_full, rt_reticle_fibre_half[2], rt_reticle_fibre_quarter[2];
+	ref_shader s_reticle_fibre, s_reticle_fibre_final;
 	ref_shader s_reticle_glow, s_reticle_glow_final; // their passes, and the tight lobe with the composite
+	ref_rt rt_reticle_glow_mask[2]; // per 16 px tile, the lobes any glow source reaches (and the dilation spare)
+	ref_shader s_reticle_glow_mask;
 	u32 reticle_glow_frame = u32(-1);
 	u32 reticle_glow_composed_frame = u32(-1); // composited before night vision this frame
+	u32 reticle_glow_full_frame = u32(-1); // a glow source other than the PiP lens drew this frame: no clip
+	bool reticle_glow_clip(Irect& r) const; // the eyepiece box plus the glow reach, false: full screen
 	bool reticle_glow_dirty = false;
 	void reticle_glow_create();
+	void reticle_glow_targets(); // the glow targets, created on the first glow frame
 	void reticle_glow_begin();
 	void render_3DSS_reticles();
 	void reticle_glow_compose();
 	void reticle_glow_compose_before_nightvision();
 	void reticle_glow_composite(const ref_rt& target, bool night_vision);
-	static void reticle_glow_note(dxRender_Visual* visual);
+	ReticleGlowFrame reticle_glow_settings;
+	void reticle_glow_note(dxRender_Visual* visual);
+	void tube_illumination_note(dxRender_Visual* visual);
+	void reticle_fibre_create();
 	void phase_svp_capture(); // pip copy the SVP combined color into rt_secondVP for the lens to sample
-    void phase_scope_reference_filters(const ref_rt& source, float threshold, float range, float contrast);
-    void scope_reference_prewarm(); // pip the Reference passes' targets and shaders, on the loading screen
-    bool scope_reference_submit(const SvpReferencePacket& packet);
-    bool prepare_scope_physical_glass();
-    void bind_scope_physical_glass(bool enabled);
-    void scope_reference_refresh();
-    bool scope_reference_prepare_capture();
-    bool scope_reference_current() const;
-    bool scope_reference_material_current() const;
-    bool scope_reference_capture_begin();
-    bool phase_scope_reference_sky();
-    bool scope_reference_sky_shaders();
-    void scope_reference_sky_draw(bool capture);
-    void scope_reference_sky_compare();
-    bool scope_reference_sky_qualified();
-    void scope_reference_capture_end();
-    void scope_reference_capture_particles();
-    void scope_reference_capture_fog();
-    void scope_reference_capture_volumetric(u32 offset);
-    void scope_reference_capture_distortion();
-    bool phase_scope_reference_ocular();
-    bool phase_scope_reference_composite(const ref_rt& destination,ID3DDepthStencilView* depth,
-        const Fvector4 (&constants)[SvpReferenceOpticsFrame::ConstantCount]);
+	const ref_rt& scope_reference_image() const
+	{
+		return scope_reference_weapon_dof_frame == Device.dwFrame ? rt_scope_reference_weapon_dof : rt_scope_reference_raw;
+	}
+	void phase_scope_reference_weapon_dof();
+	void phase_scope_reference_filters(const ref_rt& source, float threshold, float range, float contrast);
+	void EvalSVP_DLSS(const SvpDlssInputs& in); // pip DLSS-SR eval of the scope image (svp_upscaler.cpp)
+	void scope_reference_prewarm(); // pip the Reference passes' targets and shaders, on the loading screen
+	bool scope_reference_submit(const SvpReferencePacket& packet);
+	bool prepare_scope_physical_glass();
+	void bind_scope_physical_glass(bool enabled);
+	void scope_reference_refresh();
+	bool scope_reference_prepare_capture();
+	bool scope_reference_current() const;
+	bool scope_reference_material_current() const;
+	bool scope_reference_capture_begin();
+	bool phase_scope_reference_sky();
+	bool scope_reference_sky_shaders();
+	void scope_reference_sky_draw(bool capture);
+	void scope_reference_sky_compare();
+	bool scope_reference_sky_qualified();
+	void scope_reference_capture_end();
+	void scope_reference_capture_particles();
+	void scope_reference_capture_taa(); // local fix: AA the Reference capture (scope blur under DLSS)
+	void scope_reference_capture_fog();
+	void scope_reference_capture_volumetric(u32 offset);
+	void scope_reference_capture_distortion();
+	bool phase_scope_reference_ocular();
+	bool phase_scope_reference_composite(
+		const ref_rt& destination, ID3DDepthStencilView* depth, const Fvector4 (&constants)[SvpReferenceOpticsFrame::ConstantCount]);
 	bool svp_nearblur_pass(); // pip near-field defocus dispatch, true when it ran else the caller copies
-	void draw_scope(ref_shader se, std::function<void()> bind, bool objective = false); // pip render the ocular or physical objective lens
+	void draw_scope(const ref_shader& se, const std::function<void()>& bind, bool objective = false); // pip render the ocular or physical objective lens
 	void svp_objective_hud_prepare(bool svp_follows); // pip validate one native objective weapon draw
 	void svp_objective_hud_report(); // pip report the native objective draw
-	void EvalSVP_DLSS(const SvpDlssInputs& in); // pip DLSS-SR eval, bilinear-passthrough stub for now (Task 7)
-	u32 draw_reflex(bool svp = false, bool reticle_light = true); // pip render captured reflex materials with their own shaders (reticle_light false: without the atlas reticle light)
+	u32 draw_reflex(bool svp = false, bool reticle_light = true,
+		bool tint_only =
+			false); // pip render captured reflex materials with their own shaders (reticle_light false: without the atlas reticle light)
 	// pip atlas reticle glow of the PiP and Reference lenses and of a reflex in the capture (svp_reticle_emission.cpp)
 	ref_shader s_reticle_emission_pip, s_reticle_emission_glass;
 	ref_shader s_reticle_emission_reference, s_reticle_emission_reference_deferred;
@@ -702,12 +767,15 @@ public:
 	void phase_occq();
 	void phase_ssao();
 	void phase_hdao();
+	void phase_bus(u32 stage);
 	void phase_downsamp();
 	void phase_wallmarks();
 	void phase_smap_direct(light* L, u32 sub_phase);
 	void phase_smap_direct_tsh(light* L, u32 sub_phase);
+	void phase_smap_direct_record(); // phase_smap_direct(sun, SE_SUN_FAR) for a recorder thread
 	void phase_smap_spot_clear();
 	void phase_smap_spot(light* L);
+	void phase_smap_spot_record(light* L); // phase_smap_spot on a recorder
 	void phase_smap_spot_tsh(light* L);
 	void phase_accumulator();
 	void phase_vol_accumulator();
@@ -854,7 +922,7 @@ public:
 class C3DSSReticleGlow
 {
 public:
-	C3DSSReticleGlow(CRenderTarget* target, bool light = true); // the main view's glow targets, none: no change
+	C3DSSReticleGlow(CRenderTarget* target, bool light = true, bool replace = false); // the main view's glow targets, none: no change
 	C3DSSReticleGlow(const ref_rt& core, const ref_rt& glow); // glow targets of another image
 	~C3DSSReticleGlow();
 	C3DSSReticleGlow(const C3DSSReticleGlow&) = delete;
@@ -863,15 +931,19 @@ public:
 	// the sights drawn now set the frame's glow size
 	template <class Items> void note(const Items& items) const
 	{
-		if (bound)
+		if (bound && owner)
 			for (const auto& item : items)
-				CRenderTarget::reticle_glow_note(item.pVisual);
+				owner->reticle_glow_note(item.pVisual);
 	}
 private:
 	void hold(ID3DRenderTargetView* core, ID3DRenderTargetView* glow, bool light);
+	CRenderTarget* owner = nullptr;
 	bool bound = false;   // the glow targets are at slots 2 and 3
 	bool changed = false; // the binder flag or the targets differ from the caller's
 	float saved_reflex_glow = 0.f;
+	u32 saved_emission_mask = 0;
+	bool saved_emission_additive = false;
+	bool replace_emission = false;
 	ID3DRenderTargetView* saved[4] = {}; // the caller's targets, as RCache holds them (not owned)
 	ID3DDepthStencilView* depth = nullptr;
 };

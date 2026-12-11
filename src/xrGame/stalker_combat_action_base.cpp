@@ -21,6 +21,7 @@
 #include "agent_enemy_manager.h"
 #include "inventory_item.h"
 #include "smart_cover.h"
+#include "bodycam_npc_handling.h"
 
 using namespace StalkerSpace;
 
@@ -54,6 +55,13 @@ bool CStalkerActionCombatBase::fire_make_sense() const
 
 void CStalkerActionCombatBase::fire()
 {
+	// Bodycam NPC handling: reaction, raise, sprint exit and stance changes hold fire.
+	if (Bodycam::NpcHandlingActive() && !Bodycam::NpcMayFire(object()))
+	{
+		aim_ready();
+		return;
+	}
+
 	Fvector enemy_position = object().known_enemy_position(object().memory().enemy().selected());
 	Fvector object_position = object().Position();
 	Fvector direction = Fvector().sub(enemy_position, object_position);

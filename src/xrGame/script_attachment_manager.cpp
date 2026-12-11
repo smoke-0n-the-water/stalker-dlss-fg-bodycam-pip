@@ -9,8 +9,27 @@
 #include "CharacterPhysicsSupport.h"
 #include "../xrPhysics/PHElement.h"
 #include "physics_shell_scripted.h"
+#include "../xrEngine/shader_bus.h"
 #include "debug_renderer.h"
 #include "../Layers/xrRender/LightTrack.h"
+
+// find, not operator[]: [] would add a null callback for bone 0, which LoadModel(keep_bc) dereferences
+static bool root_follows_callback(const xr_map<u16, script_attachment_bone_cb*>& callbacks)
+{
+	const auto it = callbacks.find(0);
+	return it != callbacks.end() && it->second && it->second->m_bone_id != BI_NONE;
+}
+
+namespace
+{
+// a motion-end callback that came due in Update(), with its attachment
+struct motion_end_call
+{
+	script_attachment* owner;
+	::luabind::functor<void>* cb;
+};
+xr_vector<motion_end_call> g_motion_end_due;
+}
 
 static void update_visbox_attachment(IKinematics* k)
 {
@@ -234,6 +253,7 @@ script_attachment::script_attachment(LPCSTR name, LPCSTR model_name)
 {
 	m_name = name;
 	m_physics_shell = nullptr;
+	m_owner_id = u16(-1);
 	m_parent_attachment = nullptr;
 	m_parent_object = nullptr;
 	m_toplevel_parent = nullptr;
@@ -268,6 +288,8 @@ script_attachment::script_attachment(LPCSTR name, LPCSTR model_name)
 	m_bStopAtEndAnimIsRunning = false;
 	m_anim_end = 0;
 	m_type = eSA_World;
+	m_hud_category = eSAH_Parent;
+	m_hud_shaders_type = eSA_undefined;
 	m_last_upd_frame = 0;
 	m_current_motion = "idle";
 	m_current_motion_def = nullptr;
@@ -430,19 +452,36 @@ void script_attachment::RenderAt(IDSGraphManager* DM, const Fmatrix& transform)
 	if (!DM->get_HUD() && !m_parent_attachment)
 		DM->add_RenderableUI(this);
 
+	// the draw keeps its caller's tag, set_Object leaves only this attachment's own mask bits
+	const u32 bus_tag = DM->get_BusTag();
+	// one read of the category, a script may change it on another thread
+	const u8 hud_category = m_hud_category;
+	u32 tag = bus_tag;
+	if (hud_category != eSAH_Parent && DM->get_HUD())
+		tag = (tag & ~ShaderBus::hud_mask_bits) |
+			(hud_category == eSAH_Actor ? ShaderBus::hud_att_actor : ShaderBus::hud_att_item);
+
+	// the object drawing this attachment owns its pixels in the id target, a level root draws itself
+	// passes that bind no object leave the id as it was
 	IRenderable* previous_object = DM->get_Object();
+	if (previous_object)
+		m_owner_id = previous_object != this ? previous_object->renderable_ObjectID() : u16(-1);
 	const float previous_fov = DM->get_CustomFOV();
 	DM->set_Object(this);
+	tag |= DM->get_BusTag();
+	DM->set_BusTag(tag);
 	DM->set_CustomFOV(m_custom_fov);
 	Fmatrix submitted_transform = transform;
 	DM->add_Dynamic(Visual(), &submitted_transform);
 	DM->set_CustomFOV(previous_fov);
 	DM->set_Object(previous_object);
+	DM->set_BusTag(tag);
 
 	RenderInstanceAttachments(DM, transform);
 
 	for (auto& pair : m_children)
 		pair.second->Render(Kinematics(), transform, DM);
+	DM->set_BusTag(bus_tag);
 }
 
 void script_attachment::RenderUI(bool defer_r1)
@@ -517,6 +556,18 @@ void script_attachment::Update()
 	if (m_last_upd_frame == Device.dwFrame) return;
 	m_last_upd_frame = Device.dwFrame;
 
+	// children draw in the pass of their root attachment, level attachments draw in the world pass
+	script_attachment* root = this;
+	while (root->m_parent_attachment)
+		root = root->m_parent_attachment;
+
+	const u16 hud_type = (root->m_type == eSA_World || root->m_parent_level) ? eSA_World : eSA_HUD;
+	if (m_hud_shaders_type != hud_type && renderable.visual)
+	{
+		renderable.visual->SetHudShaders(hud_type == eSA_HUD);
+		m_hud_shaders_type = hud_type;
+	}
+
 	if (m_script_ui && m_script_ui_owner && m_script_ui_owner->is_valid())
 		m_script_ui->Update();
 
@@ -525,11 +576,7 @@ void script_attachment::Update()
 		m_bStopAtEndAnimIsRunning = false;
 
         if (m_motion_end_cb)
-        {
-            auto cb = std::exchange(m_motion_end_cb, nullptr);
-            (*cb)();
-            xr_delete(cb);
-        }
+            g_motion_end_due.push_back({ this, std::exchange(m_motion_end_cb, nullptr) });
         else
 		PlayMotion("idle");
 	}
@@ -545,6 +592,27 @@ void script_attachment::Update()
 	{
 		pair.second->Update();
 	}
+}
+
+void script_attachment::RunMotionEndCallbacks()
+{
+	// by index: entries may be added or cleared while callbacks run
+	for (u32 i = 0; i < g_motion_end_due.size(); ++i)
+	{
+		::luabind::functor<void>* cb = std::exchange(g_motion_end_due[i].cb, nullptr);
+		if (!cb)
+			continue; // its attachment was destroyed by an earlier callback
+		(*cb)();
+		xr_delete(cb);
+	}
+	g_motion_end_due.clear();
+}
+
+void script_attachment::ForgetMotionEndCallbacks(script_attachment* owner)
+{
+	for (motion_end_call& call : g_motion_end_due)
+		if (call.owner == owner)
+			xr_delete(call.cb);
 }
 
 void script_attachment::UpdateXFORM(IKinematics* model, Fmatrix* mat)
@@ -567,7 +635,7 @@ void script_attachment::UpdateXFORM(IKinematics* model, Fmatrix* mat)
         return;
     }
 
-    if (!model || (m_bone_callbacks[0] && m_bone_callbacks[0]->m_bone_id != BI_NONE))
+    if (!model || root_follows_callback(m_bone_callbacks))
         renderable.xform = *mat;
     else
         renderable.xform.mul_43(*mat, BoneTransform(model));
@@ -594,10 +662,21 @@ void script_attachment::OnUpdateXFORM()
             light_bone = Kinematics()->LL_GetTransform(Kinematics()->LL_GetBoneRoot());
 
         LM.mul(renderable.xform, light_bone);
+        if (InHudFrame())
+            LM = Device.hud_frame_to_world(LM); // F8: lights are placed in world space
         m_script_light->SetXFORM(LM);
     }
 
     UpdateInstanceAttachments();
+}
+
+// F8: XFORM() follows a HUD matrix, so it is stored in the HUD frame
+bool script_attachment::InHudFrame() const
+{
+	const script_attachment* top = this;
+	while (top->m_parent_attachment)
+		top = top->m_parent_attachment;
+	return top->m_type == eSA_HUD && (smart_cast<CActor*>(top->m_parent_object) || smart_cast<CHudItem*>(top->m_parent_object));
 }
 
 void script_attachment::ForceUpdateXFORM(bool recursive)
@@ -652,7 +731,7 @@ void script_attachment::ForceUpdateXFORM(bool recursive)
 				matrix = &Fidentity;
 			}
 
-			if (!model || (m_bone_callbacks[0] && m_bone_callbacks[0]->m_bone_id != BI_NONE))
+			if (!model || root_follows_callback(m_bone_callbacks))
 				renderable.xform = *matrix;
 			else
 				renderable.xform.mul_43(*matrix, BoneTransform(model));
@@ -661,7 +740,7 @@ void script_attachment::ForceUpdateXFORM(bool recursive)
 			model = m_parent_object->Visual() ? m_parent_object->Visual()->dcast_PKinematics() : nullptr;
 			matrix = m_parent_object->m_instance_holder ? &m_parent_object->m_instance_holder->GetTransform() : & m_parent_object->XFORM();
 
-			if (!model || (m_bone_callbacks[0] && m_bone_callbacks[0]->m_bone_id != BI_NONE))
+			if (!model || root_follows_callback(m_bone_callbacks))
 				renderable.xform = *matrix;
 			else
 				renderable.xform.mul_43(*matrix, BoneTransform(model));
@@ -1226,6 +1305,26 @@ void script_attachment::DBGDrawPhysicsShell()
 	}
 }
 
+// a world attachment draws inside its top attachment, and that one inside its object's root
+IRenderable* script_attachment::renderable_Root()
+{
+	script_attachment* top = this;
+	script_attachment* ahead = this;
+	while (top->m_parent_attachment)
+	{
+		top = top->m_parent_attachment;
+		ahead = ahead && ahead->m_parent_attachment ? ahead->m_parent_attachment->m_parent_attachment : nullptr;
+		// a looped chain has no top and nothing draws it
+		if (ahead == top)
+			return nullptr;
+	}
+	if (top->GetType() != eSA_World)
+		return nullptr;
+	if (top->m_parent_object)
+		return top->m_parent_object->H_Root();
+	return top != this ? top : nullptr;
+}
+
 ::luabind::object script_attachment::GetParent()
 {
 	::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
@@ -1623,7 +1722,7 @@ Fmatrix script_attachment::bone_transform(u16 bone_id, bool bPrev)
 
 	Fmatrix matrix;
 	matrix.mul_43(bPrev ? XFORM_prev() : XFORM(), Kinematics()->LL_GetTransform(bone_id));
-	return matrix;
+	return InHudFrame() ? Device.hud_frame_to_world(matrix) : matrix;
 }
 
 Fvector script_attachment::bone_position(u16 bone_id)
@@ -1691,6 +1790,7 @@ void script_attachment::LoadModel(LPCSTR model_name, bool keep_bc)
 		::Render->model_Delete(renderable.visual);
 	}
 	
+	m_hud_shaders_type = eSA_undefined;
 	renderable.visual = ::Render->model_Create(*m_model_name);
 	R_ASSERT(renderable.visual);
 	R_ASSERT(renderable.visual->dcast_PKinematics());
@@ -2156,6 +2256,8 @@ bool script_attachment::has_shapes()
 
     Fmatrix bone_xform = Kinematics()->LL_GetTransform(id);
     bone_xform.mulA_43(XFORM());
+    if (InHudFrame())
+        bone_xform = Device.hud_frame_to_world(bone_xform); // F8: shapes are reported in world space
 
     Fmatrix bone_xform_global = bone_xform;
 
@@ -2176,6 +2278,7 @@ bool script_attachment::has_shapes()
     if (local)
     {
         Fmatrix* obj_xform = nullptr;
+        bool obj_hud_frame = false;
 
         if (m_toplevel_parent)
         {
@@ -2184,6 +2287,7 @@ bool script_attachment::has_shapes()
                 CActor* act = smart_cast<CActor*>(m_toplevel_parent);
                 CHudItem* itm = smart_cast<CHudItem*>(m_toplevel_parent);
 
+                obj_hud_frame = act || itm;
                 if (act)
                     obj_xform = (toplevel_parent_attachment ? toplevel_parent_attachment->GetParentBone() < 21 : GetParentBone() < 21) ? &g_player_hud->m_transform_2 : &g_player_hud->m_transform;
                 if (itm)
@@ -2202,7 +2306,7 @@ bool script_attachment::has_shapes()
             obj_xform = toplevel_parent_attachment ? &toplevel_parent_attachment->XFORM() : &XFORM();
 
         Fmatrix inv_g = Fidentity;
-        inv_g.invert(*obj_xform);
+        inv_g.invert(obj_hud_frame ? Device.hud_frame_to_world(*obj_xform) : *obj_xform);
         bone_xform.mulA_43(inv_g);
     }
 

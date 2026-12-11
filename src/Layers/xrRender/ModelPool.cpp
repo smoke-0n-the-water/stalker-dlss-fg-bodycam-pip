@@ -2,6 +2,7 @@
 #pragma hdrstop
 
 #include "ModelPool.h"
+#include "../../xrCore/perf_slow_event.h"
 
 // The spawn prefetch thread creates and releases models while the main thread does the same. These two
 // flags describe the call in progress, so each thread needs its own; and the pool, the registry and the
@@ -286,6 +287,7 @@ void CModelPool::DumpLiveInstances()
 
 dxRender_Visual* CModelPool::Instance_Duplicate(dxRender_Visual* V)
 {
+	PERF_SCOPE("model_duplicate", "");
 	R_ASSERT(V);
 	dxRender_Visual* N = Instance_Create(V->Type);
 	N->Copy(V);
@@ -306,6 +308,7 @@ dxRender_Visual* CModelPool::Instance_Duplicate(dxRender_Visual* V)
 
 dxRender_Visual* CModelPool::Instance_Load(const char* N, BOOL allow_register, bool assert)
 {
+	PERF_SCOPE("model_load", N);
 	dxRender_Visual* V;
 	string_path fn;
 	string_path name;
@@ -341,7 +344,7 @@ dxRender_Visual* CModelPool::Instance_Load(const char* N, BOOL allow_register, b
 	if (bLogging)		Msg		("- Uncached model loading: %s",fn);
 #endif // DEBUG
 
-	IReader* data = FS.r_open(fn);
+	IReader* data = [&] { PERF_SCOPE("model_file_open", N); return FS.r_open(fn); }();
 	ogf_header H;
 	data->r_chunk_safe(OGF_HEADER, &H, sizeof(H));
 	V = Instance_Create(H.type);
@@ -358,6 +361,7 @@ dxRender_Visual* CModelPool::Instance_Load(const char* N, BOOL allow_register, b
 
 dxRender_Visual* CModelPool::Instance_Load(LPCSTR name, IReader* data, BOOL allow_register)
 {
+	PERF_SCOPE("model_load_data", name);
 	dxRender_Visual* V;
 
 	ogf_header H;
@@ -477,6 +481,7 @@ dxRender_Visual* CModelPool::Instance_Find(LPCSTR N)
 dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert)
 {
 	PROF_EVENT("CModelPool::Create", PROF_CAT(Streaming));
+	PERF_SCOPE("model_create", name);
 #ifdef _EDITOR
 	if (!name||!name[0])	return 0;
 #endif
@@ -590,6 +595,7 @@ void CModelPool::DeleteInternal(dxRender_Visual* & V, BOOL bDiscard)
 		{
 			// Registry entry found - move it to pool and reset changed shader/texture if necessary
 			xr_vector<IRenderVisual*>* children = V->get_children();
+			V->SetHudShaders(V->hud_def);
 			if (children)
 				for (auto* child : *children)
                 {
@@ -673,34 +679,43 @@ void CModelPool::Discard(dxRender_Visual* & V, BOOL b_complete)
 	{
 		// Base
 		const shared_str& name = it->second;
-		xrSRWLockGuard g(ModelsLock);
-
-		for (u32 i = 0; i < Models.size(); i++)
+		dxRender_Visual* to_delete = nullptr;
 		{
-			auto I = Models.begin() + i;
-			if (I->name == name)
+			xrSRWLockGuard g(ModelsLock);
+
+			for (u32 i = 0; i < Models.size(); i++)
 			{
-				if (b_complete || strchr(*name, '#'))
+				auto I = Models.begin() + i;
+				if (I->name == name)
 				{
-					VERIFY(I->refs>0);
-					I->refs--;
-					if (0 == I->refs)
+					if (b_complete || strchr(*name, '#'))
 					{
-						t_force_discard = TRUE;
-						I->model->Release();
-						xr_delete(I->model);
-						Models.erase(I);
-						t_force_discard = FALSE;
-					}
-					break;
-				}
-				else
-				{
-					if (I->refs > 0)
+						VERIFY(I->refs>0);
 						I->refs--;
-					break;
+						if (0 == I->refs)
+						{
+							to_delete = I->model;
+							Models.erase(I);
+						}
+						break;
+					}
+					else
+					{
+						if (I->refs > 0)
+							I->refs--;
+						break;
+					}
 				}
 			}
+		}
+		if (to_delete)
+		{
+			// Release outside ModelsLock: compound visuals may recursively call Discard() on children.
+			const BOOL prev_force = t_force_discard;
+			t_force_discard = TRUE;
+			to_delete->Release();
+			xr_delete(to_delete);
+			t_force_discard = prev_force;
 		}
 		// Registry
 		forget_instance(V); // r__tex_holder_diag
@@ -733,6 +748,7 @@ void CModelPool::Prefetch()
 
 void CModelPool::Prefetch_One(LPCSTR N, bool assert)
 {
+	Device.WaitSceneRendered(); // GameThread changes this only outside the scene render
 	dxRender_Visual* V = Create(N, 0, assert);
 	if (V)
 		Delete(V,FALSE);

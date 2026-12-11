@@ -205,6 +205,7 @@ public:
 	void BodycamDriveSprintEntry(float progress, Bodycam::SprintEntryDrive drive);
 	bool m_bodycam_entry_probe = false;
 	bool m_bodycam_entry_clip = false;
+    bool m_bodycam_entry_hold = false;
 	shared_str m_bodycam_entry_motion;
 	virtual bool MovingAnimAllowedNow() { return true; }
 
@@ -234,6 +235,10 @@ public:
 	void PrepareHudResources(bool imminent = false);
 	const HudMaterialState* DeferredHudMaterials();
 	bool DeferHudMaterialChange(int id, LPCSTR shader, LPCSTR texture, bool reset);
+	// Like HudItemData, but returns nullptr instead of loading the HUD model when the actor doesn't hold the item
+	attachable_hud_item* HudItemDataIfActor();
+	// Called by HudItemData right after the HUD model is loaded
+	virtual void on_hud_item_data_loaded() {}
 	bool IsAttachedToHUD();
 	virtual bool ParentIsActor();
 	virtual float GetNearWallRange();
@@ -349,6 +354,7 @@ public:
 
 	void ApplyAimModifiers(Fmatrix& matrix);
 	virtual Fmatrix RayTransform();
+	virtual bool RayTransformHud(Fmatrix& matrix) { return false; }
 	virtual void g_fireParams(SPickParam& pp) {};
 	virtual void Ray(SPickParam& pp);
 	void UpdatePick();

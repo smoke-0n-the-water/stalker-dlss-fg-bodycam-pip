@@ -7,6 +7,7 @@
 #include <objbase.h>
 #include "xrCore.h"
 #include "engine_error_logger.h"
+#include "perf_slow_event.h"
 #include "cpu_placement.h"
 
 #pragma comment(lib,"winmm.lib")
@@ -20,6 +21,7 @@
 #include <string>
 
 XRCORE_API xrCore Core;
+XRCORE_API void (*perf_capture::scope_sink)(const char* kind, float ms) = nullptr;
 extern XRCORE_API u32 build_id;
 extern XRCORE_API LPCSTR build_date;
 

@@ -69,7 +69,6 @@ public:
 		}
 		CopyMemory(&B.data[B.count], p, count);
 		B.count += count;
-		VERIFY(B.count < NET_PacketSizeLimit);
 	}
 
 	void w_seek(u32 pos, const void* p, u32 count);
@@ -203,7 +202,7 @@ public:
 	IC void r(void* p, u32 count)
 	{
 		VERIFY(p && count);
-		// A damaged save or an object whose saved data a mod changed reads past the end: see r_overrun.
+		// Reads past the end of the data are logged and bounded by the buffer: see r_overrun.
 		if (count > r_avail())
 		{
 			r_overrun(p, count);
@@ -217,6 +216,8 @@ public:
 	IC u32 r_end() const { return B.count < NET_PacketSizeLimit ? B.count : NET_PacketSizeLimit; }
 	// Bytes left to read; 0, not a wrap, if B.count shrank below r_pos (packet reused for writing)
 	IC u32 r_avail() const { return r_pos < r_end() ? r_end() - r_pos : 0; }
+	// Bytes left in the buffer: reads past the end of the data may still use them (r_overrun)
+	IC u32 r_room() const { return r_pos < NET_PacketSizeLimit ? NET_PacketSizeLimit - r_pos : 0; }
 	void r_overrun(void* p, u32 count);
 	bool r_string_len(u32& len);
 

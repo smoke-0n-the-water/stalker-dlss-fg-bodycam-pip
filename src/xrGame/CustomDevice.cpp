@@ -5,6 +5,7 @@
 #include "player_hud.h"
 #include "weapon.h"
 #include "Missile.h"
+#include "bodycam_camera_stop.h"
 
 CCustomDevice::CCustomDevice()
 {
@@ -323,15 +324,6 @@ void CCustomDevice::Load(LPCSTR section)
 	m_bOldZoom = pSettings->line_exist(hud_sect, "anm_zoom_in") && pSettings->line_exist(hud_sect, "anm_zoom_out");
 }
 
-void CCustomDevice::shedule_Update(u32 dt)
-{
-	inherited::shedule_Update(dt);
-
-	if (!IsWorking()) return;
-
-	Position().set(H_Parent()->Position());
-}
-
 bool CCustomDevice::IsWorking()
 {
 	return m_bWorking && H_Parent() && H_Parent() == Level().CurrentViewEntity();
@@ -588,6 +580,8 @@ void CCustomDevice::UpdateHudAdditional(Fmatrix& trans)
 
 	float fYMag = pActor->fFPCamYawMagnitude;
 	float fPMag = pActor->fFPCamPitchMagnitude;
+	// Bodycam: the stop returns below wait for a real stop, not one unchanged frame (bodycam_camera_stop.h).
+	const Bodycam::CameraStops stops = Bodycam::UpdateCameraStops(fYMag, fPMag, Device.dwFrame, Device.fTimeGlobal);
 
 	float fStrafeMaxTime = hi->m_measures.m_strafe_offset[2][idx].y;
 	// Макс. время в секундах, за которое мы наклонимся из центрального положения
@@ -619,7 +613,7 @@ void CCustomDevice::UpdateHudAdditional(Fmatrix& trans)
 		m_fLR_CameraFactor -= (fYMag * fAvgTimeDelta * 0.75f);
 		clamp(m_fLR_CameraFactor, -fCamLimitBlend, fCamLimitBlend);
 	}
-	else
+	else if (stops.yaw)
 	{
 		//--> Камера не поворачивается - убираем наклон
 		if (m_fLR_CameraFactor < 0.0f)
@@ -794,7 +788,7 @@ void CCustomDevice::UpdateHudAdditional(Fmatrix& trans)
 	m_fUD_InertiaFactor *= clampr(1.f - fAvgTimeDelta * fInertiaReturnSpeedMod, 0.0f, 1.0f);
 
 	// Минимальное линейное затухание инерции при покое (горизонталь)
-	if (fYMag == 0.0f)
+	if (stops.yaw)
 	{
 		float fRetSpeedMod = (fYMag == 0.0f ? 1.0f : 0.75f) * (fInertiaReturnSpeedMod * 0.075f);
 		if (m_fLR_InertiaFactor < 0.0f)
@@ -810,7 +804,7 @@ void CCustomDevice::UpdateHudAdditional(Fmatrix& trans)
 	}
 
 	// Минимальное линейное затухание инерции при покое (вертикаль)
-	if (fPMag == 0.0f)
+	if (stops.pitch)
 	{
 		float fRetSpeedMod = (fPMag == 0.0f ? 1.0f : 0.75f) * (fInertiaReturnSpeedMod * 0.075f);
 		if (m_fUD_InertiaFactor < 0.0f)

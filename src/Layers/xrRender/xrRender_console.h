@@ -213,6 +213,26 @@ extern ECORE_API float ps_r2_dhemi_light_scale; // 1.f
 extern ECORE_API float ps_r2_dhemi_light_flow; // .1f
 extern ECORE_API int ps_r2_dhemi_count; // 5
 extern ECORE_API int ps_r2_shadow_omnipart_vischeck;
+extern ECORE_API int ps_r__light_shadow_budget;
+extern ECORE_API int ps_r__light_shadow_budget_fov;
+extern ECORE_API float ps_r__light_shadow_budget_behind;
+extern ECORE_API int ps_r__light_shadow_budget_hold;
+extern ECORE_API int ps_r__light_shadow_cache;
+extern ECORE_API int ps_r__light_shadow_cache_mb;
+extern ECORE_API int ps_r__light_shadow_cache_vram_pct;
+// true when the static shadow cache can keep lights (lights_render.cpp)
+bool light_shadow_cache_active();
+extern ECORE_API int ps_r__spike_log;
+// Main-thread render times of the current frame, for the r__spike_log line (r4_R_render.cpp)
+struct FrameSpikeTimes
+{
+	u32 frame = 0;
+	float render_ms = 0.f, traverse_ms = 0.f, sun_ms = 0.f, lights_ms = 0.f, turn_deg = 0.f;
+	u32 smaps = 0, cache_builds = 0, cache_misses = 0;
+};
+extern FrameSpikeTimes g_spike;
+extern ECORE_API int ps_r__sun_cache_mid;
+extern ECORE_API int ps_r__sun_cache_far;
 extern ECORE_API float ps_r2_slight_fade; // 1.f
 extern ECORE_API float ps_r2_shadow_lod_min; // 1.f
 extern ECORE_API int ps_r2_wait_sleep;
@@ -223,6 +243,7 @@ extern ECORE_API Fvector ps_r2_drops_control; // r2-only
 extern ECORE_API int ps_r2_nightvision;
 extern ECORE_API int scope_fake_enabled; //crookr
 extern ECORE_API int scope_3D_fake_enabled; // Redotix99: for 3D Shader Based Scopes
+#include "render_counters.h"
 #include "svp_console.h" // true PiP svp cvars, the complete extern set
 extern ECORE_API Fvector4 scope_objective_lens_offset;
 extern ECORE_API int r__gpu_markers; // RenderDoc: per-batch GPU debug events + resource naming
@@ -439,6 +460,9 @@ extern ECORE_API int ps_r__tex_evict_interval;
 
 // Texture residency, phase 1-2: non-blocking binds and wait/VRAM telemetry
 extern ECORE_API int ps_r__tex_nowait;
+extern ECORE_API int ps_r__tex_stream_vram_pct;
+extern ECORE_API int ps_r__tex_stream;
+extern ECORE_API u32 ps_r__tex_stream_budget;
 extern ECORE_API int ps_r__tex_wait_log;
 extern ECORE_API int ps_r__tex_vram_log;
 // Phase 3a: unload idle textures while VRAM is over budget

@@ -571,11 +571,13 @@ bool CObjectSpace::BoxQuery(Fvector const& box_center,
 
 int CObjectSpace::GetNearest(xr_vector<CObject*>& q_nearest, const Fvector& point, float range, CObject* ignore_object)
 {
-	return GetNearest(
+	const int count = GetNearest(
 		CObjectSpaceThreadData::r_spatial,
 		q_nearest,
 		point,
 		range,
 		ignore_object
 	);
+	CObjectSpaceThreadData::r_spatial.clear();
+	return count;
 }

@@ -7,6 +7,8 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "pch_script.h"
+#include <algorithm>
+#include <cmath>
 #include "../xrEngine/LightAnimLibrary.h"
 #include "level.h"
 #include "actor.h"
@@ -1056,7 +1058,8 @@ void remove_cam_position_direction(float smoothing)
 	if (!actor->m_FPCam)
 		return;
 
-	actor->m_FPCam->m_customSmoothing = _max(1, (unsigned int)smoothing);
+	// Script input: NaN, negative or huge values would cast to an endless release.
+	actor->m_FPCam->m_customSmoothing = std::isfinite(smoothing) ? unsigned(std::clamp(smoothing, 1.f, 1e6f)) : 1u;
 	actor->m_FPCam->m_releasing = true;
 }
 
@@ -1183,39 +1186,6 @@ float get_cam_effector_fov(int id)
 	return e ? e->m_fov : 0.0f;
 }
 
-u32 queue_actor_camera_delta(float yaw_delta, float pitch_delta)
-{
-	CActor* actor = Actor();
-	return actor ? actor->cam_QueueScriptCameraDelta(yaw_delta, pitch_delta) : 0;
-}
-
-// Angular mouse look for script-only motion tests; shares queue/ack/cancellation.
-u32 queue_actor_mouse_look(float yaw_delta, float pitch_delta)
-{
-	CActor* actor = Actor();
-	return actor ? actor->cam_QueueScriptCameraDelta(yaw_delta, pitch_delta, true) : 0;
-}
-
-u32 poll_actor_camera_delta(u32 request_id, float& yaw, float& pitch)
-{
-	CActor* actor = Actor();
-	CActor::EScriptCameraDeltaStatus status;
-	Fvector2 applied = { 0.f, 0.f };
-	yaw = 0.f;
-	pitch = 0.f;
-	if (!actor || !actor->cam_PollScriptCameraDelta(request_id, status, applied))
-		return 0;
-
-	yaw = applied.x;
-	pitch = applied.y;
-	return status + 1;
-}
-
-bool cancel_actor_camera_delta(u32 request_id)
-{
-	CActor* actor = Actor();
-	return actor && actor->cam_CancelScriptCameraDelta(request_id);
-}
 
 
 bool check_cam_effector(int id)
@@ -1264,6 +1234,13 @@ float get_music_volume() {
 void set_music_volume(float v) {
 	psSoundVMusicFactor = v;
 	clamp(psSoundVMusicFactor, 0.0f, 1.0f);
+}
+
+// EBU R128 loudness of the final mix. Lua: local ok, momentary, short_term, peak = level.get_output_loudness()
+bool get_output_loudness(float& momentary, float& short_term, float& peak)
+{
+	momentary = short_term = peak = -70.0f;
+	return ::Sound && ::Sound->get_output_loudness(momentary, short_term, peak);
 }
 
 #include "actor_statistic_mgr.h"
@@ -1847,6 +1824,7 @@ void reload_language()
 }
 
 #include "player_hud.h"
+#include "../xrEngine/CameraBase.h"
 
 void hud_adj_offs(int off, int idx, float x, float y, float z)
 {
@@ -1879,8 +1857,15 @@ void hud_adj_offs(int off, int idx, float x, float y, float z)
 void set_hud_offset(int type, int idx, float x, float y, float z)
 {
 	attachable_hud_item * hi = g_player_hud->attached_item(0);
-	if (hi)
-		hi->m_measures.m_hands_offset[type][idx].set(x, y, z);
+	if (!hi)
+		return;
+	auto& offsets = hi->m_measures.m_hands_offset; // [2][9]: a wrong index would write over the item's other data
+	if (type < 0 || type >= int(std::size(offsets)) || idx < 0 || idx >= int(std::size(offsets[0])))
+	{
+		Msg("! set_hud_offset: type %d / idx %d out of range", type, idx);
+		return;
+	}
+	offsets[type][idx].set(x, y, z);
 }
 
 void set_hud_offset(int type, int idx, const Fvector& offs)
@@ -1890,7 +1875,7 @@ void set_hud_offset(int type, int idx, const Fvector& offs)
 
 Fmatrix get_hud_transform()
 {
-	return g_player_hud->m_transform_2;
+	return Device.hud_frame_to_world(g_player_hud->m_transform_2);
 }
 
 #include "Inventory.h"
@@ -1942,14 +1927,73 @@ u32 PlayHudMotion(u8 hand, LPCSTR itm_name, LPCSTR anm_name, bool bMixIn = true,
 	return g_player_hud->script_anim_play(hand, itm_name, anm_name, bMixIn, speed);
 }
 
-u32 PlayHudMotionBodycam(u8 hand, LPCSTR itm_name, LPCSTR anm_name, bool bMixIn, float speed, float lowering_influence)
+// hand 0 is the right, 1 the left, 2 both
+void SetHudMotionFreelook(u8 hand, bool keep)
 {
-	return g_player_hud->script_anim_play(hand, itm_name, anm_name, bMixIn, speed, lowering_influence);
+	if (!g_player_hud)
+		return;
+
+	if (hand > 2)
+	{
+		Msg("!set_hud_motion_freelook called with part %d, must be 0, 1 or 2", hand);
+		return;
+	}
+
+	g_player_hud->SetScriptAnimFreelook(hand, keep);
+}
+
+// weights for the hands hud, held item and own section sway values of a kept hand
+void SetHudSway(u8 hand, float hands, float item, float own)
+{
+	if (!g_player_hud)
+		return;
+
+	if (hand > 2 || hands < 0.f || item < 0.f || own < 0.f || !_valid(hands + item + own))
+	{
+		Msg("!set_hud_sway called with part %d and weights %.3f %.3f %.3f, part must be 0, 1 or 2 and weights finite and not negative", hand, hands, item, own);
+		return;
+	}
+
+	g_player_hud->SetHudSway(hand, hands, item, own);
+}
+
+void SetHudSwaySection(u8 hand, LPCSTR section)
+{
+	if (!g_player_hud)
+		return;
+
+	if (hand > 2)
+	{
+		Msg("!set_hud_sway_section called with part %d, must be 0, 1 or 2", hand);
+		return;
+	}
+
+	if (!section || !section[0] || !pSettings->section_exist(section))
+	{
+		Msg("!set_hud_sway_section called with missing section [%s]", section ? section : "");
+		return;
+	}
+
+	g_player_hud->SetHudSwaySection(hand, section);
+}
+
+void ClearHudSway(u8 hand)
+{
+	if (!g_player_hud)
+		return;
+
+	if (hand > 2)
+	{
+		Msg("!clear_hud_sway called with part %d, must be 0, 1 or 2", hand);
+		return;
+	}
+
+	g_player_hud->ClearHudSway(hand);
 }
 
 void StopHudMotion()
 {
-	g_player_hud->StopScriptAnim();
+	g_player_hud->StopScriptAnim(true);
 }
 
 void SetHudMotionLock(float target, float time)
@@ -1966,6 +2010,65 @@ float MotionLength(LPCSTR section, LPCSTR name, float speed)
 bool AllowHudMotion()
 {
 	return g_player_hud->allow_script_anim();
+}
+
+bool HudMotionExists(LPCSTR section, LPCSTR anm_name)
+{
+	if (!g_player_hud || !g_player_hud->m_model)
+		return false;
+
+	if (!section || !section[0] || !anm_name || !anm_name[0])
+	{
+		Msg("!hud_motion_exists called with an empty section or motion name");
+		return false;
+	}
+
+	if (!pSettings->section_exist(section))
+	{
+		Msg("!hud_motion_exists section [%s] does not exist", section);
+		return false;
+	}
+
+	player_hud_motion_container* pm = g_player_hud->get_hand_motions(section);
+	player_hud_motion* phm = pm ? pm->find_motion(anm_name) : nullptr;
+
+	return phm && !phm->m_animations.empty() && g_player_hud->m_model->ID_Cycle_Safe(phm->m_base_name).valid();
+}
+
+int HudMotionBlockedReason()
+{
+	if (!g_player_hud)
+		return 0;
+
+	return g_player_hud->script_anim_blocked_reason();
+}
+
+::luabind::object HudMotionPart()
+{
+	lua_State* L = ai().script_engine().lua();
+
+	if (g_player_hud && g_player_hud->script_anim_part < 3)
+		return ::luabind::object(L, int(g_player_hud->script_anim_part));
+
+	::luabind::object none(L);
+	lua_pushnil(L);
+	none.set();
+
+	return none;
+}
+
+bool HudNeedsBlend(u8 part)
+{
+	if (!g_player_hud)
+		return false;
+
+	if (part > 1)
+	{
+		Msg("!hud_needs_blend called with part %d, must be 0 or 1", part);
+		return false;
+	}
+
+	return g_player_hud->need_blend_anm(part);
 }
 
 bool MotionExists(LPCSTR model_path, LPCSTR motion_name)
@@ -1985,12 +2088,6 @@ void PlayBlendAnm(LPCSTR name, u8 part, float speed, float power, bool bLooped, 
 	g_player_hud->PlayBlendAnm(name, part, speed, power, bLooped, no_restart, pivot_bone);
 }
 
-void PlayBlendAnmBodycam(LPCSTR name, u8 part, float speed, float power, bool bLooped, bool no_restart,
-	LPCSTR pivot_bone, float lowering_influence)
-{
-	g_player_hud->PlayBlendAnm(name, part, speed, power, bLooped, no_restart, pivot_bone, lowering_influence);
-}
-
 void StopBlendAnm(LPCSTR name, bool bForce)
 {
 	g_player_hud->StopBlendAnm(name, bForce);
@@ -2004,6 +2101,164 @@ void StopAllBlendAnms(bool bForce)
 float SetBlendAnmTime(LPCSTR name, float time)
 {
 	return g_player_hud->SetBlendAnmTime(name, time);
+}
+
+void StopBlendAnmFade(LPCSTR name, bool bForce, float fade_ms)
+{
+	if (!g_player_hud)
+		return;
+
+	g_player_hud->StopBlendAnmFade(name, bForce, fade_ms / 1000.f);
+}
+
+bool BlendAnmState(LPCSTR name, bool& active, float& blend)
+{
+	if (!g_player_hud)
+	{
+		active = false;
+		blend = 0.f;
+		return false;
+	}
+
+	return g_player_hud->BlendAnmState(name, active, blend);
+}
+
+bool BlendAnmExists(LPCSTR name)
+{
+	if (!name || !name[0])
+	{
+		Msg("!hud_anm_exists called with an empty name");
+		return false;
+	}
+
+	string_path full_path;
+
+	return !!FS.exist(full_path, "$level$", name) || !!FS.exist(full_path, "$game_anims$", name);
+}
+
+void SetBlendMoveAnimsOverride(const ::luabind::object& mode)
+{
+	if (!mode || mode.type() != LUA_TBOOLEAN)
+		g_blend_move_anims_override = -1;
+	else
+		g_blend_move_anims_override = ::luabind::object_cast<bool>(mode) ? 1 : 0;
+
+	if (g_player_hud)
+		g_player_hud->updateMovementLayerState();
+}
+
+bool GetBlendMoveAnims()
+{
+	return blend_move_anims_enabled();
+}
+
+bool SetBareHands(const ::luabind::object& section)
+{
+	if (!g_player_hud)
+		return false;
+
+	if (!section || section.type() != LUA_TSTRING)
+		return g_player_hud->SetBareHands(nullptr);
+
+	return g_player_hud->SetBareHands(::luabind::object_cast<LPCSTR>(section));
+}
+
+::luabind::object GetBareHands()
+{
+	lua_State* L = ai().script_engine().lua();
+
+	if (g_player_hud && g_player_hud->bare_hands_section().size())
+		return ::luabind::object(L, g_player_hud->bare_hands_section().c_str());
+
+	::luabind::object none(L);
+	lua_pushnil(L);
+	none.set();
+
+	return none;
+}
+
+// part 0 is the right hand, 1 the left hand, 2 both, angles in degrees and position in metres
+void SetHudOffset(u8 part, float x, float y, float z, float pitch, float yaw, float roll, float blend_ms)
+{
+	if (!g_player_hud)
+		return;
+
+	if (part > 2)
+	{
+		Msg("!set_hud_offset called with part %d, must be 0, 1 or 2", part);
+		return;
+	}
+
+	Fvector pos = { x, y, z };
+	Fvector rot = { yaw, pitch, roll };
+
+	g_player_hud->SetHudOffset(part, pos, rot, blend_ms / 1000.f);
+}
+
+void ClearHudOffset(u8 part, float blend_ms)
+{
+	if (!g_player_hud)
+		return;
+
+	if (part > 2)
+	{
+		Msg("!clear_hud_offset called with part %d, must be 0, 1 or 2", part);
+		return;
+	}
+
+	g_player_hud->ClearHudOffset(part, blend_ms / 1000.f);
+}
+
+// 0 = disabled, 1 = enabling, 2 = enabled, 3 = disabling
+int ActorFreelookState()
+{
+	CActor* actor = g_actor;
+	if (!actor)
+		return 0;
+
+	switch (actor->cam_freelook)
+	{
+	case eflEnabling:
+		return 1;
+	case eflEnabled:
+		return 2;
+	case eflDisabling:
+		return 3;
+	default:
+		return 0;
+	}
+}
+
+// signed radians between the body yaw and the camera yaw
+float ActorFreelookYawSplit()
+{
+	CActor* actor = g_actor;
+	if (!actor || !actor->cam_FirstEye())
+		return 0.f;
+
+	float body_yaw = -angle_normalize_signed(actor->old_torso_yaw);
+	float cam_yaw = -angle_normalize_signed(actor->cam_FirstEye()->yaw);
+
+	return angle_difference_signed(body_yaw, cam_yaw);
+}
+
+// slot 0 is the right hand, 1 the left hand, 2 the scope
+CScriptGameObject* HudAttachedItem(u16 slot)
+{
+	if (!g_player_hud)
+		return nullptr;
+
+	if (slot > SCOPE_ATTACH_IDX)
+	{
+		Msg("!hud_attached_item called with slot %d, must be 0, 1 or 2", slot);
+		return nullptr;
+	}
+
+	attachable_hud_item* item = g_player_hud->attached_item(slot);
+	if (!item || !item->m_parent_hud_item || !item->m_parent_hud_item->has_object())
+		return nullptr;
+
+	return item->m_parent_hud_item->object().lua_game_object();
 }
 
 void block_all_except_movement(bool b)
@@ -2100,10 +2355,15 @@ const Fvector3 world2ui_with_depth(Fvector pos, bool hud = false, bool allow_off
 	world.identity();
 	world.c = pos;
 
+	// the frame's main camera (CRenderDevice::frame_camera), not the viewport being drawn
+	const auto& camera = Device.frame_camera;
 	if (hud)
-		res.mul(Device.mFullTransformHud, world);
+	{
+		world.c.sub(camera.hud_origin); // F8: the HUD transform is in the HUD frame of this origin
+		res.mul(camera.full_transform_hud, world);
+	}
 	else
-		res.mul(Device.mFullTransform, world);
+		res.mul(camera.full_transform, world);
 
 	Fvector4 v_res;
 
@@ -2118,11 +2378,11 @@ const Fvector3 world2ui_with_depth(Fvector pos, bool hud = false, bool allow_off
 		if (abs(v_res.x) > 1.f || abs(v_res.y) > 1.f) return { -9999,0 };
 	}
 
-	float x = (1.f + v_res.x) / 2.f * (Device.dwWidth);
-	float y = (1.f - v_res.y) / 2.f * (Device.dwHeight);
+	float x = (1.f + v_res.x) / 2.f * (camera.width);
+	float y = (1.f - v_res.y) / 2.f * (camera.height);
 
-	float width_fk = Device.dwWidth / UI_BASE_WIDTH;
-	float height_fk = Device.dwHeight / UI_BASE_HEIGHT;
+	float width_fk = camera.width / UI_BASE_WIDTH;
+	float height_fk = camera.height / UI_BASE_HEIGHT;
 
 	x /= width_fk;
 	y /= height_fk;
@@ -2183,7 +2443,7 @@ void ui2world(Fvector2 pos, bool allow_offscreen, Fvector& res, u16& obj_id)
 	pos.x = 2 * pos.x / UI_BASE_WIDTH - 1;
 	pos.y = 1 - 2 * pos.y / UI_BASE_HEIGHT;
 
-	Fmatrix mProject = Device.mFullTransform;
+	Fmatrix mProject = Device.frame_camera.full_transform;
 
 	// 4x4 invert of camera matrix
 	{
@@ -2237,7 +2497,7 @@ void ui2world(Fvector2 pos, bool allow_offscreen, Fvector& res, u16& obj_id)
 	// perform ray cast to get actual position
 	collide::rq_result R;
 	CObject* ignore = Actor();
-	Fvector start = Device.vCameraPosition;
+	Fvector start = Device.frame_camera.position;
 	Fvector dir;
 	dir.set(res).sub(start).normalize();
 	start.mad(dir, R_VIEWPORT_NEAR);
@@ -2410,8 +2670,9 @@ Fvector g_get_target_pos(ETraceTarget tt)
 	{
 		CActor* pActor = Actor();
 		Fmatrix mat = pp->barrel_matrix;
+		const auto& c = Device.frame_camera;
 		if (pActor && pActor->HUDview())
-			Device.hud_to_world(mat);
+			Device.hud_to_world(mat, c.project_hud, c.view, c.inv_view, c.inv_project);
 		return Fvector().mad(mat.c, mat.k, pp->result.range);
 	}
 	return Fvector().set(0, 0, 0);
@@ -2467,12 +2728,7 @@ bool actor_safemode()
 
 void actor_set_safemode(bool status)
 {
-	// Classic sprint transition: lowering asked for during the sprint start
-	// waits for full sprint speed; a raise cancels a waiting lowering.
-	if (!status)
-		Actor()->BodycamCancelSprintLowering();
-	else if (Actor()->BodycamDeferSprintLowering())
-		return;
+	if (Actor()->BodycamDeferSafemode(status)) return; // Bodycam sprint transition
 	if (Actor()->is_safemode() != status)
 	{
 		CWeapon* wep = smart_cast<CWeapon*>(Actor()->inventory().ActiveItem());
@@ -2908,8 +3164,13 @@ void clear_hand_pose(u8 hand, float accrue = 0.f, float falloff = 0.f)
 
 ::luabind::object list_hand_motions(LPCSTR section)
 {
-	const player_hud_motion_container* motions = g_player_hud->get_hand_motions(section);
 	::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
+	if (!pSettings->section_exist(section)) // as set_hand_pose: the loader's r_section is a fatal error on a missing section
+	{
+		Msg("! list_hand_motions: section [%s] does not exist", section);
+		return table;
+	}
+	const player_hud_motion_container* motions = g_player_hud->get_hand_motions(section);
 	if (!motions) return table;
 
 	for (const player_hud_motion& motion : motions->m_anims)
@@ -3317,6 +3578,7 @@ void CLevel::script_register(lua_State* L)
 			def("set_snd_volume", &set_snd_volume),
 			def("get_music_volume", &get_music_volume),
 			def("set_music_volume", &set_music_volume),
+			def("get_output_loudness", &get_output_loudness, pure_out_value<1>() + pure_out_value<2>() + pure_out_value<3>()),
 
 			// demonized: Set custom camera position and direction with movement smoothing (for cutscenes, etc)
 			def("set_cam_custom_position_direction", ((void (*)(Fvector&, Fvector&, unsigned int, bool, bool))& set_cam_position_direction)),
@@ -3348,11 +3610,6 @@ void CLevel::script_register(lua_State* L)
 			def("get_cam_effector_length", &get_cam_effector_length),
 			def("set_cam_effector_fov", &set_cam_effector_fov),
 			def("get_cam_effector_fov", &get_cam_effector_fov),
-			def("queue_actor_camera_delta", &queue_actor_camera_delta),
-			def("queue_actor_mouse_look", &queue_actor_mouse_look),
-			def("poll_actor_camera_delta", &poll_actor_camera_delta,
-				pure_out_value<2>() + pure_out_value<3>()),
-			def("cancel_actor_camera_delta", &cancel_actor_camera_delta),
 			def("check_cam_effector", &check_cam_effector),
 
 			def("add_pp_effector", &add_pp_effector),
@@ -3378,6 +3635,8 @@ void CLevel::script_register(lua_State* L)
 			def("hold_action", &LevelHoldAction),
 
 			def("actor_moving_state", &ActorMovingState),
+			def("actor_freelook_state", &ActorFreelookState),
+			def("actor_freelook_yaw_split", &ActorFreelookYawSplit),
 			def("get_env_rads", &get_env_rads),
 			def("get_texture_size", &get_texture_size),
 			def("iterate_nearest", &iterate_nearest),
@@ -3566,17 +3825,33 @@ void CLevel::script_register(lua_State* L)
 		def("set_hand_motion_marks", set_hand_motion_marks),
 		def("set_part_cycle_time", set_part_cycle_time),
 		def("play_hud_motion", PlayHudMotion),
-		def("play_hud_motion_bodycam", PlayHudMotionBodycam),
+		def("set_hud_motion_freelook", SetHudMotionFreelook),
+		def("set_hud_sway", SetHudSway),
+		def("set_hud_sway_section", SetHudSwaySection),
+		def("clear_hud_sway", ClearHudSway),
 		def("stop_hud_motion", StopHudMotion),
 		def("set_hud_motion_lock", SetHudMotionLock),
 		def("get_motion_length", MotionLength),
 		def("hud_motion_allowed", AllowHudMotion),
 		def("motion_exists", MotionExists),
+		def("hud_motion_exists", HudMotionExists),
+		def("hud_motion_blocked_reason", HudMotionBlockedReason),
+		def("hud_motion_part", HudMotionPart),
+		def("hud_needs_blend", HudNeedsBlend),
 		def("play_hud_anm", PlayBlendAnm),
-		def("play_hud_anm_bodycam", PlayBlendAnmBodycam),
 		def("stop_hud_anm", StopBlendAnm),
+		def("stop_hud_anm_fade", StopBlendAnmFade),
 		def("stop_all_hud_anms", StopAllBlendAnms),
 		def("set_hud_anm_time", SetBlendAnmTime),
+		def("hud_anm_state", BlendAnmState, pure_out_value<2>() + pure_out_value<3>()),
+		def("hud_anm_exists", BlendAnmExists),
+		def("hud_attached_item", HudAttachedItem),
+		def("set_blend_move_anims_override", SetBlendMoveAnimsOverride),
+		def("get_blend_move_anims", GetBlendMoveAnims),
+		def("set_bare_hands", SetBareHands),
+		def("get_bare_hands", GetBareHands),
+		def("set_hud_offset", SetHudOffset),
+		def("clear_hud_offset", ClearHudOffset),
 		def("only_allow_movekeys", block_all_except_movement),
 		def("only_movekeys_allowed", only_movement_allowed),
 		def("set_actor_allow_ladder", set_actor_allow_ladder),

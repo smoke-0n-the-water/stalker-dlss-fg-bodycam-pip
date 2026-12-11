@@ -158,6 +158,7 @@ bool IGame_Level::Load(u32 dwNum)
 
 	Device.seqFrame.Add(this);
 
+	ShaderBus::level_loaded();
 	ShaderBus::dump();
 
 	//SECUROM_MARKER_PERFORMANCE_OFF(10)
@@ -367,7 +368,7 @@ void IGame_Level::SoundEvent_Dispatch()
 				D.source->g_type,
 				D.source->g_userdata,
 
-				D.source->feedback->is_2D() ? Device.vCameraPosition : D.source->feedback->get_params()->position,
+				D.source->feedback->is_2D() ? Device.frame_camera.position : D.source->feedback->get_params()->position,
 				D.power
 			);
 		}

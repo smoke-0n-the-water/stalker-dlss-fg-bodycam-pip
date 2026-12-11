@@ -1,4 +1,5 @@
 #include "pch_script.h"
+#include "../xrCore/perf_slow_event.h"
 #include "Actor_Flags.h"
 #include "hudmanager.h"
 #include "../xrCore/svp_log.h"
@@ -92,6 +93,7 @@
 #include "xrEngine\x_ray.h"
 #include "ui/UIHudStatesWnd.h"
 #include "script_attachment_manager.h"
+#include "../xrEngine/shader_bus.h"
 
 #ifdef STATIONARYMGUN_NEW
 #include "WeaponStatMgun.h"
@@ -362,10 +364,23 @@ void set_box_y_offset(LPCSTR section, CPHMovementControl& mc, u32 box_num, float
 
 void CActor::Load(LPCSTR section)
 {
-	inherited::Load(section);
-	material().Load(section);
-	CInventoryOwner::Load(section);
-	m_location_manager->Load(section);
+	PERF_SCOPE("actor_load", section, Device.dwFrame);
+	{
+		PERF_SCOPE("actor_load_part", "entity load", Device.dwFrame);
+		inherited::Load(section);
+	}
+	{
+		PERF_SCOPE("actor_load_part", "material load", Device.dwFrame);
+		material().Load(section);
+	}
+	{
+		PERF_SCOPE("actor_load_part", "inventory owner load", Device.dwFrame);
+		CInventoryOwner::Load(section);
+	}
+	{
+		PERF_SCOPE("actor_load_part", "location manager load", Device.dwFrame);
+		m_location_manager->Load(section);
+	}
 
 	if (GameID() == eGameIDSingle)
 		OnDifficultyChanged();
@@ -423,7 +438,10 @@ void CActor::Load(LPCSTR section)
 		character_physics_support()->movement()->SetActorRestrictorRadius(
 			rtMonsterMedium,
 			pSettings->r_float(section, "medium_monster_restrictor_radius"));
-	character_physics_support()->movement()->Load(section);
+	{
+		PERF_SCOPE("actor_load_part", "movement load", Device.dwFrame);
+		character_physics_support()->movement()->Load(section);
+	}
 
 	set_box(section, *character_physics_support()->movement(), 2);
 	set_box(section, *character_physics_support()->movement(), 1);
@@ -453,10 +471,14 @@ void CActor::Load(LPCSTR section)
     m_fFeelGrenadeTime = pSettings->r_float(section, "feel_grenade_time");
     m_fFeelGrenadeTime *= 1000.0f;
 
-	character_physics_support()->in_Load(section);
+	{
+		PERF_SCOPE("actor_load_part", "physics load", Device.dwFrame);
+		character_physics_support()->in_Load(section);
+	}
 
 	if (!g_dedicated_server)
 	{
+		PERF_SCOPE("actor_load_part", "actor sound creation", Device.dwFrame);
 		LPCSTR hit_snd_sect = pSettings->r_string(section, "hit_sounds");
 		for (int hit_type = 0; hit_type < (int)ALife::eHitTypeMax; ++hit_type)
 		{
@@ -1323,6 +1345,7 @@ void CActor::UpdateCL()
 	}
 	Fmatrix trans;
 	Cameras().hud_camera_Matrix(trans);
+	const Fvector hud_camera = trans.c;
 	// The HUD camera is the effector camera; carry the footstep head motion
 	// so the weapon rides with the eye instead of staying behind.
 	Fvector footstep_offset;
@@ -1336,7 +1359,20 @@ void CActor::UpdateCL()
 	if (IsFocused() && !reference_frame)
 	{
 		g_player_hud->update(trans);
+		cam_BodycamPublishHudEye(hud_camera);
 		cam_BodycamApplyRegrip();
+	}
+
+	if (this == g_actor && cam_active == eacFirstEye && !m_script_attachments.empty())
+	{
+		Fmatrix cam;
+		Cameras().camera_Matrix(cam);
+		for (auto& pair : m_script_attachments)
+		{
+			script_attachment* att = pair.second;
+			if (att->GetType() == eSA_CamAttached)
+				att->UpdateXFORM(nullptr, &cam);
+		}
 	}
 
 	if (psActorFlags.test(AF_MULTI_ITEM_PICKUP))
@@ -2231,21 +2267,17 @@ void CActor::RenderCamAttached(IDSGraphManager* DM)
 	{
 		if (GetAttachments()->size())
 		{
-			Fmatrix cam;
-			Cameras().camera_Matrix(cam);
 			DM->set_HUD(TRUE);
 			DM->set_CamAttached(TRUE);
 			DM->set_Object(this);
+			DM->set_BusTag(ShaderBus::hud_cam);
 
 			for (auto& pair : m_script_attachments)
 			{
 				script_attachment* att = pair.second;
 
 				if (att->GetType() == eSA_CamAttached)
-				{
-					att->UpdateXFORM(nullptr, &cam);
 					att->renderable_Render(DM);
-				}
 			}
 
 			DM->set_CamAttached(FALSE);
@@ -2671,6 +2703,7 @@ void CActor::ForceTransform(const Fmatrix& m)
 	//character_physics_support()->movement()->SetVelocity( 0, 0, 0 );
 
 	character_physics_support()->ForceTransform(m);
+	Device.CameraCut();
 	const float block_damage_time_seconds = 2.f;
 	if (!IsGameTypeSingle())
 		character_physics_support()->movement()->BlockDamageSet(u64(block_damage_time_seconds / fixed_step));
@@ -2782,18 +2815,12 @@ void CActor::UpdateArtefactsOnBeltAndOutfit()
 	PROF_EVENT(PROF_CAT(GameLogic));
 	static float update_time = 0;
 
-	float f_update_time = 0;
-
+	update_time += conditions().fdelta_time();
 	if (update_time < ARTEFACTS_UPDATE_TIME)
-	{
-		update_time += conditions().fdelta_time();
 		return;
-	}
-	else
-	{
-		f_update_time = update_time;
-		update_time = 0.0f;
-	}
+
+	const float f_update_time = update_time;
+	update_time = 0.0f;
 
 	for (TIItemContainer::iterator it = inventory().m_belt.begin();
 	     inventory().m_belt.end() != it; ++it)

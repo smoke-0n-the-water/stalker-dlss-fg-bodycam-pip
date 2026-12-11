@@ -11,48 +11,57 @@
 #include "../../Include/xrAPI/xrAPI.h"          // pip DRender, the debug-line backend for the scope_debug world overlay
 #include "../../Include/xrRender/DebugRender.h" // pip IDebugRender::add_lines
 #include "../xrRender/SkeletonX.h"              // pip CSkeletonX for the skinned lens bone transform
+#include "svp_optics.h"
 #include "svp_camera.h"                         // pip svpCamera + the hud geometry snapshot
 #include "svp_lens_lighting.h"
 #include "scope_vslr_renderer.h"
 #include "svp_stats.h"                          // pip per-viewport render-stats overlay
 
-// set all per-viewport camera globals from an explicit view/proj/proj_hud
-// called by SetActive, the main path still uses on_idle
-void CRender::SetMatrices(Fmatrix view, Fmatrix projection, Fmatrix projection_hud)
-{
-	Device.mView.set(view);
-	Device.mProject.set(projection);
-	Device.mProjectHud.set(projection_hud);
-	Device.mFullTransform.mul(Device.mProject, Device.mView);
-	Device.mFullTransformHud.mul(Device.mProjectHud, Device.mView);
-
-	Device.mInvView.invert(view);
-	Device.mInvProject.invert(projection);
-	Device.mInvProjectHud.invert(projection_hud);
-	D3DXMatrixInverse((D3DXMATRIX*)&Device.mInvFullTransform, 0, (D3DXMATRIX*)&Device.mFullTransform);
-
-	Device.mInvView.transform(Device.vCameraPosition.set(0, 0, 0));
-	Device.mInvView.transform_dir(Device.vCameraDirection.set(0, 0, 1));
-	Device.mInvView.transform_dir(Device.vCameraTop.set(0, 1, 0));
-	Device.mInvView.transform_dir(Device.vCameraRight.set(1, 0, 0));
-
-	Device.vCameraPosition_saved.set(Device.vCameraPosition);
-	Device.mView_saved.set(Device.mView);
-	Device.mProject_saved.set(Device.mProject);
-	Device.mFullTransform_saved.set(Device.mFullTransform);
-
-	float fFov, fAspect, _;
-	projection.decompose_projection(fFov, fAspect, _, _);
-	Device.fFOV = rad2deg(fFov);
-	Device.fASPECT = fAspect;
-
-	Device.m_pRender->SetCacheXform(Device.mView, Device.mProject);
-	Device.prepare_matrices();
-}
-
 
 #include	"../xrRender/dxRenderDeviceRender.h"
 #include "../xrRenderDX10/dx10GpuTimeline.h"
+
+// Frame spike log (r__spike_log 1): main-thread render time of each frame split into the main scene
+// search, sun shadows and lights, logged when a frame takes well over the recent average.
+FrameSpikeTimes g_spike;
+namespace
+{
+FrameSpikeTimes s_spike_prev;
+float s_spike_avg = 0.f;
+u32 s_spike_next_ms = 0;
+u32 s_spike_lines = 0;
+u32 s_spike_minute_ms = 0;
+
+void spike_frame_begin()
+{
+	if (g_spike.frame == Device.dwFrame)
+		return;
+	const FrameSpikeTimes& f = g_spike;
+	if (ps_r__spike_log && f.frame)
+	{
+		const u32 now = Device.dwTimeGlobal;
+		if (now >= s_spike_minute_ms)
+		{
+			s_spike_lines = 0;
+			s_spike_minute_ms = now + 60000;
+		}
+		if (s_spike_avg > 0.f && f.render_ms > 8.f && f.render_ms > s_spike_avg * 1.6f && now >= s_spike_next_ms && s_spike_lines < 30)
+		{
+			Msg("* [FrameSpike] frame %u: render %.1f ms (avg %.1f), frame %.1f ms | scene search %.1f, sun %.1f, lights %.1f (shadow maps %u, %u redrawn into the cache, %u drawn without it), turn %.0f deg",
+				f.frame, f.render_ms, s_spike_avg, Device.fTimeDelta * 1000.f, f.traverse_ms, f.sun_ms, f.lights_ms, f.smaps, f.cache_builds, f.cache_misses, f.turn_deg);
+			s_spike_next_ms = now + 200;
+			++s_spike_lines;
+		}
+		s_spike_avg = s_spike_avg > 0.f ? s_spike_avg * 0.95f + f.render_ms * 0.05f : f.render_ms;
+	}
+	static Fvector s_last_dir = { 0.f, 0.f, 1.f };
+	const float c = _max(-1.f, _min(1.f, s_last_dir.dotproduct(Device.vCameraDirection)));
+	s_last_dir = Device.vCameraDirection;
+	g_spike = FrameSpikeTimes();
+	g_spike.frame = Device.dwFrame;
+	g_spike.turn_deg = rad2deg(acosf(c));
+}
+}
 
 namespace
 {
@@ -119,56 +128,23 @@ void CRender::render_menu()
 
 extern u32 g_r;
 
-void CRender::ResetSVPHistory()
-{
-	if (TargetMain)
-		TargetMain->m_taa_seed_history = true;
-	if (TargetSVP)
-		TargetSVP->m_taa_seed_history = true;
-	Device.m_SecondViewport.dlss_reset_next = true;
-
-	if (TargetSVP)
-	{
-		Device.matrices_previous[1] = Device.matrices[1];
-		TargetSVP->Matrix_current.set(Device.matrices[1].mProject);
-		TargetSVP->Matrix_previous.set(Device.matrices[1].mProject);
-		TargetSVP->Position_previous.set(Device.m_SecondViewport.svp_cam_pos);
-
-		// invalid depth rejects every old screen space sample
-		if (TargetSVP->rt_ssfx_prevPos)
-		{
-			FLOAT invalid_depth[4] = {0.f, 0.f, -0.001f, 0.f};
-			HW.pContext->ClearRenderTargetView(TargetSVP->rt_ssfx_prevPos->pRT, invalid_depth);
-		}
-		if (TargetSVP->rt_ssfx_ao)
-		{
-			FLOAT neutral_ao[4] = {1.f, 1.f, 1.f, 1.f};
-			HW.pContext->ClearRenderTargetView(TargetSVP->rt_ssfx_ao->pRT, neutral_ao);
-		}
-		if (TargetSVP->rt_ssfx_il)
-		{
-			FLOAT neutral_il[4] = {0.f, 0.f, 0.f, 1.f};
-			HW.pContext->ClearRenderTargetView(TargetSVP->rt_ssfx_il->pRT, neutral_il);
-		}
-		if (TargetSVP->rt_ssfx_ssr)
-		{
-			FLOAT neutral_ssr[4] = {0.f, 0.f, 0.f, 1.f};
-			HW.pContext->ClearRenderTargetView(TargetSVP->rt_ssfx_ssr->pRT, neutral_ssr);
-		}
-
-		if (TargetSVP->rt_ssfx_water && g_pGamePersistent
-			&& g_pGamePersistent->Environment().CurrentEnv)
-		{
-			const Fvector3& fc = g_pGamePersistent->Environment().CurrentEnv->fog_color;
-			FLOAT neutral_water[4] = {fc.x, fc.y, fc.z, 1.f};
-			HW.pContext->ClearRenderTargetView(TargetSVP->rt_ssfx_water->pRT, neutral_water);
-		}
-	}
-}
-
 void CRender::Render()
 {
-	if(ps_pfx_volumetric_debug){g_peak_volumetric_debug.Begin(Device.dwFrame);g_peak_volumetric_debug.dx11Seen=true;}
+	spike_frame_begin();
+	CTimer spike_render_timer;
+	spike_render_timer.Start();
+	struct SpikeRenderScope
+	{
+		CTimer& t;
+		~SpikeRenderScope() { g_spike.render_ms += t.GetElapsed_ms_f(); }
+	} spike_render_scope{ spike_render_timer };
+	// r__shader_reload swaps shaders here, on the thread that draws with them.
+	dxRenderDeviceRender::Instance().Resources->ServiceShaderReload();
+	if (ps_pfx_volumetric_debug)
+	{
+		g_peak_volumetric_debug.Begin(Device.dwFrame);
+		g_peak_volumetric_debug.dx11Seen = true;
+	}
 	PIX_EVENT_C(CRender_Render, dx10_marker_frame);
 	dx10_annotate_frame();
 	dlss::EndScene();
@@ -176,6 +152,16 @@ void CRender::Render()
 	GMBase.RGraph.mapDlssEffects.clear();
 	GMBase.RGraph.mapDlssHudEffects.clear();
 	GMBase.RGraph.hasNativeHudAttachments = false;
+	CDSGraphManager::bus_live_bits = ShaderBus::mask_live_bits(&CDSGraphManager::bus_layer_bits, &CDSGraphManager::bus_hidden_bits, &CDSGraphManager::bus_forward_bits);
+	// tagged world items keep their queue 0 packets for the mask pass after the scene
+	GMBase.bus_mask_on = CDSGraphManager::bus_live_bits && Target->rt_bus_mask && !Device.m_SecondViewport.IsSVPFrame();
+	if (!GMBase.bus_mask_on || !Target->rt_bus_mask_layer)
+		CDSGraphManager::bus_layer_bits = 0;
+	if (!GMBase.bus_mask_on || !Target->rt_bus_cover_mask)
+	{
+		CDSGraphManager::bus_hidden_bits = 0;
+		CDSGraphManager::bus_forward_bits = 0;
+	}
 
 	rmNormal();
 
@@ -227,6 +213,8 @@ void CRender::Render()
 	//.	VERIFY					(g_pGameLevel && g_pGameLevel->pHUD);
 
 	dlss::BeginScene();
+	Target->phase_bus(ShaderBus::stage_frame);
+
 	// Configure
 	RImplementation.o.distortion = FALSE; // disable distorion
 	Fcolor sun_color = ((light*)Lights.sun_adapted._get())->color;
@@ -259,29 +247,16 @@ void CRender::Render()
         const bool timed = ps_r__svp_stats != 0;
         CTimer capture_timer;
         if (timed) capture_timer.Start();
+        CTimer spike_timer;
+        spike_timer.Start();
         GMBase.traverse(RImplementation.pLastSector, ViewBase, Device.vCameraPosition, Device.mFullTransform);
         GMBase.r_dsgraph_capture_static();
         GMBase.r_dsgraph_capture_dynamic();
-        if (timed) svp_stats_capture_base_ms = capture_timer.GetElapsed_ms_f();
+        g_spike.traverse_ms += spike_timer.GetElapsed_ms_f();
+        if (timed) svp_counters.capture_base_ms = capture_timer.GetElapsed_ms_f();
     }
 
-	// pip reset the per-frame lens, it is re-derived each frame so an un-scoped frame leaves radius 0
-	// the debug overlays hold the last radii while the svp stays active so a culled weapon keeps its lines
-	{
-		auto& vp = Device.m_SecondViewport;
-		if (vp.eyepiece.radius > EPS)
-		{
-			vp.dbg_eyepiece_r = vp.eyepiece.radius;
-			vp.dbg_objective_r = vp.objective.radius;
-		}
-		if (!(Device.true_pip_on && vp.IsSVPActive()))
-		{
-			vp.dbg_eyepiece_r = 0.f;
-			vp.dbg_objective_r = 0.f;
-		}
-		vp.eyepiece.radius = 0;
-		vp.objective.radius = 0;
-	}
+	resetScopeLens();
 
 	// PiP owns viewport replay and shared-light scheduling.
 	renderViewports(bSUN);
@@ -301,25 +276,10 @@ void CRender::renderGBuffer(bool clearGraph)
 	Fmatrix svp_full;
 	if (svp_pass)
 		svp_full.mul(Device.matrices[1].mProject, Device.matrices[1].mView);
-	if (svp_cull)
-		CDSGraphManager::svp_cull_begin(svp_full, svp_cull);
-	// pip SVP coverage = (mag * svp_side / main_height)^2, capped at 1: the fraction of the main view's
-	// pixel area an object covers in the scope. feeds the LOD scale and the small-object cull threshold
-	if (svp_pass && TargetSVP && (ps_r__svp_lod > 0.f || ps_r__svp_cull_ssa > 0.f))
-	{
-		extern float g_pip_scope_magnification;
-		const float mh = (float)TargetMain->Height;
-		const float svp_eff = sqrtf((float)TargetSVP->Width * (float)TargetSVP->Height); // geometric-mean side (== Width when square)
-		float cov = (mh > 1.f) ? (g_pip_scope_magnification * svp_eff / mh) : 1.f;
-		cov *= cov;
-		if (cov > 1.f) cov = 1.f;
-		if (ps_r__svp_lod > 0.f)
-			CDSGraphManager::svp_set_lod_scale(1.f + (cov - 1.f) * ps_r__svp_lod);
-		if (ps_r__svp_cull_ssa > 0.f)
-			CDSGraphManager::svp_set_ssa_cull(ps_r__svp_cull_ssa, cov);
-	}
+	beginScopeCulls(svp_pass, svp_cull, svp_full);
 
 	phase = PHASE_NORMAL;
+	if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_PREP);
 	Target->phase_scene_prepare(); // clears + binds this viewport's gbuffer and depth
 
     if (RImplementation.o.ssfx_motionvectors)
@@ -344,13 +304,21 @@ void CRender::renderGBuffer(bool clearGraph)
 		Target->u_setrt(RenderScreenWidth(), RenderScreenHeight(), NULL, NULL, NULL, !RImplementation.o.dx10_msaa ? Target->u_SceneDepth() : Target->rt_MSAADepth->pZRT);
 	}
 
+	if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_PREP);
 	//******* Main render :: PART-0	-- first
 	{
 		PIX_EVENT_C(DEFER_PART0_SPLIT, dx10_marker_gbuffer);
 		// level, SPLIT
 		Target->phase_scene_begin();
+		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_STATIC);
 		GMBase.r_dsgraph_render_static(0, clearGraph);
-		GMBase.r_dsgraph_render_dynamic(0, clearGraph);
+		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_STATIC);
+		const bool bus_mask = (Target == TargetMain) && GMBase.bus_mask_runs();
+		if (bus_mask)
+			GMBase.r_dsgraph_bus_keep_xforms();
+		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_DYNAMIC);
+		GMBase.r_dsgraph_render_dynamic(0, clearGraph && !bus_mask);
+		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_DYNAMIC);
 		Target->disable_aniso();
 	}
 
@@ -362,7 +330,22 @@ void CRender::renderGBuffer(bool clearGraph)
 		PIX_EVENT(DEFER_SCOPE_ZB_COPY);
 		ID3D11Resource* zbuffer_res;
 		dlss::SceneDepth()->GetResource(&zbuffer_res);
+		// The copy needs the scene depth's own size: under DLSS that is the render size, not the display
+		// size, and a CopyResource between sizes does nothing, leaving depth 0 for 3DSS's zwrite lens mesh
+		// (the scope glass then failed its depth test at the hip and the lens looked hollow).
+		{
+			D3D11_TEXTURE2D_DESC depth_desc{};
+			static_cast<ID3D11Texture2D*>(zbuffer_res)->GetDesc(&depth_desc);
+			if (!Target->rt_tempzb || Target->rt_tempzb->dwWidth != depth_desc.Width ||
+				Target->rt_tempzb->dwHeight != depth_desc.Height) // only this legacy path uses it
+			{
+				Target->rt_tempzb.destroy(); // create() returns the registered target by name whatever its size
+				Target->rt_tempzb.create("$user$temp_zb", depth_desc.Width, depth_desc.Height, D3DFMT_D24S8);
+			}
+		}
+		svp_stats::section_begin(svp_stats::SEC_G_FAKEZ);
 		HW.pContext->CopyResource(RImplementation.Target->rt_tempzb->pSurface, zbuffer_res);
+		svp_stats::section_end(svp_stats::SEC_G_FAKEZ);
 		_RELEASE(zbuffer_res);
 	}
 
@@ -373,7 +356,9 @@ void CRender::renderGBuffer(bool clearGraph)
 	{
 		PIX_EVENT(DEFER_TEST_LIGHT_VIS);
 		//******* Occlusion testing of volume-limited light-sources
+		svp_stats::section_begin(svp_stats::SEC_G_OCCQ);
 		Target->phase_occq();
+		svp_stats::section_end(svp_stats::SEC_G_OCCQ);
 		LP_normal.clear();
 		LP_pending.clear();
 		GMBase.r_dsgraph_capture_lights();
@@ -384,7 +369,12 @@ void CRender::renderGBuffer(bool clearGraph)
 			const u32 lp_total = (u32)(LP_normal.v_point.size() + LP_normal.v_spot.size() + LP_normal.v_shadowed.size()
 				+ LP_pending.v_point.size() + LP_pending.v_spot.size() + LP_pending.v_shadowed.size());
 			const u32 lp_shadowed = (u32)(LP_normal.v_shadowed.size() + LP_pending.v_shadowed.size());
-			svp_stats::note_main_lights(lp_total, lp_shadowed);
+			u32 omni_parts = 0;
+			for (light* L : LP_normal.v_shadowed)
+				omni_parts += L->get_type() == IRender_Light::OMNIPART;
+			for (light* L : LP_pending.v_shadowed)
+				omni_parts += L->get_type() == IRender_Light::OMNIPART;
+			svp_stats::note_main_lights(lp_total, lp_shadowed, omni_parts);
 		}
 	}
 
@@ -395,98 +385,15 @@ void CRender::renderGBuffer(bool clearGraph)
 		Target->phase_scene_begin();
 		if (Target == TargetMain) // pip weapon HUD only in the main view, not the scope image
 		{
-			GMBase.r_dsgraph_capture_hud();
-			if (dlss::Configured()) GMBase.r_dsgraph_extract_native_ui();
-			if (Target->DlssEffectsAfterUpscale()) GMBase.r_dsgraph_extract_dlss_effects();
-#ifdef XR_DX12_BRIDGE
-			if (Target->FgMaskWanted()) GMBase.r_dsgraph_extract_fg_reticles();
-#endif
-			svp_stats::cpu_begin(svp_stats::CPU_HUD);
-			const bool svp_scope_aimed = g_pGamePersistent
-				&& (g_pGamePersistent->m_pGShaderConstants->hud_params.y > 0.005f
-					|| (g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.05f
-						&& !GMBase.RGraph.mapScopeHUDSorted.empty()));
-			if (Device.true_pip_on
-				&& (Device.m_SecondViewport.IsSVPActive() || svp_scope_aimed))
-				GMBase.svp_latch_hud_poses();
-			// pip snapshot HUD geometry centers before render_hud clears the lists, so the geomscan (in
-			// deriveScopeLens, after the clear) can auto-derive the objective distance against the optical axis
-			if ((scope_svp_enabled && svp_scope_aimed) || scope_debug >= 2)
-				svp_snapshot_hud_geom();
-			svp_stats::cpu_end(svp_stats::CPU_HUD);
-			// keep the weapon list when an SVP pass follows, the scope image drains it second
-			extern bool g_svp_hud_frozen_pass;
-			extern bool g_svp_hud_history_write;
-			const bool frozen_was = g_svp_hud_frozen_pass;
-			const bool history_was = g_svp_hud_history_write;
-			const bool exact_pose = !clearGraph && scope_svp_enabled >= 2
-				&& ps_r__svp_weapon_continuity && Device.true_pip_on;
-			g_svp_hud_frozen_pass = exact_pose;
-			g_svp_hud_history_write = exact_pose;
-			GMBase.r_dsgraph_render_hud(clearGraph);
-			g_svp_hud_frozen_pass = frozen_was;
-			g_svp_hud_history_write = history_was;
-
-			// pip derive the scope lens then build the SVP camera (matrices[1]) while a PiP scope
-			// is aimed, zoom-0 tube sights have no zoom fov so ADS + a captured lens also qualifies
-			svp_stats::cpu_begin(svp_stats::CPU_HUD);
-			if (scope_svp_enabled && svp_scope_aimed)
-			{
-				deriveScopeLens();
-				// a culled weapon mid-aim re-arms the stale lens radius, m_W persists on its own
-				{
-					auto& vp = Device.m_SecondViewport;
-					if (vp.eyepiece.radius <= EPS && vp.dbg_eyepiece_r > EPS)
-					{
-						vp.eyepiece.radius = vp.dbg_eyepiece_r;
-						vp.objective.radius = vp.dbg_objective_r;
-					}
-				}
-				if (Device.m_SecondViewport.eyepiece.radius > EPS && TargetSVP
-					&& svpCamera())
-					ResetSVPHistory();
-			}
-			svp_stats::cpu_end(svp_stats::CPU_HUD);
-			// pip [3DB] for aimed sights without a captured lens, reflex and irons keep 3d
-			// ballistics so the sight independent markers draw, the pip overlay owns the rest
-			{
-				extern int ps_r__3db_debug;
-				extern void ballistics_debug_overlay();
-				if (ps_r__3db_debug > 0 && scope_svp_enabled && g_pGamePersistent
-					&& g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.05f
-					&& !(Device.m_SecondViewport.eyepiece.radius > EPS && TargetSVP))
-					ballistics_debug_overlay();
-			}
+			renderMainHud(clearGraph);
 		}
 		else if (svp_pass) // pip the weapon renders through the scope at low mag, one unit inside and out
 		{
-			extern float g_pip_scope_magnification;
-			auto& vp = Device.m_SecondViewport;
-			// the weapon drains through the same scope camera as the world
-			// the near plane hides everything behind the front lens
-			svp_stats::cpu_begin(svp_stats::CPU_HUD);
-			if (scope_svp_enabled >= 2 && vp.eyepiece.radius > EPS
-				&& vp.svp_front_use_m > EPS)
-			{
-				RCache.set_xform_view(Device.matrices[1].mView);
-				RCache.set_xform_project(Device.matrices[1].mProject);
-				extern bool g_svp_hud_frozen_pass;
-				extern bool g_svp_hud_history_write;
-				extern bool svp_objective_hud_current();
-				const bool frozen_was = g_svp_hud_frozen_pass;
-				const bool history_was = g_svp_hud_history_write;
-				const bool exact_pose = svp_objective_hud_current();
-				g_svp_hud_frozen_pass = exact_pose;
-				g_svp_hud_history_write = exact_pose;
-				GMBase.r_dsgraph_render_hud_svp();
-				g_svp_hud_frozen_pass = frozen_was;
-				g_svp_hud_history_write = history_was;
-			}
-			else
-				GMBase.RGraph.mapHUD.clear(); // consume the deferred main-pass clear
-			svp_stats::cpu_end(svp_stats::CPU_HUD);
+			renderScopeHud();
 		}
+		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_LODS);
 		GMBase.r_dsgraph_render_lods(true, clearGraph);
+		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_LODS);
 		// pip r__svp_skip_grass drops the near-grass field on the scope pass (mostly off a zoomed cone)
 		if (Details && !(svp_pass && ps_r__svp_skip_grass))
 		{
@@ -496,13 +403,18 @@ void CRender::renderGBuffer(bool clearGraph)
 			// the scope grass draws only the slot spans the scope view keeps
 			if (svp_pass)
 				Details->svp_Begin(svp_full);
+			if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_GRASS);
 			Details->Render();
+			if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_GRASS);
 			if (svp_pass)
 				Details->svp_End();
 			g_svp_defer_detail_clear = false;
 		}
+		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_END);
 		if (!svp_pass) Target->phase_scope_glass_deferred();
 		Target->phase_scene_end();
+		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_END);
+		if (GMBase.bus_mask_runs()) GMBase.r_dsgraph_render_bus_mask(); // ours: no stats slot, no per-pass clear flag
 	}
 
 	if (svp_cull)
@@ -517,9 +429,11 @@ void CRender::renderGBuffer(bool clearGraph)
 	if (Wallmarks)
 	{
 		PIX_EVENT(DEFER_WALLMARKS);
+		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_WALLMARKS);
 		Target->phase_wallmarks();
 
 		Wallmarks->Render(); // wallmarks has priority as normal geometry
+		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_WALLMARKS);
 	}
 
 	// full screen pass to mark msaa-edge pixels in highest stencil bit
@@ -536,6 +450,8 @@ void CRender::renderGBuffer(bool clearGraph)
 		render_rain();
 	}
 
+	Target->phase_bus(ShaderBus::stage_gbuffer);
+
 	{
 		// Save previus and current matrices
 		{
@@ -543,9 +459,11 @@ void CRender::renderGBuffer(bool clearGraph)
 
 			if (!Device.m_SecondViewport.IsSVPFrame())
 			{
+				Fmatrix unjittered_full;
+				unjittered_full.mul(Device.matrices[0].mProject, Device.matrices[0].mView);
 				Target->Matrix_previous.mul(mm_saved_viewproj, Device.mInvView);
-				Target->Matrix_current.set(Device.mProject);
-				mm_saved_viewproj.set(Device.mFullTransform);
+				Target->Matrix_current.set(Device.matrices[0].mProject);
+				mm_saved_viewproj.set(unjittered_full);
 			}
 			else if (svp_pass)
 			{
@@ -606,20 +524,6 @@ void CRender::renderGBuffer(bool clearGraph)
 	}
 }
 
-// pip re-point the shadow-atlas textures at the main maps so the SVP accumulation reads the shared
-// shadow maps with no second shadow render (SetActive(SVP) had pointed them at the SVP's empty atlas)
-void CRender::share_main_smaps()
-{
-	// an svp target with no atlas of its own leaves the stock name on the main maps already
-	if (TargetSVP && !TargetSVP->rt_smap_depth)
-		return;
-	for (auto& r : TargetMain->RenderTargetRemaps)
-		if (r.second == TargetMain->rt_smap_depth ||
-			(TargetMain->rt_smap_depth_minmax && r.second == TargetMain->rt_smap_depth_minmax))
-			r.first->surface_set(r.second->pSurface);
-	RCache.Invalidate();
-}
-
 void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 {
 	// Directional light - fucking sun, cascades build their shadow map once on the main atlas and the
@@ -630,8 +534,17 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 		svp_stats::note_sun();
 		svp_stats::section_begin(svp_stats::SEC_MAIN_LIGHTS);
 		RImplementation.stats.l_visible ++;
-		render_sun_cascades();
-		auto sun_blend = [this] { Target->increment_light_marker(); Target->accum_direct_blend(); };
+		{
+			CTimer spike_timer;
+			spike_timer.Start();
+			render_sun_cascades();
+			g_spike.sun_ms += spike_timer.GetElapsed_ms_f();
+		}
+		auto sun_blend = [this]
+		{
+			Target->increment_light_marker();
+			Target->accum_direct_blend();
+		};
 		sun_blend();
 		if (Device.m_SecondViewport.dual_accum)
 			Device.m_SecondViewport.dual_accum(sun_blend);
@@ -712,13 +625,19 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 	{
 		PIX_EVENT_C(DEFER_LIGHT_NO_OCCQ, dx10_marker_lights);
 		Target->phase_accumulator();
+		CTimer spike_timer;
+		spike_timer.Start();
 		render_lights(LP_normal);
+		g_spike.lights_ms += spike_timer.GetElapsed_ms_f();
 	}
 
 	// Lighting, dependant on OCCQ
 	{
 		PIX_EVENT_C(DEFER_LIGHT_OCCQ, dx10_marker_lights);
+		CTimer spike_timer;
+		spike_timer.Start();
 		render_lights(LP_pending);
+		g_spike.lights_ms += spike_timer.GetElapsed_ms_f();
 	}
 	svp_stats::section_end(svp_stats::SEC_MAIN_LIGHTS);
 
@@ -728,8 +647,10 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 	{
 		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
 		TargetSVP->SetActive();
+		svp_stats::section_begin(svp_stats::SEC_D_VOLBLUR);
 		if (RImplementation.o.ssfx_volumetric)
 			Target->phase_ssfx_volumetric_blur();
+		svp_stats::section_end(svp_stats::SEC_D_VOLBLUR);
 		phase = PHASE_NORMAL;
 		{
 			PIX_EVENT(COMBINE_SVP);
@@ -737,23 +658,22 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 		}
 
 		svp_stats::cpu_begin(svp_stats::CPU_MISC);
+		svp_stats::section_begin(svp_stats::SEC_D_CAPTURE);
 		TargetSVP->phase_svp_capture(); // SVP combined color -> rt_secondVP, ready for the main lens
 
 		// The real reflex mesh draws through the objective after SVP post processing
 		Device.m_SecondViewport.svp_reflex_capture_ok = false;
-		Device.m_SecondViewport.svp_reflex_capture_epoch = u32(-1);
 		Device.m_SecondViewport.svp_reflex_capture_session = 0;
 		if (ps_r__svp_reflex_capture)
 		{
+			svp_stats::section_begin(svp_stats::SEC_D_REFLEX);
 			Device.m_SecondViewport.svp_reflex_capture_ok = TargetSVP->draw_hybrid_reflex();
+			svp_stats::section_end(svp_stats::SEC_D_REFLEX);
 			if (Device.m_SecondViewport.svp_reflex_capture_ok)
-			{
-				Device.m_SecondViewport.svp_reflex_capture_epoch =
-					Device.m_SecondViewport.svp_optic_epoch;
 				Device.m_SecondViewport.svp_reflex_capture_session =
 					Device.m_SecondViewport.GetSVPSession();
-			}
 		}
+		svp_stats::section_end(svp_stats::SEC_D_CAPTURE);
 		svp_stats::cpu_end(svp_stats::CPU_MISC);
 
 		TargetMain->SetActive();
@@ -881,19 +801,27 @@ void CRender::render_forward()
 	//.todo: should be done inside "combine" with estimation of of luminance, tone-mapping, etc.
 	// combine order, main clears the shared priority-1 forward lists last (keeps smoke + blended fx)
 	const bool fwd_clear = svp_clear_shared_list(true);
-	if (!fwd_clear) { if (ps_r__svp_stats) ++svp_stats_fwd_keep; svp_ledger_fwd_keep = 1; } // overlay + ledger proof a forward-list keep fired
+	if (!fwd_clear)
+	{
+		// overlay + ledger proof a forward-list keep fired
+		if (ps_r__svp_stats)
+			++svp_counters.fwd_keep;
+		svp_ledger_fwd_keep = 1;
+	}
 	{
 		// level
 		phase = PHASE_NORMAL;
 		//	Igor: we don't want to render old lods on next frame.
 		GMBase.r_dsgraph_render_static(1, fwd_clear); // normal level, secondary priority
 		CParticlesAsync::Wait();
+		if (Target == TargetMain && GMBase.bus_mask_runs()) GMBase.r_dsgraph_bus_keep_forward();
 		GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
 		// Effects held for after the upscaler, if this frame is not reconstructed after all
 		if (Target == TargetMain && !Target->DlssEffectsAfterUpscale())
 			GMBase.r_dsgraph_render_dlss_effects();
 		GMBase.fade_render(); // faded-portals
 		GMBase.r_dsgraph_render_sorted(false); // strict-sorted geoms
+		if (Target == TargetMain && GMBase.bus_mask_runs()) GMBase.r_dsgraph_render_bus_forward();
 		//g_pGamePersistent->Environment().RenderLast(); // rain/thunder-bolts
 
 		// Item and camera attachment UI draws before the sorted HUD so nearer glass and the post chain cover it

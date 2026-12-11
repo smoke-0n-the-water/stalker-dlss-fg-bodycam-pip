@@ -20,6 +20,12 @@ public:
 	void SetRasterizerState(ID3DRasterizerState* pRState);
 	void SetDepthStencilState(ID3DDepthStencilState* pDSState);
 	void SetBlendState(ID3DBlendState* pBlendState);
+#ifdef USE_DX11
+	// Override only selected MRTs; keep material blending on the other targets (V0.4 reticle glow)
+	void SetPremultipliedTargets(u32 mask, bool additive);
+	u32 PremultipliedTargets() const { return m_premultipliedTargets; }
+	bool PremultipliedAdditive() const { return m_premultipliedAdditive; }
+#endif
 	void SetStencilRef(UINT uiStencilRef);
 	void SetAlphaRef(UINT uiAlphaRef);
 
@@ -34,11 +40,13 @@ public:
 	void SetStencil(u32 Enable, u32 Func, u32 Ref, u32 Mask, u32 WriteMask, u32 Fail, u32 Pass, u32 ZFail);
 	void SetDepthFunc(u32 Func);
 	void SetDepthEnable(u32 Enable);
+	void SetDepthWriteEnable(u32 Enable);
 	void SetColorWriteEnable(u32 WriteMask);
 	void SetFillMode(u32 Mode);
 	void SetCullMode(u32 Mode);
 	void SetMultisample(u32 Enable);
 	void SetSampleMask(u32 Mask);
+	void SetBlendFactor(float Factor);
 
 	void EnableScissoring(BOOL bEnable = TRUE);
 
@@ -58,6 +66,10 @@ private:
 	ID3DBlendState* m_pBlendState; //	Weak link
 
 	UINT m_uiStencilRef;
+#ifdef USE_DX11
+	u32 m_premultipliedTargets = 0;
+	bool m_premultipliedAdditive = false;
+#endif
 	UINT m_uiAlphaRef;
 
 	//	If will need more constants create support class instead
@@ -89,6 +101,7 @@ private:
 	bool m_bOverrideScissoring;
 	BOOL m_bOverrideScissoringValue;
 	UINT m_uiSampleMask;
+	FLOAT m_BlendFactor[4];
 };
 
 extern dx10StateManager StateManager;

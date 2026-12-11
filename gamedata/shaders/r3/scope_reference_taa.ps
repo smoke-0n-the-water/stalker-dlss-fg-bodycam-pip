@@ -1,0 +1,51 @@
+// TAA for the Reference capture. The capture is taken before the scope view's TAA, so with an
+// upscaler on it reached the main reconstruction without anti-aliasing and smeared while moving.
+// HDR in and out (no clip to 0..1). It reprojects with the motion the scope view's TAA prepared
+// this frame ($user$ssfx_taa: xy uv motion, w velocity) and clamps the history to the current
+// 3x3 neighbourhood in a compressed range, so bright pixels neither ghost nor flicker.
+#include "common.h"
+
+Texture2D s_current;
+Texture2D s_previous;
+Texture2D s_taa_motion;
+Texture2D s_mv;
+
+float3 reference_taa_compress(float3 c)
+{
+    return c / (1.0 + max(max(c.r, c.g), c.b));
+}
+
+float3 reference_taa_expand(float3 c)
+{
+    return c / max(1.0 - max(max(c.r, c.g), c.b), 1e-4);
+}
+
+float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+{
+    float4 current = s_current.SampleLevel(smp_nofilter, uv, 0);
+    float4 motion = s_taa_motion.SampleLevel(smp_nofilter, uv, 0);
+    float mask = saturate(s_mv.SampleLevel(smp_nofilter, uv, 0).w);
+    float2 previous_uv = uv - motion.xy;
+    // Off screen in the last frame, or a pixel the scope TAA leaves alone (its mask): no history.
+    if (any(previous_uv != saturate(previous_uv)) || mask >= 0.25)
+        return current;
+
+    float3 centre = reference_taa_compress(max(current.rgb, 0));
+    float3 low = centre;
+    float3 high = centre;
+    [unroll] for (int y = -1; y <= 1; ++y)
+    {
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            float3 neighbour = reference_taa_compress(max(s_current.SampleLevel(smp_nofilter, uv, 0, int2(x, y)).rgb, 0));
+            low = min(low, neighbour);
+            high = max(high, neighbour);
+        }
+    }
+
+    float3 history = reference_taa_compress(max(s_previous.SampleLevel(smp_rtlinear, previous_uv, 0).rgb, 0));
+    history = clamp(history, low, high);
+    // The scope view TAA's weights: more history when still, less as the image moves.
+    float weight = saturate(0.9 - clamp(motion.w * 60.0, 0.0, 0.6) - mask);
+    return float4(reference_taa_expand(lerp(centre, history, weight)), current.a);
+}

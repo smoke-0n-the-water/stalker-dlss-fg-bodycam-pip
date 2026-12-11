@@ -22,7 +22,7 @@ u16 CPartition::part_id(const shared_str& name) const
 	return u16(-1);
 }
 
-extern bool force_hands_bone_parts;
+extern thread_local bool force_hands_bone_parts;
 
 void CPartition::load(IKinematics* V, LPCSTR model_name)
 {
@@ -60,7 +60,7 @@ void CPartition::load(IKinematics* V, LPCSTR model_name)
 
 		if (!S.Data.size()) continue;
 
-		while (!P[i]) create();
+		while (P.size() <= i) create(); // i < MAX_PARTS, so create() always succeeds here
 		P[i]->bones.clear_not_free();
 
 		for (; it != it_e; ++it)
@@ -123,7 +123,8 @@ BOOL motions_value::load(LPCSTR N, IReader* data, vecBones* bones)
 		for (u16 part_i = 0; part_i < part_count; part_i++)
 		{
 			CPartDef* PART = m_partition[part_i];
-			while (!PART) PART = m_partition.create();
+			if (!PART) PART = m_partition.create();
+			R_ASSERT3(PART, "Motion file has more bone parts than the engine supports (5):", N); // looped forever before
 			MP->r_stringZ(buf, sizeof(buf));
 			PART->Name = _strlwr(buf);
 			PART->bones.resize(MP->r_u16());

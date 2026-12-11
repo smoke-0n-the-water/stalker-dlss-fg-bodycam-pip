@@ -195,7 +195,7 @@ public:
 	IC const CPartDef* part(u16 id) const { return P.size() > id ? P.at(id) : nullptr; }
 	CPartDef* create()
 	{
-		if (P.size() > MAX_PARTS) return nullptr;
+		if (P.size() >= MAX_PARTS) return nullptr;
 		P.emplace_back(xr_new<CPartDef>());
 		return P.back();
 	}

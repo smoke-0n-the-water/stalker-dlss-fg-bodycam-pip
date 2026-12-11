@@ -27,6 +27,7 @@ struct SLensDetection
 	Fvector  eye_center;
 	Fvector  eye_normal;
 	float    eye_radius;
+	float    eye_recess; // housing lip height behind the eyepiece glass, toward the eye; 0 when flush
 	Fvector  obj_center;
 	float    obj_radius;
 	bool     has_objective;

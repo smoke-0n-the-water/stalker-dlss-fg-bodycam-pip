@@ -145,6 +145,21 @@ void CRenderDevice::End(void)
 #endif // #ifdef INGAME_EDITOR
 	if (dwPrecacheFrame)
 	{
+		// Finish precache once 12 frames in a row took under 25 ms: the rest only repeat finished warm-up.
+		// -precache_full keeps the whole count. From Bodycam V0.4.
+		static const bool precache_full = strstr(Core.Params, "-precache_full") != nullptr;
+		static CTimer precache_frame_timer;
+		static u32 cheap_frames = 0;
+		if (dwPrecacheFrame == dwPrecacheTotal)
+			cheap_frames = 0;
+		else
+			cheap_frames = precache_frame_timer.GetElapsed_ms() < 25 ? cheap_frames + 1 : 0;
+		precache_frame_timer.Start();
+		// Stop at 6, not 1: CGamePersistent binds game_loaded() at frame 5 (loading-screen script
+		// callbacks, crash saving, tutorial XML), and jumping past it skipped all of that.
+		if (!precache_full && cheap_frames >= 12 && dwPrecacheFrame > 6)
+			dwPrecacheFrame = 6;
+
 		::Sound->set_master_volume(0.f);
 		dwPrecacheFrame--;
 
@@ -467,7 +482,6 @@ void CRenderDevice::on_idle()
         PROF_EVENT("Update Particles", PROF_CAT(VFX));
         g_pGamePersistent->UpdateParticles();
     }
-    secondary_tasks.run(&XRay::Engine::PreRenderThread);
 
 	// Precache
 	if (dwPrecacheFrame)
@@ -487,10 +501,8 @@ void CRenderDevice::on_idle()
 
 	// Matrices
 	START_PROFILE("Matrices", PROF_CAT(Camera));
+	camera_cut = camera_cut_pending.exchange(false);
 	mFullTransform.mul(mProject, mView);
-	mFullTransformHud.mul(mProjectHud, mView);
-	mFullTransformCam.mul(mProjectCam, mView);
-	mFullTransformCamAttached.mul(mProjectCamAttached, mView);
 	mFullTransform3DIcons.mul(mProject3DIcons, mView);
 	m_pRender->SetCacheXform(mView, mProject);
 
@@ -519,24 +531,42 @@ void CRenderDevice::on_idle()
 	// pip true hud fov renders the weapon at the scene perspective while fully aimed through a PiP scope
 	extern int g_svp_hud_true_fov;
 	const float hud_fov_deg = BodycamReference::HudProjectionFov(
-		dwFrame, reference_hud_projection_frame, fFOV, psHUD_FOV * BodycamReference::kHudFovDegrees,
+		dwFrame, reference_hud_projection_frame, fFOV, psHUD_FOV * BodycamReference::kHudFovDegrees, reference_hud_nearwall_scale,
 		g_svp_hud_true_fov && true_pip_on && m_SecondViewport.IsSVPActive()
-		&& g_pGamePersistent && g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.999f, reference_hud_nearwall_scale);
+		&& g_pGamePersistent && g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.999f);
 	mProjectHud.build_projection(deg2rad(hud_fov_deg), fASPECT, R_VIEWPORT_NEAR, g_pGamePersistent->Environment().CurrentEnv->far_plane);
-    const float referenceClipScale=BodycamReference::HudProjectionClipScale(
-        dwFrame,reference_hud_projection_frame,reference_hud_clip_scale);
-    mProjectHud._11*=referenceClipScale;
-    mProjectHud._22*=referenceClipScale;
+	BodycamReference::ApplyHudClipScale(mProjectHud, *this);
 	mProjectCam.build_projection(deg2rad(psCamAttachedFOV * psCAM_ATTACHED_FOV), fASPECT, R_VIEWPORT_NEAR, g_pGamePersistent->Environment().CurrentEnv->far_plane);
 	mProjectCamAttached = mProjectCam;
 	
-	mViewHud.set(mView);
+	// F8: the HUD view pairs with HUD-frame matrices. The main eye takes the rig's composed eye when the rig
+	// published one for this frame and the camera still stands where it said; a later move is reported.
+	bool composed_eye = hud_frame_relative() && vHudEyeFrame == dwFrame;
+	if (composed_eye && (vHudEyeWorld.x != vCameraPosition.x || vHudEyeWorld.y != vCameraPosition.y || vHudEyeWorld.z != vCameraPosition.z))
+	{
+		static u32 s_moved_frame = 0;
+		if (dwFrame - s_moved_frame > 600)
+		{
+			s_moved_frame = dwFrame;
+			Msg("! [F8] the main camera moved after the HUD eye publish, frame %u: HUD eye falls back to world - origin", dwFrame);
+		}
+		composed_eye = false;
+	}
+	mViewHud = composed_eye ? rigid_view(mView, vHudEye.x, vHudEye.y, vHudEye.z) : hud_frame_view(mView, vCameraPosition);
+	vHudOriginPrev = vHudOriginView;
+	vHudOriginView = vHudOrigin;
+	vCameraPositionHud = composed_eye ? vHudEye : world_to_hud_frame(vCameraPosition);
 	mViewCam.set(mView);
 	mFullTransformHud.mul(mProjectHud, mViewHud);
 	mFullTransformCam.mul(mProjectCam, mViewCam);
 	mFullTransformCamAttached = mFullTransformCam;
 	if (true_pip_on)
 		Device.matrices[0].mProjectHud = mProjectHud;
+	// The frame's main camera for game code that runs while the render thread rewrites the camera fields per pass.
+	frame_camera = { vCameraPosition, vCameraDirection, vCameraTop, vCameraRight, mView, mInvView, mInvProject, mProjectHud, mProjectCamAttached,
+		mFullTransform, mFullTransformHud, vHudOriginView, dwWidth, dwHeight, fFOV, fASPECT };
+	// after frame_camera: rain and particles read it
+	secondary_tasks.run(&XRay::Engine::PreRenderThread);
 	// Save previous frame grass benders data
 	IGame_Persistent::grass_data& GData = g_pGamePersistent->grass_shader_data;
 
@@ -562,13 +592,12 @@ void CRenderDevice::on_idle()
 	mView_saved = mView;
 	mProject_saved = mProject;
 
-	vCameraPosition_bones = vCameraPosition;
-	mFullTransform_bones = mFullTransform;
-
 	STOP_PROFILE;
 
     // TODO: Try to move this upper
+    XRay::Engine::FrameThreadId = GetCurrentThreadId();
     secondary_tasks.run(&XRay::Engine::PreRenderPostTransformsThread);
+	XRay::Engine::BonesPending.fetch_add(1, std::memory_order_acq_rel);
 	if (mt_calc_bones)
 		secondary_tasks.run(&XRay::Engine::CalculateBonesThread);
 	else
@@ -854,6 +883,7 @@ void CRenderDevice::FrameMove()
 	
 	START_PROFILE("Process seqFrame", PROF_CAT(GameLogic));
 	Device.seqFrame.Process(rp_Frame);
+	ShaderBus::frame_latch_late();
 	STOP_PROFILE;
 	
 	g_bLoaded = TRUE;

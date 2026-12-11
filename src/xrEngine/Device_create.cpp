@@ -30,6 +30,12 @@ void SetupGPU(IRenderDeviceRender* pRender)
 	pRender->SetupGPU(bForceGPU_SW, bForceGPU_NonPure, bForceGPU_REF);
 }
 
+void CRenderDevice::UpdateFrameCameraDimensions()
+{
+	frame_camera.width = dwWidth;
+	frame_camera.height = dwHeight;
+}
+
 void CRenderDevice::_SetupStates()
 {
 	// General Render States
@@ -228,6 +234,10 @@ PROTECT_API void CRenderDevice::Create()
 #endif // #ifdef INGAME_EDITOR
 		true
 	);
+
+	UpdateFrameCameraDimensions();
+	frame_camera.fov = fFOV;
+	frame_camera.aspect = fASPECT;
 
 	DisableProcessWindowsGhosting();
 

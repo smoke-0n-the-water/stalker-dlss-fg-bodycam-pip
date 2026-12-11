@@ -1,4 +1,6 @@
 #include "stdafx.h"
+#include "../xrRender/xrRender_console.h"
+#include "../../xrCore/perf_slow_event.h"
 #pragma hdrstop
 
 #include "../xrRender/ResourceManager.h"
@@ -16,6 +18,7 @@ void fix_texture_name(LPSTR fn);
 #include "../xrRender/dxRenderDeviceRender.h"
 
 #include "StateManager/dx10ShaderResourceStateCache.h"
+#include "../xrRender/texture_file.h"
 
 #include <chrono>
 
@@ -30,10 +33,10 @@ void fix_texture_name(LPSTR fn);
 #if XRCORE_PROFILER == PROFILER_OPTICK
 // Waits out a running async load inside a zone, so the zone fires only when the thread blocks
 #define		PROF_WAIT_LOADING()	\
-	if (flags.bLoading) \
+	if (bLoading) \
 	{ \
 		PROF_EVENT("CTexture wait for load", PROF_CAT(Wait)); \
-		while (flags.bLoading) \
+		while (bLoading) \
 			SwitchToThread(); \
 	}
 #else
@@ -188,8 +191,18 @@ void resptrcode_texture::create(LPCSTR _name)
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
+#ifdef USE_DX11
+// Texture streaming counters reported by [STREAM-MEMORY] (dx11TextureStreaming.inl).
+namespace
+{
+std::atomic<unsigned long long> stream_live_objects{0}, stream_live_surfaces{0}, stream_live_bytes{0};
+}
+#endif
 CTexture::CTexture()
 {
+#ifdef USE_DX11
+	++stream_live_objects;
+#endif
 	pSurface = NULL;
 	m_pSRView = NULL;
 	pAVI = NULL;
@@ -200,7 +213,7 @@ CTexture::CTexture()
 	seqMSPF = 0;
 	flags.MemoryUsage = 0;
 	flags.bLoaded = false;
-	flags.bLoading = false;
+	bLoading = false;
 	flags.bUser = false;
 	flags.seqCycles = FALSE;
 	flags.bLoadedAsStaging = FALSE;
@@ -210,11 +223,38 @@ CTexture::CTexture()
 
 CTexture::~CTexture()
 {
+#ifdef USE_DX11
+	--stream_live_objects;
+#endif
 	Unload();
+	// Unload leaves a texture alone that was never loaded, but surface_set may have given it a surface.
+	_RELEASE(m_pSRView);
+	_RELEASE(pSurface);
 
 	// release external reference
 	DEV->_DeleteTexture(this);
 }
+
+#ifdef USE_DX11
+void CTexture::CancelStreaming()
+{
+	if (streamAccountedBytes)
+	{
+		stream_live_bytes.fetch_sub(streamAccountedBytes);
+		--stream_live_surfaces;
+		streamAccountedBytes = 0;
+	}
+	streamSourceKey = 0;
+	streamMip = streamMinimumMip = streamBaseMip = streamDemand = 0;
+	streamFade = 0.f;
+}
+
+// Texture streaming: the render thread draws here, so a request goes straight to the stream queue.
+void CTexture::stream_request()
+{
+	texture_stream::request(ref_texture(this));
+}
+#endif
 
 void CTexture::surface_set(ID3DBaseTexture* surf)
 {
@@ -223,6 +263,11 @@ void CTexture::surface_set(ID3DBaseTexture* surf)
 	{
 		SwitchToThread();
 	}
+#ifdef USE_DX11
+	// An external replacement invalidates pending DDS uploads and texture reuse.
+	CancelStreaming();
+	transitionSourceKey = 0;
+#endif
 
 	if (cName.size() && strstr(cName.c_str(), "$user$"))
 		flags.bUser = true;
@@ -289,53 +334,33 @@ void CTexture::surface_set(ID3DBaseTexture* surf)
 	}
 }
 
+// binds a resource through a view made for it, for buffers the default view cannot describe
+void CTexture::view_set(ID3DBaseTexture* surf, ID3DShaderResourceView* view)
+{
+	surface_set(nullptr);
+	if (!surf || !view)
+		return;
+	surf->AddRef();
+	view->AddRef();
+	pSurface = surf;
+	m_pSRView = view;
+	desc_update();
+}
+
 ID3DBaseTexture* CTexture::surface_get()
 {
 	wait_timed(this);
 	if (flags.bLoadedAsStaging)
 		ProcessStaging();
 
+#ifdef USE_DX11
+	// Aliased sky/reticle sources are used without calling their own Apply().
+	if (streamSourceKey)
+		stream_request();
+#endif
+
 	if (pSurface) pSurface->AddRef();
 	return pSurface;
-}
-
-void CTexture::ApplySwap()
-{
-	// Render-thread only (called from CResourceManager::ApplyTextureSwaps(), at frame start).
-	// PendingSurface/PendingSRView were built on a worker without touching the live
-	// pSurface/m_pSRView, so there is nothing here that races a concurrent Apply()/bind.
-	if (!PendingSurface)
-		return;
-
-	if (!flags.bLoaded)
-	{
-		// Unloaded (e.g. VRAM pressure) while the swap was in flight: drop the result.
-		_RELEASE(PendingSurface);
-		_RELEASE(PendingSRView);
-		swapQueued.store(false, std::memory_order_release);
-		return;
-	}
-
-	ID3DBaseTexture* old_surface = pSurface;
-	ID3DShaderResourceView* old_srv = m_pSRView;
-
-	pSurface = PendingSurface;
-	m_pSRView = PendingSRView;
-	if (PendingLod < RequestedLod)
-		dwPromotedTime = RDEVICE.dwTimeGlobal;
-	else if (PendingLod > RequestedLod)
-		dwDemotedTime = RDEVICE.dwTimeGlobal;
-	RequestedLod = PendingLod;
-	PendingSurface = nullptr;
-	PendingSRView = nullptr;
-
-	desc_cache = 0; // force a fresh desc_update() for the resource that just landed
-	desc_update(); // also recomputes TrueBytes from the new desc
-	flags.MemoryUsage = u32(TrueBytes); // legacy 27-bit estimate; same truncation risk as Load() already has
-
-	_RELEASE(old_surface);
-	_RELEASE(old_srv);
-	swapQueued.store(false, std::memory_order_release);
 }
 
 void CTexture::surface_swap(CTexture& other)
@@ -350,11 +375,6 @@ void CTexture::surface_swap(CTexture& other)
 
 void CTexture::PostLoad()
 {
-	// Phase 2: classify once per load. DEV->ClassifyTexture() lazy-loads tex_residency.ltx on
-	// its own first call; safe here since nothing on this thread already holds creationGuard.
-	if (ResClass == -2)
-		ResClass = DEV->ClassifyTexture(cName, pTheora || pAVI || !seqDATA.empty() || gifPlayer);
-
 	if (pTheora) bind = xr_make_delegate(this, &CTexture::apply_theora);
 	else if (pAVI) bind = xr_make_delegate(this, &CTexture::apply_avi);
 	else if (!seqDATA.empty()) bind = xr_make_delegate(this, &CTexture::apply_seq);
@@ -478,7 +498,14 @@ void CTexture::ProcessStaging()
 
 	VERIFY(!RefCnt);
 
+#ifdef USE_DX11
+	// This is the same file content, not an external replacement.
+	const u64 sourceKey = transitionSourceKey;
+#endif
 	surface_set(pTargetSurface);
+#ifdef USE_DX11
+	transitionSourceKey = sourceKey;
+#endif
 
 	_RELEASE(pTargetSurface);
 }
@@ -488,15 +515,13 @@ void CTexture::Apply(u32 dwStage)
 	wait_timed(this);
 	dwLastUsedFrame = RDEVICE.dwFrame;
 	dwLastUsedTime = RDEVICE.dwTimeGlobal;
+#ifdef USE_DX11
+	if (streamSourceKey)
+		stream_request();
+#endif
 
 	if (flags.bLoadedAsStaging)
 		ProcessStaging();
-
-	// Phase 2: a classified texture that was demoted for being idle is back in use - queue a
-	// promote. Cheap for the common case (RequestedLod is 0 for almost everything); the actual
-	// swap work happens on a worker, and QueueTextureSwap's own guards make repeat calls free.
-	if (RequestedLod && ResClass >= 0 && !swapQueued.load(std::memory_order_relaxed))
-		DEV->QueueTextureSwap(ref_texture(this), 0);
 
 	//if( !RImplementation.o.dx10_msaa )
 	//   VERIFY( !((!pSurface)^(!m_pSRView)) );	//	Both present or both missing
@@ -637,7 +662,6 @@ void CTexture::apply_gif(u32 dwStage)
 
 void CTexture::apply_normal(u32 dwStage)
 {
-	PROF_WAIT_LOADING()
 	if (ps_r__tex_nowait && IsLoading() && !must_wait(cName))
 	{
 		// Still loading on a worker: draw this frame without it rather than stall the render thread.
@@ -645,6 +669,7 @@ void CTexture::apply_normal(u32 dwStage)
 		DEV->NoteTextureDeferred();
 		return;
 	}
+	PROF_WAIT_LOADING() // after the no-wait return: in an Optick build it waits, which r__tex_nowait is there to avoid
 	//CHK_DX(HW.pDevice->SetTexture(dwStage,pSurface));
 	Apply(dwStage);
 };
@@ -664,14 +689,19 @@ void CTexture::Load()
 {
 	PROF_EVENT("CTexture::Load", PROF_CAT(Streaming));
 
-	if (flags.bLoaded || flags.bLoading) return;
-	flags.bLoading = true;
+	if (flags.bLoaded) return;
+	if (bLoading.exchange(true, std::memory_order_acq_rel)) return;
+	if (flags.bLoaded)
+	{
+		bLoading.store(false, std::memory_order_release);
+		return;
+	}
 	flags.bLoaded = false;
 	desc_cache = 0;
 	if (pSurface)
 	{
-		flags.bLoading = false;
 		flags.bLoaded = true;
+		bLoading.store(false, std::memory_order_release);
 		return;
 	}
 
@@ -680,15 +710,15 @@ void CTexture::Load()
 	TrueBytes = 0; // reset on every (re)load - the seq branch below accumulates into it
 	if (0 == stricmp(*cName, "$null"))
 	{
-		flags.bLoading = false;
 		flags.bLoaded = true;
+		bLoading.store(false, std::memory_order_release);
 		return;
 	}
 	if (0 != strstr(*cName, "$user$"))
 	{
 		flags.bUser = true;
-		flags.bLoading = false;
 		flags.bLoaded = true;
+		bLoading.store(false, std::memory_order_release);
 		return;
 	}
 
@@ -891,14 +921,20 @@ void CTexture::Load()
 		u32 mem = 0;
 #if RENDER == R_R4
 		// Vector reticle: built from <name>.svg when that is the texture's source (r4_reticle_vector.cpp)
-		float glow_size = 0.f;
-		pSurface = reticle_vector_texture_load(*cName, mem, glow_size);
-		if (pSurface)
-			reticle_glow_size = glow_size;
-		else
+		pSurface = reticle_vector_texture_load(*cName, mem, reticle_glow);
+		if (!pSurface)
 #endif
 		//pSurface = ::RImplementation.texture_load	(*cName,mem);
-		pSurface = ::RImplementation.texture_load(*cName, mem, true, (int)RequestedLod);
+#ifdef USE_DX11
+		// Texture streaming: a low base mip now, the rest as the texture is seen (dx11TextureStreaming.inl).
+		pSurface = TryLoadStreamBase(mem);
+		if (!pSurface)
+#endif
+		pSurface = ::RImplementation.texture_load(*cName, mem, true, 0);
+#ifdef USE_DX11
+		if (pSurface && !strstr(Core.Params, "-no_texture_transition_reuse"))
+			transitionSourceKey = ReuseSourceKey();
+#endif
 
 		if (GetUsage() == D3D_USAGE_STAGING)
 		{
@@ -913,7 +949,7 @@ void CTexture::Load()
 			flags.MemoryUsage = mem;
 
 			// Phase 0 accounting: true bytes from the resource just created, at its actual
-			// mip count/LOD. Can't go through desc_update() here - flags.bLoading is still
+			// mip count/LOD. Can't go through desc_update() here - bLoading is still
 			// set and desc_update() would spin forever waiting on IsLoading() on this very
 			// thread - so query the fresh pSurface directly instead.
 			D3D_RESOURCE_DIMENSION rtype;
@@ -930,8 +966,8 @@ void CTexture::Load()
 			CHK_DX(HW.pDevice->CreateShaderResourceView(pSurface, NULL, &m_pSRView));
 	}
 	PostLoad();
-	flags.bLoading = false;
 	flags.bLoaded = true;
+	bLoading.store(false, std::memory_order_release);
 }
 
 void CTexture::Unload()
@@ -941,10 +977,14 @@ void CTexture::Unload()
 	{
 		SwitchToThread();
 	}
+#ifdef USE_DX11
+	CancelStreaming();
+	transitionSourceKey = 0;
+#endif
 
 #if RENDER == R_R4
-	// Reticle atlas: read the glow size again if this texture is loaded again.
-	reticle_glow_size = -1.f;
+	// Reticle atlas: read the glow metadata again if this texture is loaded again.
+	reticle_glow = {};
 #endif
 	// Already unloaded or never loaded: no GPU resources to release.
 	if (!flags.bLoaded)
@@ -1107,3 +1147,30 @@ BOOL CTexture::video_IsPlaying()
 	}
 	return (pTheora) ? pTheora->IsPlaying() : FALSE;
 }
+
+#ifdef USE_DX11
+#include "dx11TextureStreaming.inl"
+
+// Only ordinary global DDS resources are eligible. The actual load path records
+// this key, so generated/vector/video and fallback resources cannot enter reuse.
+u64 CTexture::ReuseSourceKey() const
+{
+	if (!cName.size() || strchr(*cName, '$') || Core.ParamsData.test(ECoreParams::no_bump_mode1) ||
+		Core.ParamsData.test(ECoreParams::no_bump_mode2))
+		return 0;
+	string_path path;
+	if (texture_file_override(path, *cName))
+		return 0;
+	u64 key = texture_stream::source_key(*cName, path);
+	if (!key)
+		return 0;
+	// Texture objects also retain material/bump metadata from Preload().
+	// An asset refresh must not extend that metadata's old lifetime either.
+	const float material = DEV->m_textures_description.GetMaterial(cName);
+	texture_stream::fnv1a(key, &material, sizeof(material));
+	const shared_str bump = DEV->m_textures_description.GetBumpName(cName);
+	if (bump.size())
+		texture_stream::fnv1a(key, *bump, bump.size());
+	return key ? key : 1;
+}
+#endif

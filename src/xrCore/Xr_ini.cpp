@@ -2,6 +2,7 @@
 #pragma hdrstop
 
 #include "fs_internal.h"
+#include "perf_slow_event.h"
 
 #include <functional>
 #include <unordered_map>
@@ -277,6 +278,7 @@ CInifile::CInifile(LPCSTR szFileName,
 
 	if (bLoad)
 	{
+		PERF_SCOPE("ini_open", m_file_name);
 		// Find in cache and use it, skip initiating IReader
 		if (dltx_use_cache && IsValidFileNameForCache())
 		{
@@ -299,6 +301,7 @@ CInifile::CInifile(LPCSTR szFileName,
 		string_path path, folder;
 		_splitpath(m_file_name, path, folder, 0, 0);
 		xr_strcat(path, sizeof(path), folder);
+		PERF_SCOPE("ini_parse", m_file_name);
 		IReader* R = FS.r_open(szFileName);
 		if (R)
 		{
@@ -614,6 +617,7 @@ void CInifile::LTXLoad (
 			xr_string FileName = split_name;
 
 			// Collect all files that could potentially be confused as a root file by our mod files
+			PERF_SCOPE("ini_dltx_discover", m_file_name);
 			FS_FileSet AmbiguousFiles;
 			FS.file_list(AmbiguousFiles, FilePath.c_str(), FS_ListFiles, (FileName + "_*.ltx").c_str());
 
@@ -1382,31 +1386,39 @@ void CInifile::Load(IReader* F, LPCSTR path
 	static shared_str DLTX_DELETE = "DLTX_DELETE";
 	string_path currentFileName;
 
-	// Assemble paths and filename
-	MezzStringBuffer split_drive;
-	MezzStringBuffer split_dir;
-	MezzStringBuffer split_name;
-	MezzStringBuffer split_ext;
+	currentFileName[0] = 0;
+	if (m_file_name[0])
+	{
+		// Assemble paths and filename
+		MezzStringBuffer split_drive;
+		MezzStringBuffer split_dir;
+		MezzStringBuffer split_name;
+		MezzStringBuffer split_ext;
 
-	_splitpath_s(m_file_name, split_drive, split_drive.GetSize(), split_dir, split_dir.GetSize(), split_name, split_name.GetSize(), split_ext, split_ext.GetSize());
+		_splitpath_s(m_file_name, split_drive, split_drive.GetSize(), split_dir, split_dir.GetSize(), split_name, split_name.GetSize(), split_ext, split_ext.GetSize());
 
-	xr_string FileName = xr_string(split_name) + xr_string(split_ext);
-	strcpy(currentFileName, FileName.c_str());
+		xr_string FileName = xr_string(split_name) + xr_string(split_ext);
+		strcpy(currentFileName, FileName.c_str());
+	}
 
 	// CRITICAL OPTIMIZATION: Single-pass load instead of double read
 	// Parse both base and override data in one pass
 	// Start with depth 0
-	LTXLoad(
-		F,
-		path,
-		true,
-		currentFileName,
-		0
+	{
+		PERF_SCOPE("ini_dltx_read", m_file_name);
+		LTXLoad(
+			F,
+			path,
+			true,
+			currentFileName,
+			0
 #ifndef _EDITOR
-		, allow_include_func
+			, allow_include_func
 #endif
-	);
+		);
+	}
 
+	PERF_SCOPE("ini_dltx_merge", m_file_name);
 	// Sort items by depth and name
 	for (auto& [k, v] : BaseData)
 		SortAndFilterSection(v);

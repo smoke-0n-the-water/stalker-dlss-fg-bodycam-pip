@@ -27,6 +27,8 @@ u32 g_tex_level_gen = 0; // ++ at each R4 level_Load, stamped into CTexture::Dia
 #ifndef _EDITOR
 #include "../../xrEngine/render.h" // RImplementation, for the Phase 1 swap worker's texture_load() call
 #endif
+#include "../../xrCore/ShaderSourceCRC.h"
+#include "../../xrEngine/shader_bus.h"
 
 #ifdef USE_DX11
 SHS* CResourceManager::_CreateHS(LPCSTR Name)
@@ -98,6 +100,18 @@ SState* CResourceManager::_CreateState(SimulatorStates& state_code)
 	v_states.back()->state			= state_code.record();
 #endif	//	USE_DX10
 	v_states.back()->state_code = state_code;
+	const bool blend = state_code.get_RS(D3DRS_ALPHABLENDENABLE, FALSE) != FALSE;
+	const u32 dst = state_code.get_RS(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+	v_states.back()->bus_additive = blend && dst == D3DBLEND_ONE;
+	const u32 src = state_code.get_RS(D3DRS_SRCBLEND, D3DBLEND_ONE);
+	if (v_states.back()->bus_additive && src == D3DBLEND_ONE)
+		v_states.back()->bus_add_source = SState::bus_add_one;
+	else if (v_states.back()->bus_additive && src == D3DBLEND_SRCALPHA)
+		v_states.back()->bus_add_source = SState::bus_add_alpha;
+	v_states.back()->bus_alpha_blend = blend && dst == D3DBLEND_INVSRCALPHA;
+	v_states.back()->bus_zwrite = state_code.get_RS(D3DRS_ZENABLE, TRUE) != FALSE
+		&& state_code.get_RS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL) != D3DCMP_ALWAYS
+		&& state_code.get_RS(D3DRS_ZWRITEENABLE, TRUE) != FALSE;
 	return v_states.back();
 }
 
@@ -107,6 +121,18 @@ void CResourceManager::_DeleteState(const SState* state)
 	xrCriticalSectionGuard guard(creationGuard);
 	if (reclaim(v_states, state)) return;
 	Msg("! ERROR: Failed to find compiled stateblock");
+}
+
+bool bus_slot_fits(u32 slot);
+
+// counts the engine bus textures a pass samples, so their targets live while the pass does
+static void bus_count_pass_textures(const SPass* P, bool live)
+{
+	if (!P->constants._get())
+		return;
+	for (const ref_constant& C : P->constants->table)
+		if (C->type == RC_dx10texture && 0 == strncmp(C->name.c_str(), "bus_engine_", 11) && bus_slot_fits(C->samp.index))
+			ShaderBus::count_pass_texture(C->name.c_str(), live);
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -121,6 +147,8 @@ SPass* CResourceManager::_CreatePass(const SPass& proto)
 	P->dwFlags |= xr_resource_flagged::RF_REGISTERED;
 	P->state = proto.state;
 	P->ps = proto.ps;
+	// _aref in the pixel shader title marks a pass that clips at def_aref
+	P->bus_aref = proto.ps._get() && strstr(proto.ps->cName.c_str(), "_aref");
 	P->vs = proto.vs;
 	P->gs = proto.gs;
 #ifdef USE_DX11
@@ -134,6 +162,7 @@ SPass* CResourceManager::_CreatePass(const SPass& proto)
 	P->M						=	proto.M;
 #endif
 	P->C = proto.C;
+	bus_count_pass_textures(P, true);
 
 	v_passes.push_back(P);
 	return v_passes.back();
@@ -143,15 +172,144 @@ void CResourceManager::_DeletePass(const SPass* P)
 {
 	if (0 == (P->dwFlags & xr_resource_flagged::RF_REGISTERED)) return;
 	xrCriticalSectionGuard guard(creationGuard);
-	if (reclaim(v_passes, P)) return;
+	if (reclaim(v_passes, P))
+	{
+		bus_count_pass_textures(P, false);
+		return;
+	}
 	Msg("! ERROR: Failed to find compiled pass");
 }
 
 //--------------------------------------------------------------------------------------------------------------
+// Compiles a vertex shader's source (its file, with any "(defines)") for a skinning mode into target, cached as name.
+static HRESULT compile_vs(LPCSTR source, LPCSTR name, int skinning, SVS* target)
+{
+	string_path shName;
+	{
+		const char* pchr = strchr(source, '(');
+		ptrdiff_t size = pchr ? pchr - source : xr_strlen(source);
+		strncpy(shName, source, size);
+		shName[size] = 0;
+	}
+
+	string_path cname;
+	strconcat(sizeof(cname), cname, ::Render->getShaderPath(),/*source*/shName, ".vs");
+	FS.update_path(cname, "$game_shaders$", cname);
+	//		LPCSTR						target		= NULL;
+
+	// duplicate and zero-terminate
+	IReader* file = FS.r_open(cname);
+	//	TODO: DX10: HACK: Implement all shaders. Remove this for PS
+	if (!file)
+	{
+		string1024 tmp;
+		xr_sprintf(tmp, "DX10: %s is missing. Replace with stub_default.vs", cname);
+		Msg(tmp);
+		strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".vs");
+		FS.update_path(cname, "$game_shaders$", cname);
+		file = FS.r_open(cname);
+	}
+	u32 const size = file->length();
+	char* const data = (LPSTR)_alloca(size + 1);
+	CopyMemory(data, file->pointer(), size);
+	data[size] = 0;
+	FS.r_close(file);
+
+	// Select target
+	LPCSTR c_target = "vs_2_0";
+	LPCSTR c_entry = "main";
+	if (HW.Caps.geometry_major >= 2) c_target = "vs_2_0";
+	else c_target = "vs_1_1";
+
+	if (strstr(data, "main_vs_1_1"))
+	{
+		c_target = "vs_1_1";
+		c_entry = "main_vs_1_1";
+	}
+	if (strstr(data, "main_vs_2_0"))
+	{
+		c_target = "vs_2_0";
+		c_entry = "main_vs_2_0";
+	}
+
+	return ::Render->shader_compile(name, (DWORD const*)data, size, c_entry, c_target, D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, skinning,
+	                                (void*&)target);
+}
+
+// Compiles a pixel shader's source (its file, with any "(defines)") for a skinning mode into target, cached as name.
+static HRESULT compile_ps(LPCSTR source, LPCSTR name, int skinning, SPS* target)
+{
+	string_path shName;
+	const char* pchr = strchr(source, '(');
+	ptrdiff_t strSize = pchr ? pchr - source : xr_strlen(source);
+	strncpy(shName, source, strSize);
+	shName[strSize] = 0;
+
+	// Open file
+	string_path cname;
+	strconcat(sizeof(cname), cname, ::Render->getShaderPath(),/*source*/shName, ".ps");
+	FS.update_path(cname, "$game_shaders$", cname);
+
+	// duplicate and zero-terminate
+	IReader* file = FS.r_open(cname);
+	//	TODO: DX10: HACK: Implement all shaders. Remove this for PS
+	if (!file)
+	{
+		string1024 tmp;
+		//	TODO: HACK: Test failure
+		//Memory.mem_compact();
+		xr_sprintf(tmp, "DX10: %s is missing. Replace with stub_default.ps", cname);
+		Msg(tmp);
+		strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".ps");
+		FS.update_path(cname, "$game_shaders$", cname);
+		file = FS.r_open(cname);
+	}
+
+	R_ASSERT2(file, cname);
+	u32 const size = file->length();
+	char* const data = (LPSTR)_alloca(size + 1);
+	CopyMemory(data, file->pointer(), size);
+	data[size] = 0;
+	FS.r_close(file);
+
+	// Select target
+	LPCSTR c_target = "ps_2_0";
+	LPCSTR c_entry = "main";
+	if (strstr(data, "main_ps_1_1"))
+	{
+		c_target = "ps_1_1";
+		c_entry = "main_ps_1_1";
+	}
+	if (strstr(data, "main_ps_1_2"))
+	{
+		c_target = "ps_1_2";
+		c_entry = "main_ps_1_2";
+	}
+	if (strstr(data, "main_ps_1_3"))
+	{
+		c_target = "ps_1_3";
+		c_entry = "main_ps_1_3";
+	}
+	if (strstr(data, "main_ps_1_4"))
+	{
+		c_target = "ps_1_4";
+		c_entry = "main_ps_1_4";
+	}
+	if (strstr(data, "main_ps_2_0"))
+	{
+		c_target = "ps_2_0";
+		c_entry = "main_ps_2_0";
+	}
+
+	return ::Render->shader_compile(name, (DWORD const*)data, size, c_entry, c_target, D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, skinning,
+	                                (void*&)target);
+}
+
 SVS* CResourceManager::_CreateVS(LPCSTR _name)
 {
 	PROF_EVENT("CResourceManager::_CreateVS", PROF_CAT(Streaming));
-	xrCriticalSectionGuard guard(creationGuard);
+	// compile under compileGuard only, so creationGuard users (render thread) don't wait for D3DCompile
+	xrCriticalSectionGuard compile_guard(compileGuard);
 	xr_string res_name = _name;
 
 	const int m_skinning = Engine.External.GetSkinningMode();
@@ -163,71 +321,32 @@ SVS* CResourceManager::_CreateVS(LPCSTR _name)
 
 	LPCSTR name = res_name.c_str();
 	LPSTR N = LPSTR(name);
-	map_VS::iterator I = m_vs.find(N);
-	if (I != m_vs.end()) return I->second;
-	else
+	{
+		xrCriticalSectionGuard guard(creationGuard);
+		map_VS::iterator I = m_vs.find(N);
+		if (I != m_vs.end()) return I->second;
+	}
+	// registered once compiled; compileGuard keeps another creator of this name out meanwhile
+	auto register_vs = [this](SVS* vs)
+	{
+		xrCriticalSectionGuard guard(creationGuard);
+		vs->dwFlags |= xr_resource_flagged::RF_REGISTERED;
+		m_vs.insert(mk_pair(*vs->cName, vs));
+		return vs;
+	};
 	{
 		SVS* _vs = xr_new<SVS>();
 		_vs->skinning = m_skinning;
-		_vs->dwFlags |= xr_resource_flagged::RF_REGISTERED;
-		m_vs.insert(mk_pair(_vs->set_name(name), _vs));
+		_vs->set_name(name);
 		//_vs->vs				= NULL;
 		//_vs->signature		= NULL;
 		if (0 == stricmp(_name, "null"))
 		{
-			return _vs;
+			return register_vs(_vs);
 		}
 
-		string_path shName;
-		{
-			const char* pchr = strchr(_name, '(');
-			ptrdiff_t size = pchr ? pchr - _name : xr_strlen(_name);
-			strncpy(shName, _name, size);
-			shName[size] = 0;
-		}
-
-		string_path cname;
-		strconcat(sizeof(cname), cname, ::Render->getShaderPath(),/*_name*/shName, ".vs");
-		FS.update_path(cname, "$game_shaders$", cname);
-		//		LPCSTR						target		= NULL;
-
-		// duplicate and zero-terminate
-		IReader* file = FS.r_open(cname);
-		//	TODO: DX10: HACK: Implement all shaders. Remove this for PS
-		if (!file)
-		{
-			string1024 tmp;
-			xr_sprintf(tmp, "DX10: %s is missing. Replace with stub_default.vs", cname);
-			Msg(tmp);
-			strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".vs");
-			FS.update_path(cname, "$game_shaders$", cname);
-			file = FS.r_open(cname);
-		}
-		u32 const size = file->length();
-		char* const data = (LPSTR)_alloca(size + 1);
-		CopyMemory(data, file->pointer(), size);
-		data[size] = 0;
-		FS.r_close(file);
-
-		// Select target
-		LPCSTR c_target = "vs_2_0";
-		LPCSTR c_entry = "main";
-		if (HW.Caps.geometry_major >= 2) c_target = "vs_2_0";
-		else c_target = "vs_1_1";
-
-		if (strstr(data, "main_vs_1_1"))
-		{
-			c_target = "vs_1_1";
-			c_entry = "main_vs_1_1";
-		}
-		if (strstr(data, "main_vs_2_0"))
-		{
-			c_target = "vs_2_0";
-			c_entry = "main_vs_2_0";
-		}
-
-		HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)data, size, c_entry, c_target,
-		                                             D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, (void*&)_vs);
+		_vs->source = _name;
+		HRESULT const _hr = compile_vs(_name, name, m_skinning, _vs);
 
 		VERIFY(SUCCEEDED(_hr));
 
@@ -236,7 +355,7 @@ SVS* CResourceManager::_CreateVS(LPCSTR _name)
 			make_string("Shader compilation failed, check your log file for additional information.")
 		);
 
-		return _vs;
+		return register_vs(_vs);
 	}
 }
 
@@ -271,7 +390,8 @@ void CResourceManager::_DeleteVS(const SVS* vs)
 SPS* CResourceManager::_CreatePS(LPCSTR _name)
 {
 	PROF_EVENT("CResourceManager::_CreatePS", PROF_CAT(Streaming));
-	xrCriticalSectionGuard guard(creationGuard);
+	// compile under compileGuard only, so creationGuard users (render thread) don't wait for D3DCompile
+	xrCriticalSectionGuard compile_guard(compileGuard);
 	string_path name;
 	xr_strcpy(name, _name);
 	if (0 == ::Render->m_MSAASample) xr_strcat(name, "_0");
@@ -283,83 +403,31 @@ SPS* CResourceManager::_CreatePS(LPCSTR _name)
 	if (6 == ::Render->m_MSAASample) xr_strcat(name, "_6");
 	if (7 == ::Render->m_MSAASample) xr_strcat(name, "_7");
 	LPSTR N = LPSTR(name);
-	map_PS::iterator I = m_ps.find(N);
-	if (I != m_ps.end()) return I->second;
-	else
+	{
+		xrCriticalSectionGuard guard(creationGuard);
+		map_PS::iterator I = m_ps.find(N);
+		if (I != m_ps.end()) return I->second;
+	}
+	// registered once compiled; compileGuard keeps another creator of this name out meanwhile
+	auto register_ps = [this](SPS* ps)
+	{
+		xrCriticalSectionGuard guard(creationGuard);
+		ps->dwFlags |= xr_resource_flagged::RF_REGISTERED;
+		m_ps.insert(mk_pair(*ps->cName, ps));
+		return ps;
+	};
 	{
 		SPS* _ps = xr_new<SPS>();
-		_ps->dwFlags |= xr_resource_flagged::RF_REGISTERED;
-		m_ps.insert(mk_pair(_ps->set_name(name), _ps));
+		_ps->set_name(name);
 		if (0 == stricmp(_name, "null"))
 		{
 			_ps->ps = NULL;
-			return _ps;
+			return register_ps(_ps);
 		}
 
-		string_path shName;
-		const char* pchr = strchr(_name, '(');
-		ptrdiff_t strSize = pchr ? pchr - _name : xr_strlen(_name);
-		strncpy(shName, _name, strSize);
-		shName[strSize] = 0;
-
-		// Open file
-		string_path cname;
-		strconcat(sizeof(cname), cname, ::Render->getShaderPath(),/*_name*/shName, ".ps");
-		FS.update_path(cname, "$game_shaders$", cname);
-
-		// duplicate and zero-terminate
-		IReader* file = FS.r_open(cname);
-		//	TODO: DX10: HACK: Implement all shaders. Remove this for PS
-		if (!file)
-		{
-			string1024 tmp;
-			//	TODO: HACK: Test failure
-			//Memory.mem_compact();
-			xr_sprintf(tmp, "DX10: %s is missing. Replace with stub_default.ps", cname);
-			Msg(tmp);
-			strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".ps");
-			FS.update_path(cname, "$game_shaders$", cname);
-			file = FS.r_open(cname);
-		}
-
-		R_ASSERT2(file, cname);
-		u32 const size = file->length();
-		char* const data = (LPSTR)_alloca(size + 1);
-		CopyMemory(data, file->pointer(), size);
-		data[size] = 0;
-		FS.r_close(file);
-
-		// Select target
-		LPCSTR c_target = "ps_2_0";
-		LPCSTR c_entry = "main";
-		if (strstr(data, "main_ps_1_1"))
-		{
-			c_target = "ps_1_1";
-			c_entry = "main_ps_1_1";
-		}
-		if (strstr(data, "main_ps_1_2"))
-		{
-			c_target = "ps_1_2";
-			c_entry = "main_ps_1_2";
-		}
-		if (strstr(data, "main_ps_1_3"))
-		{
-			c_target = "ps_1_3";
-			c_entry = "main_ps_1_3";
-		}
-		if (strstr(data, "main_ps_1_4"))
-		{
-			c_target = "ps_1_4";
-			c_entry = "main_ps_1_4";
-		}
-		if (strstr(data, "main_ps_2_0"))
-		{
-			c_target = "ps_2_0";
-			c_entry = "main_ps_2_0";
-		}
-
-		HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)data, size, c_entry, c_target,
-		                                             D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, (void*&)_ps);
+		_ps->source = _name;
+		_ps->skinning = Engine.External.GetSkinningMode();
+		HRESULT const _hr = compile_ps(_name, name, _ps->skinning, _ps);
 
 		VERIFY(SUCCEEDED(_hr));
 
@@ -368,7 +436,7 @@ SPS* CResourceManager::_CreatePS(LPCSTR _name)
 			make_string("Shader compilation failed, check your log file for additional information.")
 		);
 
-		return _ps;
+		return register_ps(_ps);
 	}
 }
 
@@ -386,63 +454,67 @@ void CResourceManager::_DeletePS(const SPS* ps)
 	Msg("! ERROR: Failed to find compiled pixel-shader '%s'", *ps->cName);
 }
 
+
 //--------------------------------------------------------------------------------------------------------------
+// Compiles a geometry shader's file for a skinning mode into target, cached as name.
+static HRESULT compile_gs(LPCSTR name, int skinning, SGS* target)
+{
+	string_path cname;
+	strconcat(sizeof(cname), cname, ::Render->getShaderPath(), name, ".gs");
+	FS.update_path(cname, "$game_shaders$", cname);
+	IReader* file = FS.r_open(cname);
+	if (!file)
+	{
+		Msg("DX10: %s is missing. Replace with stub_default.gs", cname);
+		strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".gs");
+		FS.update_path(cname, "$game_shaders$", cname);
+		file = FS.r_open(cname);
+	}
+	R_ASSERT2(file, cname);
+	HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)file->pointer(), file->length(), "main", "gs_4_0",
+	                                             D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, skinning, (void*&)target);
+	FS.r_close(file);
+	return _hr;
+}
+
 SGS* CResourceManager::_CreateGS(LPCSTR name)
 {
-	xrCriticalSectionGuard guard(creationGuard);
+	// compile under compileGuard only, so creationGuard users (render thread) don't wait for D3DCompile
+	xrCriticalSectionGuard compile_guard(compileGuard);
 	LPSTR N = LPSTR(name);
-	map_GS::iterator I = m_gs.find(N);
-	if (I != m_gs.end()) return I->second;
-	else
+	{
+		xrCriticalSectionGuard guard(creationGuard);
+		map_GS::iterator I = m_gs.find(N);
+		if (I != m_gs.end()) return I->second;
+	}
+	// registered once compiled; compileGuard keeps another creator of this name out meanwhile
+	auto register_gs = [this](SGS* gs)
+	{
+		xrCriticalSectionGuard guard(creationGuard);
+		gs->dwFlags |= xr_resource_flagged::RF_REGISTERED;
+		m_gs.insert(mk_pair(*gs->cName, gs));
+		return gs;
+	};
 	{
 		SGS* _gs = xr_new<SGS>();
-		_gs->dwFlags |= xr_resource_flagged::RF_REGISTERED;
-		m_gs.insert(mk_pair(_gs->set_name(name), _gs));
+		_gs->set_name(name);
 		if (0 == stricmp(name, "null"))
 		{
 			_gs->gs = NULL;
-			return _gs;
+			return register_gs(_gs);
 		}
 
-		// Open file
-		string_path cname;
-		strconcat(sizeof(cname), cname, ::Render->getShaderPath(), name, ".gs");
-		FS.update_path(cname, "$game_shaders$", cname);
-
-		// duplicate and zero-terminate
-		IReader* file = FS.r_open(cname);
-		//	TODO: DX10: HACK: Implement all shaders. Remove this for PS
-		if (!file)
-		{
-			string1024 tmp;
-			//	TODO: HACK: Test failure
-			//Memory.mem_compact();
-			xr_sprintf(tmp, "DX10: %s is missing. Replace with stub_default.gs", cname);
-			Msg(tmp);
-			strconcat(sizeof(cname), cname, ::Render->getShaderPath(), "stub_default", ".gs");
-			FS.update_path(cname, "$game_shaders$", cname);
-			file = FS.r_open(cname);
-		}
-
-		R_ASSERT2(file, cname);
-
-		// Select target
-		LPCSTR c_target = "gs_4_0";
-		LPCSTR c_entry = "main";
-
-		HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)file->pointer(), file->length(), c_entry,
-		                                             c_target, D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, (void*&)_gs);
+		_gs->skinning = Engine.External.GetSkinningMode();
+		HRESULT const _hr = compile_gs(name, _gs->skinning, _gs);
 
 		VERIFY(SUCCEEDED(_hr));
-
-		FS.r_close(file);
 
 		CHECK_OR_EXIT(
 			!FAILED(_hr),
 			make_string("Shader compilation failed, check your log file for additional information.")
 		);
 
-		return _gs;
+		return register_gs(_gs);
 	}
 }
 
@@ -458,6 +530,161 @@ void CResourceManager::_DeleteGS(const SGS* gs)
 		return;
 	}
 	Msg("! ERROR: Failed to find compiled geometry shader '%s'", *gs->cName);
+}
+
+//--------------------------------------------------------------------------------------------------------------
+namespace
+{
+xrCriticalSection shader_reload_lock;
+bool shader_reload_pending = false;
+xr_string shader_reload_filter;
+
+// The native shader a record wraps, and the name it was created from: vertex and pixel records keep it apart from
+// their variant suffix, the others are named by it.
+ID3DVertexShader*& native(SVS& s) { return s.vs; }
+ID3DPixelShader*& native(SPS& s) { return s.ps; }
+ID3DGeometryShader*& native(SGS& s) { return s.gs; }
+#ifdef USE_DX11
+ID3D11HullShader*& native(SHS& s) { return s.sh; }
+ID3D11DomainShader*& native(SDS& s) { return s.sh; }
+ID3D11ComputeShader*& native(SCS& s) { return s.sh; }
+#endif
+const shared_str& source_of(const SVS& s) { return s.source; }
+const shared_str& source_of(const SPS& s) { return s.source; }
+template <typename T>
+const shared_str& source_of(const T& s) { return s.cName; }
+
+// Compiles a record's current source for the skinning mode it was created under, into fresh.
+HRESULT recompile(SVS& s, SVS& fresh) { return compile_vs(*s.source, *s.cName, s.skinning, &fresh); }
+HRESULT recompile(SPS& s, SPS& fresh) { return compile_ps(*s.source, *s.cName, s.skinning, &fresh); }
+HRESULT recompile(SGS& s, SGS& fresh) { return compile_gs(*s.cName, s.skinning, &fresh); }
+#ifdef USE_DX11
+template <typename T>
+HRESULT recompile(T& s, T& fresh) { return CompileShader(*s.cName, s.skinning, &fresh); }
+#endif
+
+// Swaps a fresh compile of every wanted shader of one kind into its record. A shader that fails to compile keeps
+// its code; the compiler error is in the log.
+template <typename T, typename Map, typename Wanted, typename Retire>
+void reload_kind(Map& map, const Wanted& wanted, const Retire& retire, xr_vector<const void*>& swapped, u32& reloaded,
+	u32& failed)
+{
+	for (auto& it : map)
+	{
+		T* shader = it.second;
+		if (!native(*shader) || !wanted(source_of(*shader)))
+			continue;
+		T fresh{}; // unregistered: its destructor releases what the swap leaves in it
+		if (FAILED(recompile(*shader, fresh)))
+		{
+			++failed;
+			continue;
+		}
+		retire(*shader, fresh);
+		std::swap(native(*shader), native(fresh));
+		std::swap(shader->constants.table, fresh.constants.table);
+		std::swap(shader->constants.m_CBTable, fresh.constants.m_CBTable);
+		swapped.push_back(shader);
+		++reloaded;
+	}
+}
+} // namespace
+
+void CResourceManager::RequestShaderReload(LPCSTR filter)
+{
+	xrCriticalSectionGuard guard(shader_reload_lock);
+	shader_reload_pending = true;
+	shader_reload_filter = filter ? filter : "";
+}
+
+// Recompiles from the current source (loose files are read from disk, so edits to them count) and swaps each new
+// shader into its record, so every pass using it takes it at once.
+void CResourceManager::ServiceShaderReload()
+{
+	xr_string filter;
+	{
+		xrCriticalSectionGuard guard(shader_reload_lock);
+		if (!shader_reload_pending)
+			return;
+		shader_reload_pending = false;
+		filter = shader_reload_filter;
+	}
+	xrCriticalSectionGuard guard(creationGuard);
+	resetShaderSourceIncludes();
+	const auto wanted = [&](const shared_str& source)
+	{
+		return source.size() && (filter.empty() || strstr(*source, filter.c_str()));
+	};
+	const auto keep = [](auto&, auto&) {};
+	// A vertex shader's input layouts were built against its old signature.
+	const auto retire_layouts = [&](SVS& shader, SVS& fresh)
+	{
+		for (SDeclaration* decl : v_declarations)
+		{
+			auto layout = decl->vs_to_layout.find(shader.signature->signature);
+			if (layout != decl->vs_to_layout.end())
+			{
+				_RELEASE(layout->second);
+				decl->vs_to_layout.erase(layout);
+			}
+		}
+		std::swap(shader.signature, fresh.signature);
+	};
+	u32 reloaded = 0, failed = 0;
+	xr_vector<const void*> swapped;
+	reload_kind<SVS>(m_vs, wanted, retire_layouts, swapped, reloaded, failed);
+	reload_kind<SPS>(m_ps, wanted, keep, swapped, reloaded, failed);
+	reload_kind<SGS>(m_gs, wanted, keep, swapped, reloaded, failed);
+#ifdef USE_DX11
+	reload_kind<SHS>(m_hs, wanted, keep, swapped, reloaded, failed);
+	reload_kind<SDS>(m_ds, wanted, keep, swapped, reloaded, failed);
+	reload_kind<SCS>(m_cs, wanted, keep, swapped, reloaded, failed);
+#endif
+
+	// A pass's constant table merges its shaders' tables; rebuild it for the new layouts, keeping each constant's
+	// setup (blender-specific ones included) and binding the standard setups for names that are new.
+	const auto was_swapped = [&](const void* shader)
+	{
+		return shader && std::find(swapped.begin(), swapped.end(), shader) != swapped.end();
+	};
+	for (SPass* pass : v_passes)
+	{
+		const bool changed = was_swapped(pass->ps._get()) || was_swapped(pass->vs._get()) || was_swapped(pass->gs._get())
+#ifdef USE_DX11
+			|| was_swapped(pass->hs._get()) || was_swapped(pass->ds._get()) || was_swapped(pass->cs._get())
+#endif
+			;
+		if (!changed)
+			continue;
+		R_constant_table table;
+		if (pass->ps)
+			table.merge(&pass->ps->constants);
+		if (pass->vs)
+			table.merge(&pass->vs->constants);
+		if (pass->gs)
+			table.merge(&pass->gs->constants);
+#ifdef USE_DX11
+		if (pass->hs)
+			table.merge(&pass->hs->constants);
+		if (pass->ds)
+			table.merge(&pass->ds->constants);
+		if (pass->cs)
+			table.merge(&pass->cs->constants);
+#endif
+		CBlender_Compile mapper;
+		mapper.MapStandardConstants(table);
+		if (pass->constants)
+			for (ref_constant& constant : table.table)
+				if (R_constant* old = pass->constants->get(*constant->name))
+					if (old->handler)
+						constant->handler = old->handler;
+		pass->constants = _CreateConstantTable(table);
+	}
+	RCache.Invalidate();
+	RCache.invalidate_layout_memo();
+	++shader_reload_epoch;
+	Msg("* r__shader_reload: %u shaders reloaded, %u kept after errors%s%s", reloaded, failed, filter.empty() ? "" : ", filter ",
+		filter.c_str());
 }
 
 //--------------------------------------------------------------------------------------------------------------
@@ -530,9 +757,9 @@ void CResourceManager::_DeleteConstantTable(const R_constant_table* C)
 
 //--------------------------------------------------------------------------------------------------------------
 #ifdef USE_DX11
-CRT* CResourceManager::_CreateRT(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 SampleCount, bool useUAV)
+CRT* CResourceManager::_CreateRT(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 SampleCount, bool useUAV, bool mips)
 #else
-CRT* CResourceManager::_CreateRT(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 SampleCount)
+CRT* CResourceManager::_CreateRT(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 SampleCount, bool mips)
 #endif
 {
 	R_ASSERT(Name && Name[0] && w && h);
@@ -548,9 +775,9 @@ CRT* CResourceManager::_CreateRT(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 Sam
 		RT->dwFlags |= xr_resource_flagged::RF_REGISTERED;
 		m_rtargets.insert(mk_pair(RT->set_name(Name), RT));
 #ifdef USE_DX11
-		if (Device.b_is_Ready) RT->create(Name, w, h, f, SampleCount, useUAV);
+		if (Device.b_is_Ready) RT->create(Name, w, h, f, SampleCount, useUAV, mips);
 #else
-		if (Device.b_is_Ready) RT->create(Name, w, h, f, SampleCount);
+		if (Device.b_is_Ready) RT->create(Name, w, h, f, SampleCount, mips);
 #endif
 		return RT;
 	}
@@ -684,7 +911,7 @@ void CResourceManager::QueueTextureLoad(const ref_texture &texture) {
           try {
             owner->Load();
           } catch (...) {
-            owner->flags.bLoading = false;
+            owner->bLoading = false;
             owner->loadQueued.store(false, std::memory_order_release);
             throw;
           }
@@ -733,103 +960,6 @@ u32 s_deferred_window = 0;
 u32 s_deferred_next_ms = 0;
 #ifdef USE_DX11
 u32 s_vram_next_ms = 0;
-u32 s_pressure_next_ms = 0;
-u32 s_class_sweep_next_ms = 0;
-u32 s_swap_installed = 0;
-u32 s_swap_promoted = 0;
-// Adaptive pressure policy (render thread only, except s_demotes_in_flight).
-bool s_trim_active = false;      // between crossing the high watermark and falling under the low one
-u64 s_last_usage = 0;            // last DXGI CurrentUsage / effective budget seen by ResidencyFrame
-u64 s_last_budget = 0;
-u32 s_backoff = 1;               // 1, 2, 4, 8: multiplies ages, holds and cooldowns while thrashing
-u32 s_quick_promotes = 0;        // promotes within kThrashWindowMs of that texture's demote, this window
-std::atomic<u32> s_demotes_in_flight{0};
-constexpr u32 kThrashWindowMs = 60000;
-// Trim episodes. DXGI usage does not drop when we unload (WDDM had already paged those textures
-// out, or reports with a long lag), so "trim until under the low watermark" never ends. Instead
-// an episode frees at most (usage - low) by our own byte count, then settles before the next one.
-u64 s_episode_left = 0;          // bytes still to trim in this episode
-u64 s_episode_freed = 0;         // bytes trimmed so far in this episode
-u64 s_episode_start_usage = 0;   // DXGI usage when the last episode started
-u64 s_prev_episode_freed = 0;    // what the last finished episode trimmed, judged at the next start
-u32 s_settle_until_ms = 0;       // no new episode before this
-u32 s_trim_backoff = 1;          // 1..8: multiplies the settle time while trimming doesn't move usage
-constexpr u32 kSettleMs = 60000;
-constexpr u32 kMaxUnloadsPerPass = 48; // each Unload() runs on the render thread
-constexpr u64 kTrimMinBytes = 1024 * 1024; // pressure trims never demote a class texture smaller than this
-constexpr u32 kNeverDrawnIdleMs = 0x7fffffff; // idle age given to never-drawn textures: oldest first
-
-// VRAM tiers (r__tex_res_preset, set from the MCM menu). Smaller cards start trimming earlier to
-// keep headroom for spikes, install swaps faster and demote idle class textures sooner; big cards
-// barely trim. Reasoned starting points, only the 16 GB tier is measured in game so far.
-struct TexResParams
-{
-	u32 high_pct, low_pct;  // trim start / stop, % of the DXGI budget
-	u32 idle_s;             // unclassified textures: seconds undrawn before they may be unloaded
-	u32 swaps_per_frame;    // demote installs per frame (promotes get 4x)
-	u32 swap_mb;            // demote MB per frame (promotes get 4x)
-	u32 demotes_inflight;   // demote reloads queued on workers at once
-	u32 age_pct;            // scales each class's tex_residency.ltx age
-};
-constexpr TexResParams kTexResTiers[] = {
-	{ 88, 80, 20, 8, 32, 24,  50 }, // 1: 4 GB
-	{ 90, 82, 25, 6, 24, 20,  75 }, // 2: 6 GB
-	{ 92, 85, 30, 6, 24, 16, 100 }, // 3: 8 GB
-	{ 94, 88, 30, 4, 16, 16, 100 }, // 4: 10-12 GB
-	{ 96, 90, 45, 4, 16, 16, 150 }, // 5: 16 GB
-	{ 98, 93, 60, 4, 16, 12, 200 }, // 6: 20 GB and up
-};
-constexpr u32 kTexResCustom = 7;
-TexResParams s_params = kTexResTiers[4];
-u32 s_auto_tier = 0; // last tier Auto picked, logged when it changes
-
-// The DXGI budget is what the driver lets this process use: roughly 90% of the card's VRAM minus
-// what other apps hold, so a 12 GB card reports about 10.5 GB and a 16 GB one about 14.4 GB.
-u32 tier_for_budget(u64 budget_mb)
-{
-	if (budget_mb < 4500) return 1;
-	if (budget_mb < 6500) return 2;
-	if (budget_mb < 9000) return 3;
-	if (budget_mb < 13000) return 4;
-	if (budget_mb < 18000) return 5;
-	return 6;
-}
-
-void update_tex_res_params(u64 budget)
-{
-	const u32 preset = u32(ps_r__tex_res_preset);
-	if (preset == kTexResCustom)
-	{
-		s_params.high_pct = u32(ps_r__tex_res_high_pct);
-		s_params.low_pct = u32(ps_r__tex_res_low_pct);
-		s_params.idle_s = u32(ps_r__tex_res_idle_s);
-		s_params.swaps_per_frame = u32(ps_r__tex_res_swaps_per_frame);
-		s_params.swap_mb = u32(ps_r__tex_res_swap_mb);
-		s_params.demotes_inflight = u32(ps_r__tex_res_demotes_inflight);
-		s_params.age_pct = 100;
-	}
-	else
-	{
-		u32 tier = preset;
-		if (!tier && budget)
-		{
-			tier = tier_for_budget(budget / (1024 * 1024));
-			if (tier != s_auto_tier)
-			{
-				static LPCSTR names[] = { "", "4 GB", "6 GB", "8 GB", "10-12 GB", "16 GB", "20 GB+" };
-				Msg("* [TexRes] auto VRAM tier: %s (budget %llu MB)", names[tier], budget / (1024 * 1024));
-				s_auto_tier = tier;
-			}
-		}
-		if (tier >= 1 && tier <= 6)
-			s_params = kTexResTiers[tier - 1];
-	}
-	s_params.low_pct = _min(s_params.low_pct, s_params.high_pct - 1);
-}
-u32 s_swap_dropped = 0;
-u32 s_swap_log_next_ms = 0;
-bool s_pressure_warned = false;
-u32 s_pressure_warn_next_ms = 0; // while over budget with nothing to trim, remind at most once a minute
 IDXGIAdapter3* s_adapter3 = nullptr;
 bool s_adapter3_tried = false;
 
@@ -844,22 +974,6 @@ bool query_local_vram(DXGI_QUERY_VIDEO_MEMORY_INFO& local)
 	return s_adapter3 && SUCCEEDED(s_adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local));
 }
 
-// Textures residency must never demote or unload: sky and weather, engine lookup tables, UI, render
-// targets, and the PiP scope's own textures (reflection, dirt, inside, heat map, rain), which sit
-// under wpn\ and would otherwise fall in the [weapon] class and drop while the player isn't aiming.
-bool residency_pinned(LPCSTR name)
-{
-	if (!name)
-		return true;
-	string_path n;
-	xr_strcpy(n, name);
-	strlwr(n);
-	for (char* c = n; *c; ++c)
-		if (*c == '/')
-			*c = '\\';
-	return strncmp(n, "sky", 3) == 0 || strncmp(n, "shaders", 7) == 0 || strncmp(n, "ui\\", 3) == 0 ||
-		strchr(n, '$') != nullptr || strncmp(n, "wpn\\scope_utility\\", 18) == 0 || strncmp(n, "fx\\svp_", 7) == 0;
-}
 #endif
 }
 
@@ -887,34 +1001,8 @@ void CResourceManager::ResidencyFrame()
 		return;
 	s_residency_frame = Device.dwFrame;
 
-	// Residency runs only with pack mod 7 ticked (it ships tex_residency.ltx): unticking the mod in MO2
-	// turns it off without touching the saved r__tex_res_budget_target, so ticking it back restores the
-	// player's own choice. Mods do not change mid-session, so the file is checked once.
-	static int s_residency_mod = -1;
-	if (s_residency_mod < 0)
-	{
-		string_path fname;
-		FS.update_path(fname, "$game_config$", "tex_residency.ltx");
-		s_residency_mod = FS.exist(fname) ? 1 : 0;
-	}
-	const bool residency_on = ps_r__tex_res_budget_target && s_residency_mod;
-
-	// Once, on the first rendered frame (user.ltx is applied by then): say whether residency is on.
-	static bool s_residency_state_logged = false;
-	if (!s_residency_state_logged)
-	{
-		s_residency_state_logged = true;
-		if (residency_on)
-			Msg("* Texture residency: on (r__tex_res_budget_target %d, mod 7 ticked).", ps_r__tex_res_budget_target);
-		else if (!s_residency_mod)
-			Msg("* Texture residency: off (pack mod 7 'Tex Residency Classes' is not ticked).");
-		else
-			Msg("* Texture residency: off (r__tex_res_budget_target 0; MCM > Texture Residency to turn it on).");
-	}
-
-	// Phase 1: install any LOD swaps a worker finished, at frame start as the plan requires.
-	ApplyTextureSwaps();
-
+	// Texture Residency (LOD swaps, classes, VRAM pressure trims) was retired for Texture Streaming
+	// in v0.7.7. What stays is its telemetry: texture wait time and the VRAM usage log.
 	const u64 waited = s_wait_us.exchange(0, std::memory_order_relaxed);
 	const u32 waits = s_wait_count.exchange(0, std::memory_order_relaxed);
 	u64 worst;
@@ -945,38 +1033,8 @@ void CResourceManager::ResidencyFrame()
 
 #ifdef USE_DX11
 	const u32 now = Device.dwTimeGlobal;
-	const bool log_due = ps_r__tex_vram_log && now >= s_vram_next_ms;
-	const bool check_due = residency_on && now >= s_pressure_next_ms;
-
-	// Phase 2: idle-age demotion every 5 s. Only once usage is within reach of the budget (above
-	// the low watermark): with headroom, demoting buys nothing (WDDM pages idle textures out by
-	// itself) and costs a reload plus blur when the texture comes back.
-	const bool near_budget = s_last_budget && s_last_usage * 100 >= s_last_budget * u64(s_params.low_pct);
-	if (!m_tex_res_classes.empty() && now >= s_class_sweep_next_ms)
-	{
-		// Residency off in the menu (r__tex_res_budget_target 0) stops idle demotes too, not just
-		// the pressure trims; near_budget would otherwise stay latched at its last value.
-		if (residency_on && (near_budget || s_trim_active))
-			TexResClassIdleSweep();
-		s_class_sweep_next_ms = now + 5000;
-	}
-
 	DXGI_QUERY_VIDEO_MEMORY_INFO local = {};
-	if (!(log_due || check_due) || !query_local_vram(local))
-		return;
-	if (ps_r__tex_res_budget_mb)
-		local.Budget = _min(local.Budget, u64(ps_r__tex_res_budget_mb) * 1024 * 1024);
-	s_last_usage = local.CurrentUsage;
-	s_last_budget = local.Budget;
-	update_tex_res_params(local.Budget);
-	if (check_due)
-	{
-		// DXGI usage lagged an unload pass by tens of seconds in game, so passes a second apart kept
-		// unloading while usage sat flat and then overshot the target. Give each pass time to land.
-		const bool unloaded = RelieveVramPressure(local.CurrentUsage, local.Budget);
-		s_pressure_next_ms = now + (unloaded ? 10000 * s_backoff : 1000);
-	}
-	if (!log_due)
+	if (!ps_r__tex_vram_log || now < s_vram_next_ms || !query_local_vram(local))
 		return;
 	s_vram_next_ms = now + u32(ps_r__tex_vram_log) * 1000;
 	u64 tex_bytes = 0;
@@ -988,7 +1046,7 @@ void CResourceManager::ResidencyFrame()
 			// Staging textures not drawn yet live in system RAM, not VRAM.
 			if (!entry.second->flags.bLoaded || entry.second->flags.bLoadedAsStaging)
 				continue;
-			tex_bytes += entry.second->flags.MemoryUsage;
+			tex_bytes += entry.second->TrueBytes ? entry.second->TrueBytes : entry.second->flags.MemoryUsage;
 			++tex_count;
 		}
 	}
@@ -997,553 +1055,6 @@ void CResourceManager::ResidencyFrame()
 	Msg("%s [TexVRAM] usage %llu MB of budget %llu MB (%.0f%%), %u textures in VRAM %llu MB",
 		local.CurrentUsage > local.Budget ? "!" : "*", local.CurrentUsage / mb, local.Budget / mb,
 		local.Budget ? 100.0 * double(local.CurrentUsage) / double(local.Budget) : 0.0, tex_count, tex_bytes / mb);
-#endif
-}
-
-bool CResourceManager::RelieveVramPressure(u64 usage, u64 budget)
-{
-#ifdef USE_DX11
-	// Hysteresis instead of a fixed target: start only when usage really nears the budget (the
-	// driver pages above it), then keep going pass by pass until it is back under the low
-	// watermark. A fixed 80% kept a 12 GB card, whose scenes need 8-11.6 GB, trimming forever.
-	const u32 high_pct = s_params.high_pct;
-	const u32 low_pct = s_params.low_pct;
-	const u64 high = budget / 100 * high_pct;
-	const u64 low = budget / 100 * low_pct;
-	const u64 mb = 1024 * 1024;
-	const u32 now = Device.dwTimeGlobal;
-	if (!s_trim_active)
-	{
-		if (usage <= high)
-		{
-			s_pressure_warned = false;
-			if (s_trim_backoff > 1 && now >= s_settle_until_ms)
-				s_trim_backoff = 1; // pressure is gone: start fresh next time
-			return false;
-		}
-		if (now < s_settle_until_ms)
-			return false;
-		// Judge the last episode now that DXGI has had the settle time to catch up: if usage
-		// didn't come down by at least a quarter of what we freed, trimming isn't what fills
-		// VRAM here. Keep the episodes, but space them further apart.
-		if (s_prev_episode_freed && usage + s_prev_episode_freed / 4 > s_episode_start_usage)
-		{
-			const u32 old = s_trim_backoff;
-			s_trim_backoff = _min(s_trim_backoff * 2, 8u);
-			if (s_trim_backoff != old)
-				Msg("* [TexRes] last trim freed ~%llu MB but VRAM usage went %llu -> %llu MB: next trims %ux further apart",
-					s_prev_episode_freed / mb, s_episode_start_usage / mb, usage / mb, s_trim_backoff);
-		}
-		s_trim_active = true;
-		s_episode_left = usage - low;
-		s_episode_freed = 0;
-		s_episode_start_usage = usage;
-		Msg("* [TexRes] VRAM %llu of %llu MB, over %u%%: trimming up to ~%llu MB of idle textures",
-			usage / mb, budget / mb, high_pct, s_episode_left / mb);
-	}
-	else if (usage <= low)
-	{
-		s_trim_active = false;
-		s_pressure_warned = false;
-		s_prev_episode_freed = 0; // it worked: nothing to judge
-		s_trim_backoff = _max(1u, s_trim_backoff / 2);
-		Msg("* [TexRes] VRAM %llu of %llu MB, back under %u%%: trimming stopped", usage / mb, budget / mb, low_pct);
-		return false;
-	}
-	const u64 want = _min(s_episode_left, u64(ps_r__tex_res_batch_mb) * mb);
-	const u32 idle_ms = s_params.idle_s * 1000 * s_backoff;
-
-	// Held throughout, as in EvictStalledTextures: no texture can be destroyed under us.
-	xrCriticalSectionGuard guard(creationGuard);
-	xr_vector<std::pair<u32, CTexture*>> idle; // (ms since last drawn, texture)
-	for (const auto& entry : m_textures)
-	{
-		CTexture* T = entry.second;
-		// Not drawn yet (staging) means system RAM; unloading it frees no VRAM.
-		if (!T->flags.bLoaded || T->flags.bLoadedAsStaging || T->flags.bUser || T->ResPinned || T->IsLoading())
-			continue;
-		if (residency_pinned(entry.first))
-			continue;
-		// Never drawn (prefetched, or loaded with the level but not seen yet) counts as idle at once.
-		// The engine clock barely advances during a loading screen, so on the first load of a
-		// session nothing could reach the idle age: the load-time trim found "nothing idle" while
-		// ~9 GB of prefetched textures had never been drawn (2026-11-27). A demoted one promotes
-		// on its first draw (CTexture::Apply), like any other.
-		const u32 unused = T->dwLastUsedTime ? now - T->dwLastUsedTime : kNeverDrawnIdleMs;
-		if (T->ResClass >= 0)
-		{
-			// Class textures follow their class's age and hold, whether or not they were ever promoted.
-			const TexResClass& cls = m_tex_res_classes[T->ResClass];
-			const u32 age = cls.age_from_tier ? idle_ms : cls.age_ms / 100 * s_params.age_pct * s_backoff;
-			if (unused < age)
-				continue;
-			if (T->dwPromotedTime && now - T->dwPromotedTime < cls.hold_ms * s_backoff)
-				continue;
-			// A demote is a full reload from disk. Not worth it under 1 MB (in game, long trims
-			// ended up demoting dozens of tiny class textures for ~0 MB), and a texture with no
-			// mip below the floor (or a cube/array) would reload unchanged.
-			const D3D_TEXTURE2D_DESC& d = T->get_desc_nowait();
-			const u64 bytes = T->TrueBytes ? T->TrueBytes : T->flags.MemoryUsage;
-			if (bytes < kTrimMinBytes || d.ArraySize != 1 || d.MipLevels <= cls.floor_lod)
-				continue;
-		}
-		else if (unused < idle_ms)
-			continue;
-		idle.emplace_back(unused, T);
-	}
-	// Longest idle first, by whole minute; within the same minute, biggest first, so the
-	// episode's byte allowance is spent on fewer reloads.
-	std::sort(idle.begin(), idle.end(), [](const auto& a, const auto& b)
-	{
-		const u32 ma = a.first / 60000, mb_ = b.first / 60000;
-		if (ma != mb_)
-			return ma > mb_;
-		const u64 ba = a.second->TrueBytes ? a.second->TrueBytes : a.second->flags.MemoryUsage;
-		const u64 bb = b.second->TrueBytes ? b.second->TrueBytes : b.second->flags.MemoryUsage;
-		if (ba != bb)
-			return ba > bb;
-		return a.first > b.first;
-	});
-	// With a [default] class, nothing is ever fully unloaded in game: an unloaded texture draws
-	// nothing until its reload lands. Without one, unclassified textures unload as before.
-	const bool never_unload = m_tex_res_default >= 0;
-
-	u64 freed = 0;
-	u32 count = 0;
-	u32 demoted = 0;
-	u32 youngest = 0;
-	for (const auto& [age, T] : idle)
-	{
-		if (freed >= want)
-			break;
-		if (T->swapQueued.load(std::memory_order_acquire))
-			continue; // a swap is already in flight; it will land on its own
-		const u64 bytes = T->TrueBytes ? T->TrueBytes : T->flags.MemoryUsage;
-		// Phase 2: a classified texture demotes toward its floor instead of a full unload - it
-		// keeps drawing (blurrier) rather than needing a fresh reload on next use.
-		if (T->ResClass >= 0 && T->RequestedLod < m_tex_res_classes[T->ResClass].floor_lod)
-		{
-			if (!QueueTextureSwap(ref_texture(T), m_tex_res_classes[T->ResClass].floor_lod))
-				continue;
-			// Each floor level keeps a quarter of the bytes (floor 1 ~1/4, floor 2 ~1/16).
-			freed += bytes - (bytes >> (2 * _min(m_tex_res_classes[T->ResClass].floor_lod, 8u)));
-			++demoted;
-		}
-		else
-		{
-			if (T->ResClass >= 0 || never_unload)
-				continue; // already at its floor (or [default] forbids unloads): leave it drawing
-			if (count - demoted >= kMaxUnloadsPerPass)
-				continue; // spread unloads over passes; demotes may still go
-			freed += bytes;
-			// The next bind queues an async reload; r__tex_nowait keeps that from stalling the frame.
-			T->Unload();
-		}
-		youngest = age;
-		++count;
-	}
-
-	if (count)
-	{
-		if (youngest >= kNeverDrawnIdleMs)
-			Msg("* [TexRes] VRAM %llu of %llu MB: unloaded %u texture(s), demoted %u, ~%llu MB, all never drawn yet",
-				usage / mb, budget / mb, count - demoted, demoted, freed / mb);
-		else
-			Msg("* [TexRes] VRAM %llu of %llu MB: unloaded %u idle texture(s), demoted %u, ~%llu MB, idle %u s or more",
-				usage / mb, budget / mb, count - demoted, demoted, freed / mb, youngest / 1000);
-	}
-	else if (!s_pressure_warned || now >= s_pressure_warn_next_ms)
-	{
-		// The first time, then once a minute while it lasts: before, one line and then silence,
-		// so a log could not tell "still over budget" from "back under".
-		Msg(never_unload
-				? "! [TexRes] VRAM %llu of %llu MB, over %u%%, but nothing idle left to demote: leaving it to the driver%s"
-				: "! [TexRes] VRAM %llu of %llu MB, over %u%%, but nothing idle long enough to trim%s",
-			usage / mb, budget / mb, high_pct, s_pressure_warned ? " (still)" : "");
-		s_pressure_warn_next_ms = now + 60000;
-	}
-	s_pressure_warned = !count;
-
-	// End the episode once its byte allowance is spent or nothing is left to trim, whatever DXGI
-	// says, and settle before the next one (longer while trims prove ineffective).
-	s_episode_freed += freed;
-	s_episode_left = freed >= s_episode_left ? 0 : s_episode_left - freed;
-	if (!s_episode_left || !count)
-	{
-		s_trim_active = false;
-		s_prev_episode_freed = s_episode_freed;
-		s_settle_until_ms = now + kSettleMs * s_trim_backoff;
-		if (s_episode_freed)
-			Msg("* [TexRes] trim done: ~%llu MB freed, usage %llu MB; next trim no sooner than %u s",
-				s_episode_freed / mb, usage / mb, kSettleMs * s_trim_backoff / 1000);
-	}
-	return count != 0;
-#else
-	return false;
-#endif
-}
-
-bool CResourceManager::QueueTextureSwap(const ref_texture& texture, u32 new_lod)
-{
-#ifdef USE_DX11
-	if (!texture || !texture->flags.bLoaded || texture->IsLoading())
-		return false;
-	if (texture->RequestedLod == new_lod && texture->TrueBytes)
-		return false; // already at that LOD
-
-	// Demotes and promotes share the worker pool. Cap demotes in flight so a promote (a texture
-	// the player is looking at right now) never waits behind hundreds of demote reloads.
-	const bool demote = new_lod > texture->RequestedLod;
-	if (demote && s_demotes_in_flight.load(std::memory_order_relaxed) >= s_params.demotes_inflight)
-		return false;
-
-	// swapQueued stays set from here until the render thread installs or drops the result
-	// (ApplySwap / ApplyTextureSwaps). Clearing it any earlier let a second request load the
-	// texture again and overwrite PendingSurface, leaking the first one.
-	bool expected = false;
-	if (!texture->swapQueued.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
-		return false;
-	texture->PendingDemote = demote;
-	if (demote)
-		s_demotes_in_flight.fetch_add(1, std::memory_order_relaxed);
-
-	CResourceManager* self = this;
-	textures_load_tasks.run([texture, new_lod, self]()
-	{
-		PROF_THREAD("X-Ray PPL Thread")
-
-		u32 mem = 0;
-		// Never staging: ApplySwap installs this surface as the live one and nothing converts it
-		// afterwards. With r__no_ram_textures off a staging load had no shader view, so every
-		// swapped texture drew black until restart (scope reflection included).
-		ID3DBaseTexture* surf = ::RImplementation.texture_load(*texture->cName, mem, false, int(new_lod));
-		ID3DShaderResourceView* srv = nullptr;
-		if (surf && FAILED(HW.pDevice->CreateShaderResourceView(surf, NULL, &srv)))
-			srv = nullptr;
-		if (!srv)
-			_RELEASE(surf); // no view = nothing drawable: drop the swap, keep the live texture
-
-		texture->PendingSurface = surf;
-		texture->PendingSRView = srv;
-		texture->PendingLod = new_lod;
-
-		xrCriticalSectionGuard guard(self->swapGuard);
-		self->readySwaps.push_back(texture);
-	});
-	return true;
-#else
-	return false;
-#endif
-}
-
-void CResourceManager::ApplyTextureSwaps()
-{
-#ifdef USE_DX11
-	xr_vector<ref_texture> batch;
-	{
-		xrCriticalSectionGuard guard(swapGuard);
-		batch.swap(readySwaps);
-	}
-
-	if (!batch.empty())
-	{
-		// Promotes first: those are textures on screen right now, still drawing blurry. They get
-		// 4x the per-frame budget of demotes, which only free memory and can always wait a frame.
-		std::stable_partition(batch.begin(), batch.end(),
-			[](const ref_texture& t) { return t->PendingLod < t->RequestedLod; });
-
-		const u32 now = Device.dwTimeGlobal;
-		const u64 mb = 1024 * 1024;
-		const u32 demote_cap = s_params.swaps_per_frame;
-		const u32 promote_cap = demote_cap * 4;
-		const u64 demote_cap_bytes = u64(s_params.swap_mb) * mb;
-		const u64 promote_cap_bytes = demote_cap_bytes * 4;
-		u32 promotes = 0, demotes = 0;
-		u64 promote_bytes = 0, demote_bytes = 0;
-		xr_vector<ref_texture> deferred;
-		for (const auto& texture : batch)
-		{
-			if (!texture->PendingSurface || !texture->PendingSRView)
-			{
-				// The worker's load failed (or made no view): nothing to install, release the request.
-				_RELEASE(texture->PendingSurface);
-				_RELEASE(texture->PendingSRView);
-				if (texture->PendingDemote)
-					s_demotes_in_flight.fetch_sub(1, std::memory_order_relaxed);
-				texture->PendingDemote = false;
-				texture->swapQueued.store(false, std::memory_order_release);
-				++s_swap_dropped;
-				continue;
-			}
-			const bool promote = texture->PendingLod < texture->RequestedLod;
-			const bool full = promote
-				? (promotes >= promote_cap || (promotes && promote_bytes >= promote_cap_bytes))
-				: (demotes >= demote_cap || (demotes && demote_bytes >= demote_cap_bytes));
-			if (full)
-			{
-				deferred.push_back(texture);
-				continue;
-			}
-			if (promote && texture->dwDemotedTime && now - texture->dwDemotedTime < kThrashWindowMs)
-				++s_quick_promotes; // demoted under a minute ago and already needed again
-			if (texture->PendingDemote)
-				s_demotes_in_flight.fetch_sub(1, std::memory_order_relaxed);
-			texture->PendingDemote = false;
-
-			const u64 before = texture->TrueBytes;
-			texture->ApplySwap();
-			const u64 after = texture->TrueBytes;
-			const u64 delta = (before > after) ? (before - after) : (after - before);
-			if (promote)
-			{
-				++promotes;
-				promote_bytes += delta;
-			}
-			else
-			{
-				++demotes;
-				demote_bytes += delta;
-			}
-		}
-		s_swap_installed += promotes + demotes;
-		s_swap_promoted += promotes;
-		if (!deferred.empty())
-		{
-			xrCriticalSectionGuard guard(swapGuard);
-			readySwaps.insert(readySwaps.end(), deferred.begin(), deferred.end());
-		}
-	}
-
-	if (Device.dwTimeGlobal >= s_swap_log_next_ms)
-	{
-		// Thrash check: many promotes of textures demoted under a minute ago means the demotes
-		// are hurting. Double every age, hold and cooldown (up to 8x); relax once it stops.
-		const u32 window_demotes = s_swap_installed - s_swap_promoted;
-		const u32 old_backoff = s_backoff;
-		if (s_quick_promotes >= 8 && s_quick_promotes * 4 >= window_demotes)
-			s_backoff = _min(s_backoff * 2, 8u);
-		else if (!s_quick_promotes && s_backoff > 1)
-			s_backoff /= 2;
-		if (s_backoff != old_backoff)
-			Msg("* [TexRes] %u texture(s) needed again within %u s of a demote: residency backoff %ux -> %ux",
-				s_quick_promotes, kThrashWindowMs / 1000, old_backoff, s_backoff);
-
-		if (ps_r__tex_vram_log && (s_swap_installed || s_swap_dropped))
-		{
-			size_t waiting;
-			{
-				xrCriticalSectionGuard guard(swapGuard);
-				waiting = readySwaps.size();
-			}
-			Msg("* [TexRes] last 10 s: %u LOD swap(s) installed (%u demote, %u promote, %u quick), %u failed, %u waiting to install, %u demote(s) loading",
-				s_swap_installed, window_demotes, s_swap_promoted, s_quick_promotes, s_swap_dropped, (u32)waiting,
-				s_demotes_in_flight.load(std::memory_order_relaxed));
-		}
-		s_swap_installed = 0;
-		s_swap_promoted = 0;
-		s_swap_dropped = 0;
-		s_quick_promotes = 0;
-		s_swap_log_next_ms = Device.dwTimeGlobal + 10000;
-	}
-
-	// Selftest: queue the promote-back-to-full-detail half once its demote has had time to land.
-	xr_vector<ref_texture> due;
-	{
-		xrCriticalSectionGuard guard(swapGuard);
-		for (size_t i = 0; i < selftestPromoteAt.size();)
-		{
-			if (Device.dwTimeGlobal >= selftestPromoteAt[i].first)
-			{
-				due.push_back(selftestPromoteAt[i].second);
-				selftestPromoteAt.erase(selftestPromoteAt.begin() + i);
-			}
-			else
-				++i;
-		}
-	}
-	for (const auto& texture : due)
-		QueueTextureSwap(texture, 0);
-#endif
-}
-
-void CResourceManager::TexResSelftest(u32 count)
-{
-#ifdef USE_DX11
-	xr_vector<ref_texture> picked;
-	{
-		xrCriticalSectionGuard guard(creationGuard);
-		for (const auto& entry : m_textures)
-		{
-			CTexture* T = entry.second;
-			if (!T->flags.bLoaded || T->flags.bLoadedAsStaging || T->flags.bUser || T->ResPinned || T->IsLoading())
-				continue;
-			if (residency_pinned(entry.first))
-				continue;
-			picked.emplace_back(T);
-			if (picked.size() >= count)
-				break;
-		}
-	}
-
-	if (picked.empty())
-	{
-		Msg("! [TexRes] selftest: no eligible loaded texture found");
-		return;
-	}
-
-	const u32 promote_at = Device.dwTimeGlobal + 2000;
-	{
-		xrCriticalSectionGuard guard(swapGuard);
-		for (const auto& texture : picked)
-			selftestPromoteAt.emplace_back(promote_at, texture);
-	}
-
-	Msg("* [TexRes] selftest: demoting %u texture(s) by 2 LOD, promoting back to full in ~2s - watch for a blank frame",
-		(u32)picked.size());
-	for (const auto& texture : picked)
-		QueueTextureSwap(texture, texture->RequestedLod + 2);
-#endif
-}
-
-void CResourceManager::LoadTexResidencyClasses()
-{
-	// Caller holds texResInitGuard.
-
-	string_path fname;
-	FS.update_path(fname, "$game_config$", "tex_residency.ltx");
-	if (!FS.exist(fname))
-	{
-		Msg("* [TexRes] no tex_residency.ltx found, Phase 2 classes disabled");
-		return;
-	}
-
-	CInifile* ini = CInifile::Create(fname);
-	for (auto& sect : ini->sections())
-	{
-		TexResClass cls;
-		cls.is_default = _stricmp(sect.Name.c_str(), "default") == 0;
-		if (cls.is_default && m_tex_res_default >= 0)
-			continue; // only one [default]
-
-		LPCSTR folders_str = nullptr;
-		if (sect.line_exist("folders", &folders_str) && folders_str && folders_str[0])
-			_ParseList(cls.folders, folders_str);
-		else if (!cls.is_default)
-			continue;
-
-		LPCSTR val = nullptr;
-		if (sect.line_exist("age", &val) && val && val[0])
-			cls.age_ms = u32(atoi(val)) * 1000;
-		else if (cls.is_default)
-			cls.age_from_tier = true;
-		if (sect.line_exist("floor", &val) && val && val[0])
-			cls.floor_lod = u32(atoi(val));
-		if (sect.line_exist("hold", &val) && val && val[0])
-			cls.hold_ms = u32(atoi(val)) * 1000;
-
-		if (cls.is_default)
-		{
-			if (!cls.floor_lod)
-				cls.floor_lod = 1; // floor 0 would demote to nothing
-			m_tex_res_default = s8(m_tex_res_classes.size());
-			Msg("* [TexRes] class [%s]: all other unpinned textures, age %s, hold %us, floor lod %u, pressure trims only",
-				sect.Name.c_str(), cls.age_from_tier ? "from VRAM tier" : "set", cls.hold_ms / 1000, cls.floor_lod);
-		}
-		else
-			Msg("* [TexRes] class [%s]: %u folder(s), age %us, hold %us, floor lod %u", sect.Name.c_str(),
-				(u32)cls.folders.size(), cls.age_ms / 1000, cls.hold_ms / 1000, cls.floor_lod);
-		m_tex_res_classes.push_back(cls);
-	}
-	CInifile::Destroy(ini);
-}
-
-s8 CResourceManager::ClassifyTexture(const shared_str& name, bool animated)
-{
-#ifdef USE_DX11
-	// Deliberately not creationGuard - see the field comment in ResourceManager.h. Once ready,
-	// m_tex_res_classes is read-only, so the common case after the first few loads takes no
-	// lock at all.
-	if (!m_tex_res_classes_ready.load(std::memory_order_acquire))
-	{
-		xrCriticalSectionGuard guard(texResInitGuard);
-		if (!m_tex_res_classes_ready.load(std::memory_order_relaxed))
-		{
-			LoadTexResidencyClasses();
-			m_tex_res_classes_ready.store(true, std::memory_order_release);
-		}
-	}
-
-	if (m_tex_res_classes.empty() || !name.c_str())
-		return -1;
-	// Pinned before any folder class: wpn\scope_utility\ would otherwise match [weapon] via "wpn".
-	if (residency_pinned(name.c_str()))
-		return -1;
-
-	// folders are lowercased by _ParseList; match against a lowercased copy of the name too
-	// (cName isn't guaranteed lowercase - texture_load() only lowercases its own local copy).
-	string_path lower;
-	xr_strcpy(lower, name.c_str());
-	strlwr(lower);
-
-	for (char* c = lower; *c; ++c)
-		if (*c == '/')
-			*c = '\\';
-
-	// Whole path segment only: "act" matches act\x or a\act\x, never impact\x or contact.
-	for (size_t i = 0; i < m_tex_res_classes.size(); ++i)
-	{
-		for (const auto& folder : m_tex_res_classes[i].folders)
-		{
-			const size_t len = folder.size();
-			if (!len)
-				continue;
-			for (LPCSTR hit = strstr(lower, folder.c_str()); hit; hit = strstr(hit + 1, folder.c_str()))
-			{
-				const bool starts = hit == lower || hit[-1] == '\\';
-				if (starts && hit[len] == '\\')
-					return s8(i);
-			}
-		}
-	}
-	// No folder matched: [default], unless it is a texture pressure must never touch.
-	if (m_tex_res_default >= 0 && !animated)
-		return m_tex_res_default;
-	return -1;
-#else
-	return -1;
-#endif
-}
-
-void CResourceManager::TexResClassIdleSweep()
-{
-#ifdef USE_DX11
-	// Each demote is a full reload on a worker; cap a sweep so a level change (everything idle
-	// at once) can't flood the load queue. The rest go on the next sweep, 5 s later.
-	const u32 max_per_sweep = _max(1u, s_params.swaps_per_frame * 8 / s_backoff);
-	u32 queued = 0;
-	const u32 now = Device.dwTimeGlobal;
-	xrCriticalSectionGuard guard(creationGuard);
-	for (const auto& entry : m_textures)
-	{
-		if (queued >= max_per_sweep)
-			break;
-		CTexture* T = entry.second;
-		if (!T->flags.bLoaded || T->flags.bLoadedAsStaging || T->flags.bUser || T->ResPinned || T->IsLoading())
-			continue;
-		if (T->ResClass < 0 || T->swapQueued.load(std::memory_order_relaxed))
-			continue;
-		const TexResClass& cls = m_tex_res_classes[T->ResClass];
-		if (cls.is_default)
-			continue; // world textures demote only under real pressure (RelieveVramPressure)
-		if (T->RequestedLod >= cls.floor_lod)
-			continue; // already at or past floor
-		if (now - T->dwLastUsedTime < cls.age_ms / 100 * s_params.age_pct * s_backoff)
-			continue; // still active
-		if (T->dwPromotedTime && now - T->dwPromotedTime < cls.hold_ms * s_backoff)
-			continue; // promoted recently: hold full detail
-		if (QueueTextureSwap(ref_texture(T), cls.floor_lod))
-			++queued;
-	}
 #endif
 }
 
@@ -1560,8 +1071,6 @@ void CResourceManager::DumpTextureResidency()
 		u64 true_bytes;
 		u32 legacy_bytes;
 		u32 idle_ms;
-		s8 res_class;
-		u32 requested_lod;
 	};
 
 	xr_vector<Row> rows;
@@ -1585,8 +1094,6 @@ void CResourceManager::DumpTextureResidency()
 			row.true_bytes = T->TrueBytes;
 			row.legacy_bytes = T->flags.MemoryUsage;
 			row.idle_ms = now - T->dwLastUsedTime;
-			row.res_class = T->ResClass;
-			row.requested_lod = T->RequestedLod;
 			rows.push_back(row);
 		}
 	}
@@ -1603,16 +1110,16 @@ void CResourceManager::DumpTextureResidency()
 		return;
 	}
 
-	W->w_string("name,loaded,staging,width,height,mips,array_size,format,true_bytes,legacy_bytes,idle_s,class,req_lod");
+	W->w_string("name,loaded,staging,width,height,mips,array_size,format,true_bytes,legacy_bytes,idle_s");
 	u64 total_true = 0, total_legacy = 0;
 	u32 loaded_count = 0;
 	string1024 line;
 	for (const auto& row : rows)
 	{
-		xr_sprintf(line, sizeof(line), "%s,%d,%d,%u,%u,%u,%u,%u,%llu,%u,%.1f,%d,%u",
+		xr_sprintf(line, sizeof(line), "%s,%d,%d,%u,%u,%u,%u,%u,%llu,%u,%.1f",
 			row.name.c_str(), row.loaded ? 1 : 0, row.staging ? 1 : 0,
 			row.width, row.height, row.mips, row.array_size, row.format,
-			row.true_bytes, row.legacy_bytes, row.idle_ms / 1000.0f, row.res_class, row.requested_lod);
+			row.true_bytes, row.legacy_bytes, row.idle_ms / 1000.0f);
 		W->w_string(line);
 		if (row.loaded)
 		{
@@ -1998,3 +1505,64 @@ void CResourceManager::_DeleteInputSignature(const SInputSignature* pSignature)
 	if (reclaim(v_input_signature, pSignature)) return;
 	Msg("! ERROR: Failed to find compiled constant buffer");
 }
+
+#ifdef USE_DX11
+// Texture reuse across a level change (r4_level_transition.cpp).
+void CResourceManager::RetainTransitionTexture(LPCSTR name)
+{
+	if (!name || !name[0] || strchr(name, '$'))
+		return;
+	string_path normalized;
+	xr_strcpy(normalized, name);
+	fix_texture_name(normalized);
+	_strlwr(normalized);
+	xrCriticalSectionGuard guard(creationGuard);
+	auto i = m_textures.find(normalized);
+	if (i == m_textures.end())
+		return;
+	CTexture* t = i->second;
+	if (t->IsLoading() || !t->flags.bLoaded || t->flags.bUser || !t->transitionSourceKey || t->transitionSourceKey != t->ReuseSourceKey())
+		return;
+	if (std::find(transitionTextures.begin(), transitionTextures.end(), t) == transitionTextures.end())
+		transitionTextures.emplace_back(t);
+}
+void CResourceManager::ValidateTransitionTextures()
+{
+	xrCriticalSectionGuard guard(creationGuard);
+	u64 bytes = 0;
+	u32 invalid = 0;
+	for (auto i = transitionTextures.begin(); i != transitionTextures.end();)
+	{
+		if (!(*i)->transitionSourceKey || (*i)->transitionSourceKey != (*i)->ReuseSourceKey())
+		{
+			i = transitionTextures.erase(i);
+			++invalid;
+		}
+		else
+		{
+			bytes += (*i)->flags.MemoryUsage;
+			++i;
+		}
+	}
+	if (!strstr(Core.Params, "-no_texture_transition_reuse"))
+		Msg("[PERF-TEXTURE-REUSE] phase=validate retained=%u invalid=%u bytes=%llu", u32(transitionTextures.size()), invalid, bytes);
+}
+void CResourceManager::ReleaseTransitionTextures()
+{
+	xrCriticalSectionGuard guard(creationGuard);
+	if (transitionTextures.empty())
+		return;
+	u32 used = 0;
+	u64 bytes = 0;
+	for (const auto& t : transitionTextures)
+	{
+		if (t->dwReference.load(std::memory_order_relaxed) > 1)
+		{
+			++used;
+			bytes += t->flags.MemoryUsage;
+		}
+	}
+	Msg("[PERF-TEXTURE-REUSE] phase=release retained=%u owned_elsewhere=%u bytes=%llu", u32(transitionTextures.size()), used, bytes);
+	transitionTextures.clear();
+}
+#endif

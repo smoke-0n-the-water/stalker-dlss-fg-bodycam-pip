@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "r__dsgraph_bus_mask.h"
 
 #include "../../xrEngine/render.h"
 #include "../../xrEngine/irenderable.h"
@@ -14,6 +15,7 @@
 #include "SkeletonX.h"
 #include "../../xrEngine/fmesh.h"
 #include "flod.h"
+#include "particlegroup.h"
 
 #include "../../xrEngine/xr_object.h"
 #if RENDER == R_R4
@@ -27,7 +29,7 @@ using namespace R_dsgraph;
 // shaders that declare scope_reference_particle_transfer are drawn then.
 bool g_svp_reference_particle_replay = false;
 static bool s_physical_glass_replay = false;
-static bool s_physical_glass_deferred = false;
+static ScopeGlassPass s_physical_glass_pass = ScopeGlassPass::forward;
 static bool reference_particle_shader(R_constant_table* constants)
 {
     return constants && constants->get("scope_reference_particle_transfer");
@@ -48,9 +50,6 @@ extern float r_ssaGLOD_start, r_ssaGLOD_end;
 
 // pip svp stats overlay, tallies the cull skips only while the overlay is on
 extern int ps_r__svp_stats;
-extern u32 svp_stats_ssa_culled;
-extern u32 svp_stats_cull_reject;
-extern u32 svp_stats_lod_scale;
 extern u32 svp_ledger_ssa_culled;
 extern u32 svp_ledger_lod_scale;
 ICF bool R4FullDetailRejectSpatial(ISpatial* spatial, bool normalPhase)
@@ -81,8 +80,6 @@ ICF bool R4FullDetailRejectSpatial(ISpatial* spatial, bool normalPhase)
 	return false;
 #endif
 }
-extern u32 svp_stats_sort_calls;
-extern u32 svp_stats_sort_packets;
 
 ICF float calcLOD(float ssa/*fDistSq*/, float R)
 {
@@ -141,35 +138,18 @@ static bool svp_reject_hud_window()
 	return svp_mode2_hud_window() && !svp_objective_hud_window();
 }
 
+// The frozen HUD pose for one pass when active, else the current pose unchanged (V0.4 ESvpHudPose, SkeletonX.h).
 struct SSvpHudPosePass
 {
 #if RENDER == R_R4
-	bool frozen;
-	bool history;
-#endif
+	SvpHudPoseScope scope;
 	SSvpHudPosePass(bool active, bool write_history)
+		: scope(!active ? g_svp_hud_pose : write_history ? ESvpHudPose::frozen_history : ESvpHudPose::frozen)
 	{
-#if RENDER == R_R4
-		extern bool g_svp_hud_frozen_pass;
-		extern bool g_svp_hud_history_write;
-		frozen = g_svp_hud_frozen_pass;
-		history = g_svp_hud_history_write;
-		if (active)
-		{
-			g_svp_hud_frozen_pass = true;
-			g_svp_hud_history_write = write_history;
-		}
-#endif
 	}
-	~SSvpHudPosePass()
-	{
-#if RENDER == R_R4
-		extern bool g_svp_hud_frozen_pass;
-		extern bool g_svp_hud_history_write;
-		g_svp_hud_frozen_pass = frozen;
-		g_svp_hud_history_write = history;
+#else
+	SSvpHudPosePass(bool, bool) {}
 #endif
-	}
 };
 
 // pip lod for the SVP weapon drain, the inline lod helpers stay reachable from the drain's own TU
@@ -179,7 +159,7 @@ void CDSGraphManager::svp_set_lod_scale(float s)
 {
 	s_svp_ssa_scale = s;
 	s_svp_lod_on = (s < 0.999f); // active only when it actually lowers detail
-	if (s_svp_lod_on && ps_r__svp_stats) ++svp_stats_lod_scale; // overlay proof the lod scale armed this frame
+	if (s_svp_lod_on && ps_r__svp_stats) ++svp_counters.lod_scale; // overlay proof the lod scale armed this frame
 	if (s_svp_lod_on) svp_ledger_lod_scale = 1; // ledger ever-armed latch
 }
 
@@ -276,21 +256,26 @@ public:
 };
 }
 
-template<typename T, bool Reverse>
+template<typename T, bool Reverse, bool BusMask>
 void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear)
 {
     if (graph.empty())
         return;
 
-    std::sort(graph.begin(), graph.end());
+    if constexpr (!BusMask)
+        std::sort(graph.begin(), graph.end());
 
 	for (auto& item : graph)
 	{
-		if (svp_cull_reject(item.pVisual, item.pMatrix)) { if (ps_r__svp_stats) ++svp_stats_cull_reject; continue; } // pip skip off-cone SVP geometry
-		if (s_svp_ssa_cull > 0.f && !item.pMatrix && item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_stats_ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
-		if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && item.ssa < r_ssaLOD_A) ++svp_stats_tiny; // overlay count only, main view
+		if (svp_cull_reject(item.pVisual, item.pMatrix)) { if (ps_r__svp_stats) ++svp_counters.cull_reject; continue; } // pip skip off-cone SVP geometry
+		if (s_svp_ssa_cull > 0.f && !item.pMatrix && item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_counters.ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
+		if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && item.ssa < r_ssaLOD_A) ++svp_counters.tiny; // overlay count only, main view
 		dxRender_Visual* V = item.pVisual;
 		VERIFY(V && V->shader._get());
+#ifdef USE_DX11
+		// texture streaming: the magnified scope pass asks for its own detail
+		if (Device.m_SecondViewport.m_render_pass_is_svp) texture_stream::hint(V->shader._get(), item.ssa, item.b_hud_mode);
+#endif
 		if (s_svp_objective_suppress_wpnfx)
 		{
 			SSvpHudAdmission admission;
@@ -330,32 +315,14 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
         if (enhancedGlass && item.b_hud_mode && !s_physical_glass_replay) continue;
 #endif
 #if RENDER == R_R4
-        if (physicalGlass && s_physical_glass_deferred)
+        if (physicalGlass && s_physical_glass_pass != ScopeGlassPass::forward)
         {
-            // Reproduce the visual's native material compilation context. In
-            // particular SKIN_0 must unpack the single-bone vertex normals;
-            // creating this override outside mesh loading otherwise picks NONE.
+            // The visual's native material compilation context (SKIN_0 must unpack the single-bone
+            // vertex normals); scope_glass_material builds each pass's variant (svp_optics.cpp).
             const int skinning = V->skinning;
             VERIFY(skinning >= -1 && skinning <= 4);
             if (skinning < -1 || skinning > 4) continue;
-            auto& material = RImplementation.Target->s_scope_glass_deferred[skinning + 1];
-            if (!material)
-            {
-                const int previousSkinning = Engine.External.GetSkinningMode();
-                const bool previousHud = ::Render->hud_loading;
-                Engine.External.SetSkinningMode(skinning);
-                ::Render->hud_loading = V->hud;
-                // ResourceManager appends a VS suffix only for modes > 0.
-                // NONE therefore requires its own source name to avoid sharing
-                // SKIN_0's cached vertex shader.
-                material.create(skinning < 0 ? "models\\scope_glass_deferred_soft"
-                    : "models\\scope_glass_deferred");
-                ::Render->hud_loading = previousHud;
-                Engine.External.SetSkinningMode(previousSkinning);
-                Msg("[Physical glass material] skinning=%d hud=%u variant=%s",
-                    skinning, unsigned(V->hud), skinning < 0 ? "soft" : "hardware");
-            }
-            RCache.set_Element(material->E[0]);
+            RCache.set_Element(RImplementation.Target->scope_glass_material(s_physical_glass_pass, skinning, V->hud)->E[0]);
         }
         else
 #endif
@@ -363,6 +330,9 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 #if RENDER == R_R4
         if (physicalGlass) {
             RImplementation.Target->bind_scope_physical_glass(enhancedGlass);
+            if (s_physical_glass_pass == ScopeGlassPass::shade || s_physical_glass_pass == ScopeGlassPass::shade_night_vision ||
+                s_physical_glass_pass == ScopeGlassPass::shade_image || s_physical_glass_pass == ScopeGlassPass::shade_edge)
+                RImplementation.Target->scope_glass_shade_bind();
             extern int ps_r__svp_lens_debug;
             if (s_physical_glass_replay && ps_r__svp_lens_debug == 9) {
                 RCache.set_Z(FALSE);
@@ -372,6 +342,10 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 #endif
         reference_particle_bind();
 		// hud matrices resolve through the pose latch, everything else passes through untouched
+#if defined(USE_DX10) || defined(USE_DX11)
+		if constexpr (BusMask)
+			bus_mask_apply(item.bus_tag);
+#endif
 		CCustomFOVInitializer projection(item.fov);
 		RCache.set_xform_world(*svp_pose_of(item.pMatrix));
 #ifdef USE_DX11
@@ -402,6 +376,7 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 #endif
 }
 
+template<bool BusMask>
 void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _priority, bool _clear, bool static_geometry)
 {
 	RCache.set_xform_world(Fidentity);
@@ -419,13 +394,14 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 
 		// 1. Sort by generated sort key to replicate previous fixed map behaviour
 		// the memo skips a queue nothing appended to since its last sort, the counters tally real invocations only
-		if (!ps_r__dsgraph_sort_memo || !queue.sorted)
+		// the bus mask redraw reuses the order its scene draw already sorted
+		if (!BusMask && (!ps_r__dsgraph_sort_memo || !queue.sorted))
 		{
 			PROF_EVENT("r_dsgraph_sort", PROF_CAT(Rendering));
 			if (ps_r__svp_stats)
 			{
-				++svp_stats_sort_calls;
-				svp_stats_sort_packets += (u32)queue.size();
+				++svp_counters.sort_calls;
+				svp_counters.sort_packets += (u32)queue.size();
 			}
 			if (queue.size() < 4096)
 				std::sort(queue.begin(), queue.end());
@@ -455,10 +431,20 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 
         for (auto& packet : queue)
         {
+#if defined(USE_DX10) || defined(USE_DX11)
+            u32 value = 0;
+            if constexpr (BusMask)
+            {
+                value = bus_mask_value(packet.item.pObject, packet.item.bus_tag);
+                if (!value)
+                    continue;
+            }
+#endif
+
             if (g_svp_reference_particle_replay && !reference_particle_shader(packet.pCS)) continue;
-            if (svp_cull_reject(packet.item.pVisual, packet.item.pMatrix)) { if (ps_r__svp_stats) ++svp_stats_cull_reject; continue; } // pip skip off-cone SVP geometry
-            if (s_svp_ssa_cull > 0.f && !packet.item.pMatrix && packet.item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_stats_ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
-            if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && packet.item.ssa < r_ssaLOD_A) ++svp_stats_tiny; // overlay count only, main view
+            if (svp_cull_reject(packet.item.pVisual, packet.item.pMatrix)) { if (ps_r__svp_stats) ++svp_counters.cull_reject; continue; } // pip skip off-cone SVP geometry
+            if (s_svp_ssa_cull > 0.f && !packet.item.pMatrix && packet.item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_counters.ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
+            if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && packet.item.ssa < r_ssaLOD_A) ++svp_counters.tiny; // overlay count only, main view
             // The render state and the domain shader live in the low half of the sort
             // key, so a change in the high half alone cannot gate them.
             if (packet.pState != pState)
@@ -495,10 +481,13 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
                 RCache.set_VS(pVS);
             }
 
-            if (packet.pPS != pPS)
+            if constexpr (!BusMask)
             {
-                pPS = packet.pPS;
-                RCache.set_PS(pPS);
+                if (packet.pPS != pPS)
+                {
+                    pPS = packet.pPS;
+                    RCache.set_PS(pPS);
+                }
             }
 
             if (packet.pCS != pCS)
@@ -516,6 +505,9 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 
             reference_particle_bind();
 			auto& item = packet.item;
+#ifdef USE_DX11
+			if (Device.m_SecondViewport.m_render_pass_is_svp) texture_stream::hint(item.pVisual->shader._get(), item.ssa, item.b_hud_mode);
+#endif
 			// Opaque custom-FOV geometry keeps all of its original material passes.
 			CCustomFOVInitializer projection(item.fov, true);
 			if (!static_geometry)
@@ -531,6 +523,10 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 			float LOD = calcLOD(svp_ssa(item.ssa), item.pVisual->vis.sphere.R);
 #ifdef USE_DX11
 			RCache.LOD.set_LOD(LOD);
+#endif
+#if defined(USE_DX10) || defined(USE_DX11)
+			if constexpr (BusMask)
+				bus_mask_apply(value);
 #endif
 			item.pVisual->Render(LOD);
 		}
@@ -548,22 +544,408 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 #endif
 }
 
+#if defined(USE_DX10) || defined(USE_DX11)
+// tagged world draws redraw with the matrix values part 0 used
+static xr_vector<Fmatrix> bus_world_xforms;
+#endif
+
+void CDSGraphManager::r_dsgraph_bus_keep_xforms()
+{
+#if defined(USE_DX10) || defined(USE_DX11)
+	bus_world_xforms.clear();
+	u32 count = 0;
+	for (u32 iPass = 0; iPass < SHADER_PASSES_MAX; ++iPass)
+		for (auto& packet : RGraph.mapDynamicPasses[0][iPass])
+			if (packet.item.bus_tag)
+				++count;
+	bus_world_xforms.reserve(count);
+	for (u32 iPass = 0; iPass < SHADER_PASSES_MAX; ++iPass)
+		for (auto& packet : RGraph.mapDynamicPasses[0][iPass])
+			if (packet.item.bus_tag)
+			{
+				bus_world_xforms.push_back(*packet.item.pMatrix);
+				packet.item.pMatrix = &bus_world_xforms.back();
+			}
+#endif
+}
+
+#if defined(USE_DX10) || defined(USE_DX11)
+void CDSGraphManager::r_dsgraph_render_bus_mask()
+{
+	PROF_EVENT("r_dsgraph_render_bus_mask", PROF_CAT(Rendering));
+	ID3DRenderTargetView* saved[4];
+	const bool ids = RImplementation.Target->rt_bus_object_id;
+	const u32 layer = bus_layer_bits;
+	bus_mask_bind(saved);
+	r_dsgraph_render_graph<true>(RGraph.mapDynamicPasses, 0, !ids && !layer, false);
+	// the object ids draw in a second walk of the same items with the same depth test
+	if (ids)
+	{
+		bus_mask_pass_begin(bus_pass_id, RImplementation.Target->rt_bus_object_id->pRT, 0);
+		r_dsgraph_render_graph<true>(RGraph.mapDynamicPasses, 0, !layer, false);
+	}
+	// the layer bits draw again with no depth buffer, so walls hide nothing
+	if (layer)
+	{
+		ID3DDepthStencilView* zb = RCache.get_ZB();
+		bus_mask_pass_begin(bus_pass_layer, RImplementation.Target->rt_bus_mask_layer->pRT, layer);
+		r_dsgraph_render_graph<true>(RGraph.mapDynamicPasses, 0, true, false);
+		RCache.set_ZB(zb);
+	}
+	bus_mask_unbind(saved);
+}
+
+// a leaf with its per-object constants over the states the caller set, in its own field of view when it has one
+template <typename Item>
+static void bus_leaf_render(const Item& item)
+{
+	// queue draws take the near depth range, sorted ones keep the scene's
+	CCustomFOVInitializer projection(item.fov, !item.pSE->flags.bStrictB2F);
+	RCache.set_xform_world(*item.pMatrix);
+	RImplementation.apply_object(item.pObject);
+	RImplementation.apply_lmaterial();
+
+	float LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
+#ifdef USE_DX11
+	RCache.LOD.set_LOD(LOD);
+#endif
+	item.pVisual->Render(LOD);
+}
+
+// one tagged forward draw into the bound mask target over states already set, a particle covers what it draws and a mesh copies its pass coverage
+template <typename Item>
+static void bus_forward_draw(const Item& item, u32 value)
+{
+	bool moved = false;
+	if (item.pVisual->dcast_ParticleCustom())
+		bus_mask_apply_particle(value, item.pSE->passes[0]._get());
+	else
+		moved = bus_mask_apply_mesh(value, item.pSE->passes[0]._get());
+	bus_leaf_render(item);
+	if (moved)
+		bus_mask_slot0_restore();
+}
+
+// what a tagged item writes in the walk that runs, a particle its tag in the particle pass alone, a HUD particle or an additive mesh nothing
+// a mesh keeps the bits of mesh_bits, the forward opt-in for kept items and every bit for hidden ones
+template <typename Item>
+static u32 bus_forward_value(const Item& item, u32 mesh_bits)
+{
+	if (!item.bus_tag)
+		return 0;
+	if (IParticleCustom* p = item.pVisual->dcast_ParticleCustom())
+		return bus_mask_pass == bus_pass_particle && !p->GetHudMode() ? item.bus_tag : 0;
+	const u32 tag = item.bus_tag & mesh_bits;
+	if (!tag || bus_mask_pass == bus_pass_particle || !bus_mask_mesh_draws(item.pSE->passes[0]._get()))
+		return 0;
+	return bus_mask_value(item.pObject, tag);
+}
+
+// notes whether a tagged item is a mesh of the given bits or a world particle, HUD particles count as neither
+template <typename Item>
+static void bus_forward_kind(const Item& item, u32 mesh_bits, bool& meshes, bool& particles)
+{
+	if (!item.bus_tag)
+		return;
+	if (IParticleCustom* p = item.pVisual->dcast_ParticleCustom())
+		particles |= !p->GetHudMode();
+	else
+		meshes |= !!(item.bus_tag & mesh_bits);
+}
+
+// the kept queue 1 packets, the kept sorted items and the hidden list into the target the walk points at
+template <typename Packets, typename Sorted, typename Hidden>
+static void bus_forward_walk(Packets& packets, Sorted& sorted, Hidden& hidden)
+{
+	for (auto& packet : packets)
+	{
+		auto& item = packet.item;
+		const u32 value = bus_forward_value(item, CDSGraphManager::bus_forward_bits);
+		if (!value)
+			continue;
+		RCache.set_States(packet.pState);
+		RCache.set_GS(packet.pGS);
+#ifdef USE_DX11
+		RCache.set_HS(packet.pHS);
+		RCache.set_DS(packet.pDS);
+#endif
+		RCache.set_VS(packet.pVS);
+		RCache.set_Constants(packet.pCS);
+		RCache.set_Textures(packet.pTextures);
+		bus_forward_draw(item, value);
+	}
+	auto elements = [](auto& list, u32 mesh_bits)
+	{
+		for (auto& item : list)
+		{
+			const u32 value = bus_forward_value(item, mesh_bits);
+			if (!value)
+				continue;
+			RCache.set_Element(item.pSE);
+			bus_forward_draw(item, value);
+		}
+	};
+	elements(sorted, CDSGraphManager::bus_forward_bits);
+	elements(hidden, 0u);
+}
+
+// the hidden leaves of this walk that write depth, with their own elements into the hidden depth and no colour target
+template <typename Hidden>
+static void bus_hidden_depth_pass(Hidden& list, ID3DRenderTargetView* rt)
+{
+	RCache.set_RT(nullptr, 0);
+	RCache.set_ZB(RImplementation.Target->rt_bus_hidden_depth->pZRT);
+	for (auto& item : list)
+	{
+		if (item.pVisual->dcast_ParticleCustom())
+			continue;
+		const SPass* pass = item.pSE->passes[0]._get();
+		if (!bus_hidden_writes_depth(pass) || !bus_mask_value(item.pObject, item.bus_tag))
+			continue;
+		RCache.set_Element(item.pSE);
+		bus_hidden_depth_apply();
+		bus_leaf_render(item);
+	}
+	RCache.set_RT(rt, 0);
+}
+
+// the hidden leaves into the target the walk points at, over the bound hidden depth
+// a leaf that writes depth draws where it is nearest, one that does not keeps its own depth test
+template <typename Hidden>
+static void bus_hidden_redraw(Hidden& list)
+{
+	for (auto& item : list)
+	{
+		if (item.pVisual->dcast_ParticleCustom())
+			continue;
+		const SPass* pass = item.pSE->passes[0]._get();
+		const u32 value = bus_mask_mesh_draws(pass) ? bus_mask_value(item.pObject, item.bus_tag) : 0;
+		if (!value)
+			continue;
+		RCache.set_Element(item.pSE);
+		bool moved = false;
+		if (bus_hidden_writes_depth(pass))
+			bus_mask_apply(value);
+		else
+			moved = bus_mask_apply_mesh(value, pass);
+		bus_leaf_render(item);
+		if (moved)
+			bus_mask_slot0_restore();
+	}
+}
+
+// tagged queue 1 and sorted items keep their packets and a copy of their matrix, which their own draw then reads too
+void CDSGraphManager::r_dsgraph_bus_keep_forward()
+{
+	bus_forward_packets.clear();
+	bus_forward_sorted.clear();
+	bus_forward_xforms.clear();
+	u32 count = 0;
+	for (auto& packet : RGraph.mapDynamicPasses[1][0])
+		count += packet.item.bus_tag != 0;
+	for (auto* sorted : { &RGraph.mapDynamicSorted.Sorted, &RGraph.mapCustomFOVSorted.Sorted })
+		for (auto& item : *sorted)
+			count += item.bus_tag != 0;
+	if (!count)
+		return;
+	bus_forward_xforms.reserve(count);
+	for (auto& packet : RGraph.mapDynamicPasses[1][0])
+		if (packet.item.bus_tag)
+		{
+			bus_forward_xforms.push_back(*packet.item.pMatrix);
+			packet.item.pMatrix = &bus_forward_xforms.back();
+			bus_forward_packets.push_back(packet);
+		}
+	for (auto* sorted : { &RGraph.mapDynamicSorted.Sorted, &RGraph.mapCustomFOVSorted.Sorted })
+		for (auto& item : *sorted)
+			if (item.bus_tag)
+			{
+				bus_forward_xforms.push_back(*item.pMatrix);
+				item.pMatrix = &bus_forward_xforms.back();
+				bus_forward_sorted.push_back(item);
+			}
+}
+
+// tagged forward, sorted and hidden items into the coverage targets and particles into their own target, after queue 1 and the sorted draw
+void CDSGraphManager::r_dsgraph_render_bus_forward()
+{
+	PROF_EVENT("r_dsgraph_render_bus_forward", PROF_CAT(Rendering));
+	CRenderTarget* T = RImplementation.Target;
+	bool meshes = false;
+	bool particles = false;
+	for (auto& packet : bus_forward_packets)
+		bus_forward_kind(packet.item, bus_forward_bits, meshes, particles);
+	for (auto& item : bus_forward_sorted)
+		bus_forward_kind(item, bus_forward_bits, meshes, particles);
+	for (auto& item : bus_hidden)
+		bus_forward_kind(item, ~0u, meshes, particles);
+	particles = particles && T->rt_bus_particle_mask;
+	meshes = meshes && T->rt_bus_cover_mask;
+	const bool hidden = !bus_hidden.empty() && !bus_hidden_rects.empty() && T->rt_bus_hidden_depth;
+	if (meshes || hidden || particles)
+	{
+		ID3DRenderTargetView* saved[4];
+		bus_mask_bind(saved);
+		ID3DDepthStencilView* zb = RCache.get_ZB();
+		if (meshes || hidden)
+		{
+			bus_mask_pass_begin(bus_pass_tag, T->rt_bus_cover_mask->pRT, 0);
+			bus_forward_walk(bus_forward_packets, bus_forward_sorted, bus_hidden);
+			if (hidden)
+			{
+				bus_hidden_depth_resolve(bus_hidden_rects);
+				bus_hidden_depth_pass(bus_hidden, T->rt_bus_cover_mask->pRT);
+				bus_hidden_redraw(bus_hidden);
+				RCache.set_ZB(zb);
+			}
+			if (T->rt_bus_cover_object_id)
+			{
+				bus_mask_pass_begin(bus_pass_id, T->rt_bus_cover_object_id->pRT, 0);
+				bus_forward_walk(bus_forward_packets, bus_forward_sorted, bus_hidden);
+				if (hidden)
+				{
+					RCache.set_ZB(T->rt_bus_hidden_depth->pZRT);
+					bus_hidden_redraw(bus_hidden);
+					RCache.set_ZB(zb);
+				}
+			}
+			if (bus_layer_bits && T->rt_bus_cover_layer)
+			{
+				bus_mask_pass_begin(bus_pass_layer, T->rt_bus_cover_layer->pRT, bus_layer_bits);
+				bus_forward_walk(bus_forward_packets, bus_forward_sorted, bus_hidden);
+				// hidden leaves on the layer cover through walls, so their depth starts empty
+				if (hidden)
+				{
+					HW.pContext->ClearDepthStencilView(T->rt_bus_hidden_depth->pZRT, D3D_CLEAR_DEPTH, 1.f, 0);
+					bus_hidden_depth_pass(bus_hidden, T->rt_bus_cover_layer->pRT);
+					bus_hidden_redraw(bus_hidden);
+				}
+				RCache.set_ZB(zb);
+			}
+		}
+		// particles draw their tags into their own target alone, so the mask keeps the objects behind them
+		if (particles)
+		{
+			bus_mask_pass_begin(bus_pass_particle, T->rt_bus_particle_mask->pRT, 0);
+			bus_forward_walk(bus_forward_packets, bus_forward_sorted, bus_hidden);
+		}
+		bus_mask_unbind(saved);
+	}
+	bus_hidden.clear();
+	bus_hidden_rects.clear();
+	bus_hidden_xforms.clear();
+	bus_forward_packets.clear();
+	bus_forward_sorted.clear();
+	bus_forward_xforms.clear();
+}
+
+// the tagged objects of the hidden bits the frame drew nowhere, into the hidden mask list far to near
+void CDSGraphManager::r_dsgraph_add_bus_hidden()
+{
+	static xr_vector<IRenderable*> holders;
+	static xr_vector<std::pair<float, CObject*>> found;
+	static bool truncated = false;
+	bus_hidden.clear();
+	bus_hidden_rects.clear();
+	bus_hidden_xforms.clear();
+	bus_hidden_xforms.reserve(bus_hidden_max);
+	ShaderBus::mask_holders(bus_hidden_bits, holders);
+	found.clear();
+	for (IRenderable* r : holders)
+	{
+		CObject* O = fast_dynamic_cast<CObject*>(r);
+		ISpatial* S = r->SpatialComponent.get();
+		dxRender_Visual* V = (dxRender_Visual*)r->renderable.visual;
+		if (!O || !S || O->H_Parent() || !V || !S->spatial.node_ptr || V->vis.hom_frame == Device.dwFrame)
+			continue;
+		if (!(S->spatial.type & STYPE_RENDERABLE))
+			S->spatial_updatesector();
+		if (R4FullDetailRejectSpatial(S, true))
+			continue;
+		CSector* sector = (CSector*)S->spatial.sector;
+		if (!sector || !is_sector_visible(sector))
+			continue;
+		bool seen = false;
+		for (CFrustum& frustum : m_sector_frustums.find(sector)->val.first)
+			if (frustum.testSphere_dirty(S->spatial.sphere.P, S->spatial.sphere.R))
+			{
+				seen = true;
+				break;
+			}
+		if (!seen)
+			continue;
+		if (!(r->renderable.bus_mask & bus_hidden_bits & bus_layer_bits) && !RImplementation.HOM.visible(S->spatial.sphere))
+			continue;
+		found.emplace_back(Device.vCameraPosition.distance_to_sqr(S->spatial.sphere.P), O);
+	}
+	if (found.empty())
+		return;
+
+	std::sort(found.begin(), found.end(), [](const std::pair<float, CObject*>& a, const std::pair<float, CObject*>& b) { return a.first < b.first; });
+	if (found.size() > bus_hidden_max)
+	{
+		if (!truncated)
+			Msg("! [SHADER-BUS] more than %u hidden tagged objects in view, the farthest draw no mask", bus_hidden_max);
+		truncated = true;
+		found.resize(bus_hidden_max);
+	}
+	for (auto it = found.rbegin(); it != found.rend(); ++it)
+	{
+		CObject* O = it->second;
+		dxRender_Visual* V = (dxRender_Visual*)O->renderable.visual;
+		set_Object(O);
+		val_busTag &= bus_hidden_bits;
+		bus_hidden_xforms.push_back(O->renderable.xform);
+		Fmatrix& xform = bus_hidden_xforms.back();
+		const size_t listed = bus_hidden.size();
+		bus_mask_only = true;
+		add_Dynamic(O->renderable.visual, &xform);
+		bus_mask_only = false;
+		// the rectangle of the current pose, for an object whose insert listed a mesh leaf
+		bool mesh = false;
+		for (size_t i = listed; i < bus_hidden.size(); ++i)
+			mesh |= !bus_hidden[i].pVisual->dcast_ParticleCustom();
+		if (mesh)
+		{
+			Fbox3 box = bus_hidden_box(V);
+			box.xform(xform);
+			const Fvector4 rect = bus_hidden_rect(box);
+			if (rect.x < rect.z && rect.y < rect.w)
+				bus_hidden_rects.push_back(rect);
+		}
+		// stamped as drawn and made a crow, so the game updates it like a seen object at any range
+		V->vis.hom_frame = Device.dwFrame;
+		O->MakeMeCrow();
+	}
+	set_Object();
+}
+#endif
+
 //////////////////////////////////////////////////////////////////////////
 // HUD render
+#if defined(USE_DX10) || defined(USE_DX11)
+// the redraw draws with the matrix values the list's own draw used
+static xr_vector<Fmatrix> bus_hud_xforms;
+#endif
+
 void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 {
 	PROF_EVENT("r_dsgraph_render_hud", PROF_CAT(Rendering));
+	const bool mask = bus_mask_begin();
 	CHudInitializer initializer(true);
 
 	// Rendering
 	RImplementation.rmNear();
-	r_dsgraph_render_graph_sorted(RGraph.mapHUD, _clear);
-	r_dsgraph_render_graph_sorted(RGraph.mapCustomFOV);
+	if (mask) r_dsgraph_render_hud_mask(RGraph.mapHUD);
+	else r_dsgraph_render_graph_sorted(RGraph.mapHUD, _clear);
+	if (mask) r_dsgraph_render_hud_mask(RGraph.mapCustomFOV);
+	else r_dsgraph_render_graph_sorted(RGraph.mapCustomFOV);
 
 	if (!RGraph.mapCamAttached.empty())
 	{
 		initializer.SetCamMode();
-		r_dsgraph_render_graph_sorted(RGraph.mapCamAttached);
+		if (mask) r_dsgraph_render_hud_mask(RGraph.mapCamAttached);
+		else r_dsgraph_render_graph_sorted(RGraph.mapCamAttached);
 	}
 	RImplementation.rmNormal();
 
@@ -573,7 +955,8 @@ void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 		RCache.set_RT(RImplementation.Target->rt_ssfx_temp->pRT, 3); // Render scope_3D to any buffer
 
 		initializer.SetHudMode();
-		r_dsgraph_render_graph_sorted(RGraph.mapScopeHUD);
+		if (mask) r_dsgraph_render_hud_mask(RGraph.mapScopeHUD);
+		else r_dsgraph_render_graph_sorted(RGraph.mapScopeHUD);
 		initializer.SetCamMode();
 		r_dsgraph_render_graph_sorted(RGraph.mapScopeCamAttached);
 		initializer.SetHudMode();
@@ -585,6 +968,26 @@ void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 	}
 	RGraph.mapScopeHUD.clear();
 	RGraph.mapScopeCamAttached.clear();
+#endif
+}
+
+void CDSGraphManager::r_dsgraph_render_hud_mask(R_dsgraph::mapDSGraphItems<float, false>& list)
+{
+#if defined(USE_DX10) || defined(USE_DX11)
+	bus_hud_xforms.clear();
+	bus_hud_xforms.reserve(list.size());
+	for (auto& item : list)
+	{
+		bus_hud_xforms.push_back(*item.pMatrix);
+		item.pMatrix = &bus_hud_xforms.back();
+	}
+	r_dsgraph_render_graph_sorted(list, false);
+
+	PROF_EVENT("r_dsgraph_render_hud_mask", PROF_CAT(Rendering));
+	ID3DRenderTargetView* rt[4];
+	bus_mask_bind(rt);
+	r_dsgraph_render_graph_sorted<float, false, true>(list, true);
+	bus_mask_unbind(rt);
 #endif
 }
 
@@ -1189,6 +1592,15 @@ void CDSGraphManager::r_dsgraph_capture_lights()
 	}
 }
 
+// true for a renderable holding a bit on the mask layer or an item with one, particles draw no layer
+static bool bus_layer_holder(ISpatial* spatial)
+{
+	if (spatial->spatial.type & STYPE_PARTICLE)
+		return false;
+	IRenderable* renderable = spatial->dcast_Renderable();
+	return renderable && ((renderable->renderable.bus_mask & CDSGraphManager::bus_layer_bits) || ShaderBus::layer_root(renderable));
+}
+
 void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
 {
 	PROF_EVENT("r_dsgraph_capture_dynamic", PROF_CAT(Visibility))
@@ -1273,7 +1685,9 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
 				CSector* sector = (CSector*)spatial->spatial.sector;
 				if (0 == sector) continue;
 
-				if (i_mask[CDSGraphManager::fl_normal] && !RImplementation.HOM.visible(spatial->spatial.sphere))
+				// an object holding a layer bit, or holding an item with one, stays in the frame when occlusion hides it
+				if (i_mask[CDSGraphManager::fl_normal] && !RImplementation.HOM.visible(spatial->spatial.sphere)
+					&& !(CDSGraphManager::bus_layer_bits && bus_layer_holder(spatial.get())))
 					continue;
 
 #if	RENDER==R_R1
@@ -1350,7 +1764,9 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
 								T->update(renderable);
 						}
 #endif
-						if (i_mask[CDSGraphManager::fl_normal] && !(spatial->spatial.type & STYPE_PARTICLE))
+						const bool bind = !(spatial->spatial.type & STYPE_PARTICLE) || renderable->renderable.bus_values || (renderable->renderable.bus_mask & bus_live_bits)
+							|| (ShaderBus::tint_lane && ShaderBus::tint_lane->bound_forced);
+						if (i_mask[CDSGraphManager::fl_normal] && bind)
 							set_Object(renderable);
 
 						renderable->renderable_Render(dcast_IPortalTraverser());
@@ -1363,12 +1779,17 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
 								++dbg->dynamic_rendered_noopt;
 						}
 
-						if (i_mask[CDSGraphManager::fl_normal] && !(spatial->spatial.type & STYPE_PARTICLE))
+						if (i_mask[CDSGraphManager::fl_normal] && bind)
 							set_Object();
 						break;
 					}
 				}
 			}
+#if defined(USE_DX10) || defined(USE_DX11)
+			// tagged objects the frame drew nowhere join the forward mask draw, in the main capture
+			if (i_mask[CDSGraphManager::fl_normal] && bus_hidden_bits)
+				r_dsgraph_add_bus_hidden();
+#endif
 		}
 	}
 }
@@ -1385,28 +1806,30 @@ void CDSGraphManager::r_dsgraph_capture(bool lights, bool dynamic, CObject* O)
 		r_dsgraph_capture_dynamic(O);
 }
 
-void CDSGraphManager::r_dsgraph_render_physical_glass(bool deferred)
+void CDSGraphManager::r_dsgraph_render_physical_glass(ScopeGlassPass pass)
 {
 #if RENDER == R_R4
     auto& glass = RGraph.mapPhysicalScopeGlass;
     if (glass.empty() || !RImplementation.Target->prepare_scope_physical_glass()) return;
     CHudInitializer initializer(true);
-    SSvpHudPosePass pose(true, deferred); // First material draw owns native motion history.
+    // The G-buffer draw owns native motion history; the shading draws repeat its pose and depth.
+    SSvpHudPosePass pose(true, pass == ScopeGlassPass::gbuffer);
     RImplementation.rmNear();
     s_physical_glass_replay = true;
-    s_physical_glass_deferred = deferred;
+    s_physical_glass_pass = pass;
     const auto before = RCache.stat.calls;
     const auto entries = glass.size();
-    r_dsgraph_render_graph_sorted(glass, true);
+    // Not cleared: the shading draws replay the list after the G-buffer draw; the main pass tail clears it.
+    r_dsgraph_render_graph_sorted(glass, false);
     s_physical_glass_replay = false;
-    s_physical_glass_deferred = false;
+    s_physical_glass_pass = ScopeGlassPass::forward;
     RImplementation.rmNormal();
     extern int ps_r__svp_cop_diag;
     static u32 last = 0;
     if (ps_r__svp_cop_diag && Device.dwTimeGlobal - last > 500) {
         last = Device.dwTimeGlobal;
-        Msg("[Physical glass] frame=%u entries=%u draws=%u skinned=1 late=%u deferred=%u",
-            Device.dwFrame, u32(entries), u32(RCache.stat.calls - before), deferred ? 0u : 1u, deferred ? 1u : 0u);
+        Msg("[Physical glass] frame=%u entries=%u draws=%u pass=%d", Device.dwFrame, u32(entries),
+            u32(RCache.stat.calls - before), int(pass));
     }
 #endif
 }
@@ -1472,3 +1895,8 @@ void CDSGraphManager::r_dsgraph_render_ui()
 		object->renderable_RenderUI();
 	renderable_ui.clear();
 }
+
+template void CDSGraphManager::r_dsgraph_render_graph<false>(RenderQueueArray&, u32, bool, bool);
+#if defined(USE_DX10) || defined(USE_DX11)
+template void CDSGraphManager::r_dsgraph_render_graph<true>(RenderQueueArray&, u32, bool, bool);
+#endif

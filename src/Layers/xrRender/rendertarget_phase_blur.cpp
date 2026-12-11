@@ -257,7 +257,7 @@ void CRenderTarget::phase_ssfx_ssr()
 
 	// COPY SSR RESULT ( ACC ) ////////////////////////////////////////////
 	svp_copy_begin(SVP_CP_HIST, rt_copy_bytes(rt_ssfx_ssr));
-	HW.pContext->CopyResource(rt_ssfx_ssr->pTexture->surface_get(), rt_ssfx->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_ssfx_ssr->pSurface, rt_ssfx->pSurface);
 	svp_copy_end(SVP_CP_HIST);
 
 	// Disable/Enable Blur if the value is <= 0
@@ -416,7 +416,7 @@ void CRenderTarget::phase_ssfx_volumetric_blur()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 	svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_Generic_2));
-	HW.pContext->CopyResource(rt_Generic_2->pTexture->surface_get(), rt_ssfx_accum->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_2->pSurface, rt_ssfx_accum->pSurface);
 	svp_copy_end(SVP_CP_PASS);
 };
 
@@ -480,7 +480,7 @@ void CRenderTarget::phase_ssfx_water_blur()
 	}
 	else
 	{
-		HW.pContext->CopyResource(rt_ssfx_temp2->pTexture->surface_get(), rt_ssfx_temp->pTexture->surface_get());
+		HW.pContext->CopyResource(rt_ssfx_temp2->pSurface, rt_ssfx_temp->pSurface);
 
 		u_setrt(rt_ssfx_temp, 0, 0, NULL);
 		RCache.set_CullMode(CULL_NONE);
@@ -631,7 +631,7 @@ void CRenderTarget::phase_ssfx_sss()
 
 
 	svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_ssfx_sss));
-	HW.pContext->CopyResource(rt_ssfx_sss->pTexture->surface_get(), rt_ssfx_temp2->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_ssfx_sss->pSurface, rt_ssfx_temp2->pSurface);
 	svp_copy_end(SVP_CP_PASS);
 
 };
@@ -869,7 +869,7 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 	svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_ssfx_sss_ext));
-	HW.pContext->CopyResource(rt_ssfx_sss_ext->pTexture->surface_get(), rt_ssfx_sss_tmp->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_ssfx_sss_ext->pSurface, rt_ssfx_sss_tmp->pSurface);
 	svp_copy_end(SVP_CP_PASS);
 
 	// SSS Ext 2 -------------------------------------------------------
@@ -899,7 +899,7 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 	svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_ssfx_sss_ext2));
-	HW.pContext->CopyResource(rt_ssfx_sss_ext2->pTexture->surface_get(), rt_ssfx_sss_tmp->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_ssfx_sss_ext2->pSurface, rt_ssfx_sss_tmp->pSurface);
 	svp_copy_end(SVP_CP_PASS);
 
 	// Combine ---------------------------------------------------------
@@ -996,7 +996,7 @@ void CRenderTarget::phase_ssfx_fog_scattering()
 #endif
 
 	svp_copy_begin(SVP_CP_TAIL, rt_copy_bytes(rt_Generic_0));
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 	svp_copy_end(SVP_CP_TAIL);
 
 }
@@ -1037,7 +1037,7 @@ void CRenderTarget::phase_ssfx_motion_blur()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 	svp_copy_begin(SVP_CP_TAIL, rt_copy_bytes(rt_Generic_0));
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 	svp_copy_end(SVP_CP_TAIL);
 }
 

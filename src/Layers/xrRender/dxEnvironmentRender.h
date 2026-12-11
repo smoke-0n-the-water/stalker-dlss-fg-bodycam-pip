@@ -89,6 +89,8 @@ public:
 	// pip Reference scope sky capture: the sky box draw, and a call between the sky box and the sun
 	Fmatrix PrepareSkyBox(CEnvironment& env, u32& vertex_offset, u32& index_offset);
 	static void (*after_sky_box)();
+	// the sun and moon disc alone, without the sky (Bodycam reference scope: drawn into the raw sky capture)
+	void RenderSun(CEnvironment& env);
 	virtual void RenderClouds(CEnvironment& env);
 	virtual void OnDeviceCreate();
 	virtual void OnDeviceDestroy();

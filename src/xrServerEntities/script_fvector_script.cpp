@@ -11,6 +11,31 @@
 
 using namespace luabind;
 
+// Scripts convert with the frame's main camera (CRenderDevice::frame_camera), not the viewport being drawn.
+static Fvector& hud_to_world(Fvector& v)
+{
+	const auto& c = Device.frame_camera;
+	return Device.hud_to_world(v, c.project_hud, c.view, c.inv_view, c.inv_project);
+}
+
+static Fvector& world_to_hud(Fvector& v)
+{
+	const auto& c = Device.frame_camera;
+	return Device.world_to_hud(v, c.project_hud, c.view, c.inv_view, c.inv_project);
+}
+
+static Fvector& hud_to_world_dir(Fvector& v)
+{
+	const auto& c = Device.frame_camera;
+	return Device.hud_to_world_dir(v, c.project_hud, c.view, c.inv_view, c.inv_project);
+}
+
+static Fvector& world_to_hud_dir(Fvector& v)
+{
+	const auto& c = Device.frame_camera;
+	return Device.world_to_hud_dir(v, c.project_hud, c.view, c.inv_view, c.inv_project);
+}
+
 IC bool bounding_sphere_overlap(const Fvector& c0, float r0, const Fvector& c1, float r1)
 {
     Fvector d; d.sub(c1, c0);
@@ -431,10 +456,10 @@ void CScriptFvector::script_register(lua_State* L)
 		// demonized: new exports
 		.def("project", (Fvector & (Fvector::*)(const Fvector&, const Fvector&))(&Fvector::project), return_reference_to<1>())
 		.def("project", (Fvector & (Fvector::*)(const Fvector&))(&Fvector::project), return_reference_to<1>())
-		.def("hud_to_world", &Fvector::hud_to_world, return_reference_to<1>())
-		.def("world_to_hud", &Fvector::world_to_hud, return_reference_to<1>())
-		.def("hud_to_world_dir", &Fvector::hud_to_world_dir, return_reference_to<1>())
-		.def("world_to_hud_dir", &Fvector::world_to_hud_dir, return_reference_to<1>()),
+		.def("hud_to_world", &hud_to_world, return_reference_to<1>())
+		.def("world_to_hud", &world_to_hud, return_reference_to<1>())
+		.def("hud_to_world_dir", &hud_to_world_dir, return_reference_to<1>())
+		.def("world_to_hud_dir", &world_to_hud_dir, return_reference_to<1>()),
 
 		class_<Fvector2>("vector2")
 		.def_readwrite("x", &Fvector2::x)

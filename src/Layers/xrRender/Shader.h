@@ -119,6 +119,8 @@ struct ECORE_API SPass : public xr_resource_flagged
 
 	ref_texture_list T;
 	ref_constant_list C;
+	// the pixel shader clips at def_aref, so the object mask clips there too
+	bool bus_aref = false;
 #ifdef _EDITOR
 	ref_matrix_list						M;
 #endif
@@ -168,6 +170,13 @@ typedef resptr_core<ShaderElement, resptr_base<ShaderElement>> ref_selement;
 struct ECORE_API Shader : public xr_resource_flagged
 {
 public:
+#ifdef USE_DX11
+    // Texture streaming: render-thread hint coalescing; no owning cache or cross-frame pointer keys.
+    u32 streamHintFrame = u32(-1);
+    float streamHintPixels = 0.f;
+    float streamHintPriority = 0.f;
+    bool streamHintFull = false;
+#endif
 	ref_selement E [SHADER_ELEMENTS_MAX]; // R1 - 0=norm_lod0(det),	1=norm_lod1(normal),	2=L_point,		3=L_spot,	4=L_for_models,	
 	// R2 - 0=deffer,			1=norm_lod1(normal),	2=psm,			3=ssm,		4=dsm
 	//Shader();

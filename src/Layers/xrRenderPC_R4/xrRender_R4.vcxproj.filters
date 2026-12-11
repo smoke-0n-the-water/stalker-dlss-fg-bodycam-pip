@@ -888,6 +888,12 @@
     <ClCompile Include="..\xrRender\svp_console.cpp">
       <Filter>Kernel</Filter>
     </ClCompile>
+    <ClCompile Include="r4_tube_illumination.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\xrRender\render_counters.cpp">
+      <Filter>Kernel</Filter>
+    </ClCompile>
     <ClCompile Include="svp_lens_lighting.cpp">
       <Filter>Kernel</Filter>
     </ClCompile>
@@ -958,9 +964,6 @@
       <Filter>Core_Target</Filter>
     </ClCompile>
     <ClCompile Include="scope_vslr_mirror.cpp">
-      <Filter>Core_Target</Filter>
-    </ClCompile>
-    <ClCompile Include="scope_vslr_timing.cpp">
       <Filter>Core_Target</Filter>
     </ClCompile>
     <ClCompile Include="scope_glass_head.cpp">
@@ -1497,6 +1500,9 @@
     <ClCompile Include="..\xrRender\dxRenderDeviceRender.cpp">
       <Filter>Interfase implementations\RenderDeviceRender</Filter>
     </ClCompile>
+    <ClCompile Include="..\xrRender\dxRenderDeviceRender_bus.cpp">
+      <Filter>Interfase implementations\RenderDeviceRender</Filter>
+    </ClCompile>
     <ClCompile Include="..\xrRender\dxConsoleRender.cpp">
       <Filter>Interfase implementations\ConsoleRender</Filter>
     </ClCompile>
@@ -1633,6 +1639,9 @@
       <Filter>Core_Target</Filter>
     </ClCompile>
     <ClCompile Include="..\xrRender\rendertarget_phase_smaa.cpp">
+      <Filter>Core_Target</Filter>
+    </ClCompile>
+    <ClCompile Include="..\xrRender\rendertarget_phase_bus.cpp">
       <Filter>Core_Target</Filter>
     </ClCompile>
     <ClCompile Include="blender_smaa.cpp">

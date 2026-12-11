@@ -20,7 +20,8 @@ void layout_shadow_atlases(xr_vector<Light*>& source, xr_vector<Light*>& placed,
 		const size_t placed_before = placed.size();
 
 		pool.initialize(atlas_size);
-		std::sort(source.begin(), source.end(), [](Light* _1, Light* _2) { return _1->X.S.size > _2->X.S.size; });
+		// Ties by address: the same lights get the same places every frame (the static shadow cache needs it).
+		std::sort(source.begin(), source.end(), [](Light* _1, Light* _2) { return _1->X.S.size != _2->X.S.size ? _1->X.S.size > _2->X.S.size : _1 < _2; });
 		source.erase(std::remove_if(source.begin(), source.end(), [&](Light* L)
 		{
 			SMAP_Rect R;

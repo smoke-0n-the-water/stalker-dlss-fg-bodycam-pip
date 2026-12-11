@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../xrCore/perf_slow_event.h"
 #include "igame_level.h"
 #include "IGame_Persistent.h"
 #include "igame_objectpool.h"
@@ -69,12 +70,19 @@ void IGame_ObjectPool::clear()
 CObject* IGame_ObjectPool::create(LPCSTR name)
 {
 	CLASS_ID CLS = resolve_class_id(name);
-	CObject* O = (CObject*)NEW_INSTANCE(CLS);
+	CObject* O;
+	{
+		PERF_SCOPE("object_create_part", "constructor", Device.dwFrame);
+		O = (CObject*)NEW_INSTANCE(CLS);
+	}
 
     if (O)
     {
         O->cNameSect_set(name);
-        O->Load(name);
+		{
+			PERF_SCOPE("object_create_load", name, Device.dwFrame);
+			O->Load(name);
+		}
     }
 	
 	return O;
