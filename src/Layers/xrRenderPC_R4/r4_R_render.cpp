@@ -21,6 +21,48 @@
 #include	"../xrRender/dxRenderDeviceRender.h"
 #include "../xrRenderDX10/dx10GpuTimeline.h"
 
+// Frame spike log (r__spike_log 1): main-thread render time of each frame split into the main scene
+// search, sun shadows and lights, logged when a frame takes well over the recent average.
+FrameSpikeTimes g_spike;
+namespace
+{
+FrameSpikeTimes s_spike_prev;
+float s_spike_avg = 0.f;
+u32 s_spike_next_ms = 0;
+u32 s_spike_lines = 0;
+u32 s_spike_minute_ms = 0;
+
+void spike_frame_begin()
+{
+	if (g_spike.frame == Device.dwFrame)
+		return;
+	const FrameSpikeTimes& f = g_spike;
+	if (ps_r__spike_log && f.frame)
+	{
+		const u32 now = Device.dwTimeGlobal;
+		if (now >= s_spike_minute_ms)
+		{
+			s_spike_lines = 0;
+			s_spike_minute_ms = now + 60000;
+		}
+		if (s_spike_avg > 0.f && f.render_ms > 8.f && f.render_ms > s_spike_avg * 1.6f && now >= s_spike_next_ms && s_spike_lines < 30)
+		{
+			Msg("* [FrameSpike] frame %u: render %.1f ms (avg %.1f), frame %.1f ms | scene search %.1f, sun %.1f, lights %.1f (shadow maps %u, %u redrawn into the cache, %u drawn without it), turn %.0f deg",
+				f.frame, f.render_ms, s_spike_avg, Device.fTimeDelta * 1000.f, f.traverse_ms, f.sun_ms, f.lights_ms, f.smaps, f.cache_builds, f.cache_misses, f.turn_deg);
+			s_spike_next_ms = now + 200;
+			++s_spike_lines;
+		}
+		s_spike_avg = s_spike_avg > 0.f ? s_spike_avg * 0.95f + f.render_ms * 0.05f : f.render_ms;
+	}
+	static Fvector s_last_dir = { 0.f, 0.f, 1.f };
+	const float c = _max(-1.f, _min(1.f, s_last_dir.dotproduct(Device.vCameraDirection)));
+	s_last_dir = Device.vCameraDirection;
+	g_spike = FrameSpikeTimes();
+	g_spike.frame = Device.dwFrame;
+	g_spike.turn_deg = rad2deg(acosf(c));
+}
+}
+
 namespace
 {
 bool ui_3d_icon_atlas_active = false;
@@ -88,6 +130,14 @@ extern u32 g_r;
 
 void CRender::Render()
 {
+	spike_frame_begin();
+	CTimer spike_render_timer;
+	spike_render_timer.Start();
+	struct SpikeRenderScope
+	{
+		CTimer& t;
+		~SpikeRenderScope() { g_spike.render_ms += t.GetElapsed_ms_f(); }
+	} spike_render_scope{ spike_render_timer };
 	// r__shader_reload swaps shaders here, on the thread that draws with them.
 	dxRenderDeviceRender::Instance().Resources->ServiceShaderReload();
 	if (ps_pfx_volumetric_debug)
@@ -197,9 +247,12 @@ void CRender::Render()
         const bool timed = ps_r__svp_stats != 0;
         CTimer capture_timer;
         if (timed) capture_timer.Start();
+        CTimer spike_timer;
+        spike_timer.Start();
         GMBase.traverse(RImplementation.pLastSector, ViewBase, Device.vCameraPosition, Device.mFullTransform);
         GMBase.r_dsgraph_capture_static();
         GMBase.r_dsgraph_capture_dynamic();
+        g_spike.traverse_ms += spike_timer.GetElapsed_ms_f();
         if (timed) svp_counters.capture_base_ms = capture_timer.GetElapsed_ms_f();
     }
 
@@ -481,7 +534,12 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 		svp_stats::note_sun();
 		svp_stats::section_begin(svp_stats::SEC_MAIN_LIGHTS);
 		RImplementation.stats.l_visible ++;
-		render_sun_cascades();
+		{
+			CTimer spike_timer;
+			spike_timer.Start();
+			render_sun_cascades();
+			g_spike.sun_ms += spike_timer.GetElapsed_ms_f();
+		}
 		auto sun_blend = [this]
 		{
 			Target->increment_light_marker();
@@ -567,13 +625,19 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 	{
 		PIX_EVENT_C(DEFER_LIGHT_NO_OCCQ, dx10_marker_lights);
 		Target->phase_accumulator();
+		CTimer spike_timer;
+		spike_timer.Start();
 		render_lights(LP_normal);
+		g_spike.lights_ms += spike_timer.GetElapsed_ms_f();
 	}
 
 	// Lighting, dependant on OCCQ
 	{
 		PIX_EVENT_C(DEFER_LIGHT_OCCQ, dx10_marker_lights);
+		CTimer spike_timer;
+		spike_timer.Start();
 		render_lights(LP_pending);
+		g_spike.lights_ms += spike_timer.GetElapsed_ms_f();
 	}
 	svp_stats::section_end(svp_stats::SEC_MAIN_LIGHTS);
 

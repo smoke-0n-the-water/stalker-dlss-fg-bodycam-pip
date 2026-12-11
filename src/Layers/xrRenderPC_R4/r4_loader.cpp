@@ -626,6 +626,8 @@ void CRender::level_Unload()
 	shader_warmup_stop();
 	shader_prewarm_release();
 	scope_vslr_destroy(); // scope reflections hold this level's sectors and captured scene
+	extern void light_shadow_cache_release();
+	light_shadow_cache_release(); // cached shadow maps of this level's lights (lights_render.cpp)
 	GMBase.clear();
 	GMRainWet.clear();
 	for (sun::cascade& cascade : m_sun_cascades)

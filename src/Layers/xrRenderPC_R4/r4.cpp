@@ -593,6 +593,8 @@ void CRender::destroy()
 	shader_compile_screen_close();
 	extern void sun_cascade_cache_release();
 	sun_cascade_cache_release(); // cached sun cascade shadow maps (R_sun.cpp)
+	extern void light_shadow_cache_release();
+	light_shadow_cache_release(); // static shadow cache atlases (lights_render.cpp)
 	xr_delete(Models);
 	xr_delete(TargetMain); // pip delete by owner, Target may still point at the SVP after an aborted pass
 	Target = nullptr;

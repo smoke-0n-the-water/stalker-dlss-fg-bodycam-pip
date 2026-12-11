@@ -215,6 +215,22 @@ extern ECORE_API int ps_r2_dhemi_count; // 5
 extern ECORE_API int ps_r2_shadow_omnipart_vischeck;
 extern ECORE_API int ps_r__light_shadow_budget;
 extern ECORE_API int ps_r__light_shadow_budget_fov;
+extern ECORE_API float ps_r__light_shadow_budget_behind;
+extern ECORE_API int ps_r__light_shadow_budget_hold;
+extern ECORE_API int ps_r__light_shadow_cache;
+extern ECORE_API int ps_r__light_shadow_cache_mb;
+extern ECORE_API int ps_r__light_shadow_cache_vram_pct;
+// true when the static shadow cache can keep lights (lights_render.cpp)
+bool light_shadow_cache_active();
+extern ECORE_API int ps_r__spike_log;
+// Main-thread render times of the current frame, for the r__spike_log line (r4_R_render.cpp)
+struct FrameSpikeTimes
+{
+	u32 frame = 0;
+	float render_ms = 0.f, traverse_ms = 0.f, sun_ms = 0.f, lights_ms = 0.f, turn_deg = 0.f;
+	u32 smaps = 0, cache_builds = 0, cache_misses = 0;
+};
+extern FrameSpikeTimes g_spike;
 extern ECORE_API int ps_r__sun_cache_mid;
 extern ECORE_API int ps_r__sun_cache_far;
 extern ECORE_API float ps_r2_slight_fade; // 1.f
