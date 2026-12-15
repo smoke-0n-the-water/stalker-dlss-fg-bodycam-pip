@@ -6,6 +6,16 @@
 #include "control_direction_base.h"
 #include "control_movement_base.h"
 
+namespace
+{
+// The charge animation. Some model packs leave it out (the GFY boars have none): without it the charge never plays.
+MotionID run_attack_motion(CBaseMonster* monster)
+{
+	IKinematicsAnimated* kinematics = smart_cast<IKinematicsAnimated*>(monster->Visual());
+	return kinematics ? kinematics->ID_Cycle_Safe("stand_attack_run_0") : MotionID();
+}
+} // namespace
+
 void CControlRunAttack::load(LPCSTR section)
 {
 	read_distance(section, "Run_Attack_Dist", m_min_dist, m_max_dist);
@@ -40,13 +50,15 @@ void CControlRunAttack::activate()
 	SControlAnimationData* ctrl_anim = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
 	VERIFY(ctrl_anim);
 
-	ctrl_anim->global.set_motion(
-		smart_cast<IKinematicsAnimated*>(m_object->Visual())->ID_Cycle_Safe("stand_attack_run_0"));
+	ctrl_anim->global.set_motion(run_attack_motion(m_object));
 	ctrl_anim->global.actual = false;
 }
 
 void CControlRunAttack::on_release()
 {
+	// Every way out waits for the delay. It was set at the animation end only: a charge that ended any other way
+	// (no path to the enemy) started again on the next update, and the monster attacked non-stop.
+	m_time_next_attack = time() + Random.randI(m_min_delay, m_max_delay);
 	m_man->unlock(this, ControlCom::eControlPath);
 	m_man->release_pure(this);
 	m_man->unsubscribe(this, ControlCom::eventAnimationEnd);
@@ -72,6 +84,9 @@ bool CControlRunAttack::check_start_conditions()
 	if (!fsimilar(m_man->movement().velocity_current(), velocity_run.velocity.linear, 2.f)) return false;
 
 	if (m_time_next_attack > time()) return false;
+
+	// Last, it looks the animation up by name: no charge without its animation.
+	if (!run_attack_motion(m_object).valid()) return false;
 
 	return true;
 }
