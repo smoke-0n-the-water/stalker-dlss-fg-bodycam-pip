@@ -112,7 +112,14 @@ void CControlAnimation::play()
 
 void CControlAnimation::play_part(SAnimationPart& part, PlayCallback callback)
 {
-	VERIFY(part.get_motion().valid());
+	// A motion the model does not have (REDone Monster AI asks GFY boars for stand_attack_2_1) is skipped:
+	// the release build read a motion definition through it and the monster played garbage, attacking
+	// non-stop (crazy mutants; the 12-11 build that fixed it had this guard, lost with the diagnostics revert).
+	if (!part.get_motion().valid())
+	{
+		part.actual = true;
+		return;
+	}
 
 	u16 bone_or_part = m_skeleton_animated->LL_GetMotionDef(part.get_motion())->bone_or_part;
 	if (bone_or_part == u16(-1)) bone_or_part = m_skeleton_animated->LL_PartID("default");
