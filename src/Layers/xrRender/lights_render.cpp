@@ -526,7 +526,10 @@ void CRender::render_lights(light_Package& LP)
 		//   what is in front of the player first (a near light behind still beats a far one in front);
 		// - a light that had its shadow in the last r__light_shadow_budget_hold ms counts as 30% nearer,
 		//   so lights near the cut-off do not swap shadows every frame (the pop-in).
-		if (ps_r__light_shadow_budget > 0 && LP.v_shadowed.size() > u32(ps_r__light_shadow_budget))
+		// Only while the static shadow cache is off (cards with 4 GB or less, or r__light_shadow_cache 0):
+		// with the cache a still light's map is a copy, and a dropped light lit the scene through walls as
+		// the camera turned (player video 2026-12-11; Walter's Bar test: cache + no budget = 98% hits, no pop).
+		if (ps_r__light_shadow_budget > 0 && !light_shadow_cache_active() && LP.v_shadowed.size() > u32(ps_r__light_shadow_budget))
 		{
 			struct Caster
 			{

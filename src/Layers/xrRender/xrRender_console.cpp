@@ -342,7 +342,8 @@ float ps_r2_dhemi_light_flow = 0.1f;
 int ps_r2_dhemi_count = 5; // 5
 int ps_r2_shadow_omnipart_vischeck = 1;
 // Shadow maps drawn per frame for point/spot lights (a point light uses up to 6). The nearest lights keep
-// their shadows; the rest still light the scene, without a shadow. 0 = no limit.
+// their shadows; the rest still light the scene, without a shadow. 0 = no limit. Applies only while the
+// static shadow cache (r__light_shadow_cache) is off; with it on every light keeps its shadow.
 int ps_r__light_shadow_budget = 24;
 // Shadow budget priority: lights whose centre is outside this cone (degrees, around the view direction)
 // count as r__light_shadow_budget_behind times farther. 0 = no cone, nearest first.
