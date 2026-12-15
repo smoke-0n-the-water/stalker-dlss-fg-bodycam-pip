@@ -652,8 +652,14 @@ void CDetailManager::Render()
 
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_xform_world(Fidentity);
+#ifdef USE_DX11
+	texture_stream::set_grass_pass(true);
+#endif
 	if (UseVS()) hw_Render();
 	else soft_Render();
+#ifdef USE_DX11
+	texture_stream::set_grass_pass(false);
+#endif
 	RCache.set_CullMode(CULL_CCW);
 
 	g_pGamePersistent->m_pGShaderConstants->m_blender_mode.w = 0.0f; //--#SM+#-- Флaa eонцa ?aндa?a o?aвu [end of grass render]	

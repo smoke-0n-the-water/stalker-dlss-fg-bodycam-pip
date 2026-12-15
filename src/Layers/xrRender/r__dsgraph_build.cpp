@@ -113,7 +113,10 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
     if (!draw_shader)
         return;
 #ifdef USE_DX11
-    texture_stream::hint(draw_shader, SSA, get_HUD());
+    // animated models (stalkers, mutants) get the top streaming priority with r__tex_stream_priority
+    const bool character = !get_HUD() && val_pObject && val_pObject->renderable.visual &&
+        val_pObject->renderable.visual->dcast_PKinematicsAnimated();
+    texture_stream::hint(draw_shader, SSA, get_HUD(), character);
 #endif
     ShaderElement* sh_d = draw_shader->E[4]._get();
     if (!(flags.test(IRenderVisualFlags::eIgnoreOptimization) || (sh_d && sh_d->flags.bEmissive)))

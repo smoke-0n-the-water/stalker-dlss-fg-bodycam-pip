@@ -462,6 +462,7 @@ extern ECORE_API int ps_r__tex_evict_interval;
 extern ECORE_API int ps_r__tex_nowait;
 extern ECORE_API int ps_r__tex_stream_vram_pct;
 extern ECORE_API int ps_r__tex_stream;
+extern ECORE_API int ps_r__tex_stream_priority;
 extern ECORE_API u32 ps_r__tex_stream_budget;
 extern ECORE_API int ps_r__tex_wait_log;
 extern ECORE_API int ps_r__tex_vram_log;
@@ -481,7 +482,7 @@ extern ECORE_API int ps_r__tex_res_demotes_inflight;
 
 // dxgi swapchain depth, needs vid_restart to apply, flip-discard requires >= 2
 extern ECORE_API int ps_r__swapchain_buffers;
-// IDXGIDevice1::SetMaximumFrameLatency cap, 0 leaves the driver default
+// IDXGIDevice1::SetMaximumFrameLatency cap, 0 = 3 (also gives flip-discard 3 buffers)
 extern ECORE_API int ps_r__max_frame_latency;
 // 0 generates the sun minmax shadow map on every cascade like today, 1 skips the cascades no consumer reads
 extern ECORE_API int ps_r__sun_minmax_lean;

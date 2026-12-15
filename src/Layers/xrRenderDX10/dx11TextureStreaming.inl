@@ -777,9 +777,25 @@ u32 visible_demand(const CTexture& t, float pixels)
 		++demand;
 	return snap_top(t.streamTops, demand, t.streamMinimumMip);
 }
+// r__tex_stream_priority: queue order above every scene texture (HUD first, the scope pass last)
+constexpr float kPrioHud = 1000000.f;
+constexpr float kPrioGrass = 500000.f;
+constexpr float kPrioTerrain = 450000.f;
+constexpr float kPrioCharacter = 400000.f;
+constexpr float kPrioScope = 100000.f;
+constexpr u32 kHold = 5000; // ms unseen, or at a lower stable demand, before a downgrade
+constexpr u32 kHoldTop = 25000; // the same for grass, terrain and animated models
+// per thread: only binds on the thread drawing the grass count as grass, not a worker binding meanwhile
+thread_local bool g_in_grass_pass = false;
+bool priority_on() { return ps_r__tex_stream_priority != 0; }
+u32 hold_for(const CTexture& t) { return t.streamTopPriority && priority_on() ? kHoldTop : kHold; }
 }
-// Over the VRAM budget only full-detail demand (UI, sky, the HUD weapon) is upgraded; the rest waits until textures out
-// of view have dropped back to their base.
+void set_grass_pass(bool active)
+{
+	g_in_grass_pass = active;
+}
+// Over the VRAM budget only full-detail demand (UI, sky, the HUD weapon; with r__tex_stream_priority also grass, terrain
+// and animated models) is upgraded; the rest waits until textures out of view have dropped back to their base.
 bool upgrade_allowed(const CTexture& t)
 {
 	return !stream_on() || !vram().over || t.streamDemand == t.streamMinimumMip;
@@ -795,14 +811,21 @@ void request(const ref_texture& texture)
 		s.residents.push_back(texture);
 		t.streamTracked = true;
 	}
+	// Grass textures bound during CDetailManager::Render go to the top of the queue at full detail.
+	if (g_in_grass_pass && priority_on())
+	{
+		t.streamTopPriority = true;
+		t.streamDemand = t.streamMinimumMip;
+		t.streamPriority = (std::max)(t.streamPriority, kPrioGrass);
+	}
 	// Without a geometry hint in the last two frames (UI, sky, LOD billboard atlases, grass, postprocessing) demand full detail.
-	if (RDEVICE.dwFrame - t.streamHintFrame > 2)
+	else if (RDEVICE.dwFrame - t.streamHintFrame > 2)
 		t.streamDemand = t.streamMinimumMip;
 	t.streamLastVisible = timeGetTime();
 	if (t.streamMip > t.streamDemand && upgrade_allowed(t))
 		queue(texture);
 }
-void hint(Shader* shader, float ssa, bool hud)
+void hint(Shader* shader, float ssa, bool hud, bool character)
 {
 	if (!shader)
 		return;
@@ -815,10 +838,23 @@ void hint(Shader* shader, float ssa, bool hud)
 	const float projection = (hud ? RDEVICE.mProjectHud : RDEVICE.mProject)._22;
 	const float pixels = sqrtf((std::max)(ssa, 0.f)) * projection * float(RDEVICE.dwHeight);
 	const bool urgent = hud || RDEVICE.m_SecondViewport.m_render_pass_is_svp;
-	const float priority = (std::max)(pixels, urgent ? 100000.f : 0.f);
+	float priority = (std::max)(pixels, urgent ? kPrioScope : 0.f);
+	bool high_priority = false;
+	if (priority_on())
+	{
+		const auto landscape = [](const ShaderElement* e) { return e && (e->flags.isLandscape || e->flags.bLandscape); };
+		const bool terrain = !hud && (landscape(shader->E[0]._get()) || landscape(shader->E[1]._get()));
+		high_priority = terrain || (character && !hud);
+		if (hud)
+			priority = kPrioHud + pixels;
+		else if (terrain)
+			priority = kPrioTerrain + pixels;
+		else if (character)
+			priority = kPrioCharacter + pixels;
+	}
 	// The HUD weapon is always close and large on screen; a sphere misjudges its unwrapped textures. Zero SSA has no
-	// size estimate.
-	const bool fullDemand = hud || pixels <= 0.f || !stream_on() || vram().rich;
+	// size estimate. With r__tex_stream_priority terrain and animated models also ask for full detail.
+	const bool fullDemand = hud || high_priority || pixels <= 0.f || !stream_on() || vram().rich;
 	static const bool coalesce = !strstr(Core.Params, "-perf_stream_uncached_hints");
 	static const bool verify = !!strstr(Core.Params, "-perf_verify_stream_hints");
 	if (coalesce && shader->streamHintFrame == RDEVICE.dwFrame &&
@@ -877,6 +913,8 @@ void hint(Shader* shader, float ssa, bool hud)
 						if (!ref->streamSourceKey)
 							continue;
 						auto& t = *ref;
+						if (high_priority)
+							t.streamTopPriority = true;
 						const u32 demand = fullDemand ? t.streamMinimumMip : visible_demand(t, pixels);
 						if (t.streamHintFrame != RDEVICE.dwFrame)
 						{
@@ -904,7 +942,6 @@ void tick()
 	update_vram(now);
 	if (burst_pending && RDEVICE.fTimeDelta < .05f && !s.residents.empty())
 		start_burst(now, "level loaded");
-	constexpr u32 hold = 5000; // ms unseen, or at a lower stable demand, before a downgrade
 	static u32 last_report = 0;
 	if (now - last_report >= 30000)
 	{
@@ -936,6 +973,7 @@ void tick()
 			continue;
 		}
 		const u32 age = now - t.streamLastVisible;
+		const u32 hold = hold_for(t);
 		if (t.streamStableDemand != t.streamDemand)
 		{
 			t.streamStableDemand = t.streamDemand;
@@ -949,7 +987,7 @@ void tick()
 			t.streamPriority = 0;
 			queue(ref);
 		}
-		if (age > 15000 && !t.streamRequested && t.streamMip >= t.streamBaseMip)
+		if (age > (std::max)(15000u, hold + 10000u) && !t.streamRequested && t.streamMip >= t.streamBaseMip)
 		{
 			t.streamTracked = false;
 			s.residents[s.cursor] = s.residents.back();
@@ -1031,6 +1069,7 @@ void tick()
 		const bool same_source = t.flags.bLoaded && !t.IsLoading() && t.streamSourceKey == s.key;
 		const bool valid = s.result.texture && same_source;
 		const bool down = s.result.mip > t.streamMip;
+		const u32 hold = hold_for(t);
 		const bool wanted = down ? (now - t.streamLastVisible >= hold || t.streamDemand >= s.result.mip) : now - t.streamLastVisible < hold;
 		if (valid && wanted && down && now - t.streamLastVisible < hold)
 		{
@@ -1090,7 +1129,8 @@ void tick()
 		else
 		{
 			const u64 spacing = (std::max)(u64(16), u64(s.result.bytes) * 1000 / stream_rate());
-			s.next_issue = GetTickCount64() + (std::max)(spacing, u64(s.create_average * 17.f));
+			// top-priority textures (grass, terrain, animated models) only wait a frame
+			s.next_issue = GetTickCount64() + (t.streamTopPriority && priority_on() ? u64(16) : (std::max)(spacing, u64(s.create_average * 17.f)));
 		}
 		if (perf_capture::enabled() && s.completed + s.discarded <= 8192)
 			Msg("[TEXTURE-STREAM] frame=%u adopted=%u mip=%u bytes=%u read_ms=%.3f create_ms=%.3f start_async=%u "
@@ -1104,13 +1144,19 @@ void tick()
 		s.owner.destroy();
 		s.active = false;
 	}
-	if (s.active || s.old.size() >= max_retired || RDEVICE.dwPrecacheFrame || RDEVICE.fTimeDelta > (std::max)(.025f, prior * 1.2f) ||
-		GetTickCount64() < s.next_issue)
+	if (s.active || s.old.size() >= max_retired || RDEVICE.dwPrecacheFrame || RDEVICE.fTimeDelta > (std::max)(.025f, prior * 1.2f))
+		return;
+	// While the rate throttle waits, only top-priority requests (r__tex_stream_priority) may still go out.
+	const bool throttled = GetTickCount64() < s.next_issue;
+	if (throttled && (!priority_on() || std::none_of(s.requests.begin(), s.requests.end(),
+		[](const ref_texture& r) { return r->streamPriority >= kPrioCharacter; })))
 		return;
 	while (!s.requests.empty())
 	{
 		auto best = std::max_element(s.requests.begin(), s.requests.end(),
 			[](const ref_texture& a, const ref_texture& b) { return a->streamPriority < b->streamPriority; });
+		if (throttled && (*best)->streamPriority < kPrioCharacter)
+			break;
 		ref_texture owner = *best;
 		*best = s.requests.back();
 		s.requests.pop_back();
@@ -1121,6 +1167,7 @@ void tick()
 			continue;
 		}
 		const bool down = t.streamDemand > t.streamMip;
+		const u32 hold = hold_for(t);
 		if ((!down && (!upgrade_allowed(t) || now - t.streamLastVisible >= hold)) ||
 			(down && now - t.streamLastVisible < hold && (t.streamStableDemand != t.streamDemand || now - t.streamDemandSince <= hold)))
 		{

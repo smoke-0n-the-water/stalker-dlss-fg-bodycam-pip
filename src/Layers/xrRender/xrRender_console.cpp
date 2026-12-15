@@ -640,6 +640,8 @@ int ps_r__tex_wait_log  = 0;  // log frames whose render thread waited at least 
 int ps_r__tex_vram_log  = 0;  // seconds between VRAM usage/budget lines, 0 = off
 int ps_r__tex_stream_vram_pct  = 90; // streaming VRAM target, percent of the driver budget; 0 = no budget
 int ps_r__tex_stream           = 1;  // 0: drawn textures go to full detail and stay there, new textures load whole
+// 1: grass, terrain and animated models (NPCs, mutants) stream first at full detail and stay 25 s out of view
+int ps_r__tex_stream_priority  = 1;
 // Texture streaming budget (Video > Basic): how much video memory the game may fill before textures stop going to
 // full detail. Under it (with room to spare) every visible texture streams to full detail; near it the on-screen size
 // estimate picks the detail; over it only the weapon, UI and sky are upgraded. auto = the card's memory less a reserve,
@@ -661,13 +663,13 @@ int ps_r__tex_res_batch_mb      = 256; // most texture memory one pass unloads (
 int ps_r__tex_res_swaps_per_frame = 4;  // LOD swaps CResourceManager::ApplyTextureSwaps() installs per frame
 int ps_r__tex_res_swap_mb         = 16; // most texture memory one frame's batch of swaps installs
 
-int ps_r__swapchain_buffers = 2;
-int ps_r__max_frame_latency = 0;
+int ps_r__swapchain_buffers = 3;
+int ps_r__max_frame_latency = 3;
 int ps_r__sun_minmax_lean = 1;
 int ps_r__dsgraph_sort_memo = 1;
 int ps_r__dx11_layout_memo = 1;
-int ps_r__light_scissor = 0;
-int ps_r__light_lean = 0;
+int ps_r__light_scissor = 1;
+int ps_r__light_lean = 1;
 int ps_r__device_state_interval = 1;
 int ps_r__smap_null_ps = 1;
 int ps_r__sun_lod_skip = 1;
@@ -2379,6 +2381,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__tex_vram_log",         &ps_r__tex_vram_log,         0,   3600 );
 	CMD4(CCC_Integer, "r__tex_stream_vram_pct",  &ps_r__tex_stream_vram_pct,  0,   100  );
 	CMD4(CCC_Integer, "r__tex_stream",           &ps_r__tex_stream,           0,   1    );
+	CMD4(CCC_Integer, "r__tex_stream_priority",  &ps_r__tex_stream_priority,  0,   1    );
 #if defined(USE_DX11)
 	CMD4(CCC_SupportedToken, "r__tex_stream_budget", &ps_r__tex_stream_budget, tex_stream_budget_token, &TexStreamBudgetSupported);
 #else
