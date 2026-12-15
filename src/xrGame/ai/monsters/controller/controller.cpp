@@ -505,6 +505,9 @@ void CController::shedule_Update(u32 dt)
 		UpdateControlled();
 		if (!m_veto_tube && can_tube_fire()) tube_fire();
 	}
+
+	// DEBUG
+	test_covers();
 }
 
 void CController::Die(CObject* who)

@@ -11,7 +11,6 @@
 IC CALifeScheduleRegistry::CALifeScheduleRegistry()
 {
 	m_objects_per_update = 1;
-	m_unloading = false;
 	m_time_limit = 0.f;
 }
 
@@ -30,12 +29,23 @@ IC const float& CALifeScheduleRegistry::time_limit() const
 	return (m_time_limit);
 }
 
-// Upstream's scheduled_time_limit (alife.ltx, default 0 = off). Our update() in
-// alife_schedule_registry.cpp keeps its own time budget and does not read this value.
 IC void CALifeScheduleRegistry::time_limit(const float& time_limit)
 {
 	m_time_limit = time_limit;
 }
+
+IC void CALifeScheduleRegistry::update()
+{
+	//	u32							count = 
+	objects().empty() ? 0 : inherited::update(
+		CUpdatePredicate(m_objects_per_update, m_objects_per_update < objects().size() ? m_time_limit : 0.f), false);
+#ifdef DEBUG
+	if (psAI_Flags.test(aiALife)) {
+//		Msg						("[LSS][SU][%d : %d]",count, objects().size());
+	}
+#endif
+}
+
 IC CSE_ALifeSchedulable* CALifeScheduleRegistry::object(const ALife::_OBJECT_ID& id, bool no_assert) const
 {
 	_const_iterator I = objects().find(id);

@@ -12,24 +12,8 @@
 #include "xrServer_Objects_ALife.h"
 #include "ai_debug.h"
 #include "profiler.h"
+#include "../xrCore/perf_slow_event.h"
 
-extern int psALifeSmartTailQos;
-extern int psALifeSmartSlowThresholdMs;
-extern int psALifeSmartCooldownMs;
-extern int psALifeSmartMaxCooldownMs;
-extern int psALifeSmartBudgetDeferral;
-extern int psALifeSmartHardDeferMs;
-
-namespace
-{
-
-}
-
-// use_time_limit must stay false. Nothing gives this registry a time budget or
-// deadline (CALifeUpdateManager::set_process_time only budgets graph()), so with
-// true, time_over() is true from the second pass on and no offline squad or
-// smart terrain is ever updated again (GitHub issue 2). objects_per_update is
-// the only limit, as in 0.4.1.
 class CALifeScheduleRegistry : public CSafeMapIterator<
 		ALife::_OBJECT_ID, CSE_ALifeSchedulable, std::less<ALife::_OBJECT_ID>, false>
 {
@@ -68,6 +52,7 @@ private:
 
 		IC void operator()(_iterator& i, u64 cycle_count) const
 		{
+			PERF_SCOPE("alife_scheduled_object", "", (*i).first);
 			START_PROFILE("ALife/scheduled/update", PROF_CAT(AI))
 				(*i).second->update();
 			STOP_PROFILE
@@ -77,32 +62,16 @@ private:
 protected:
 	typedef CSafeMapIterator<ALife::_OBJECT_ID, CSE_ALifeSchedulable, std::less<ALife::_OBJECT_ID>, false> inherited;
 
-private:
-	struct SSmartRuntime
-	{
-		u32 next_allowed_time;
-		u32 last_cost_us;
-		u32 ewma_cost_us;
-		u16 slow_strikes;
-		u16 budget_defers;
-		u32 budget_defer_started;
-	};
-
-	xr_map<ALife::_OBJECT_ID, SSmartRuntime> m_smart_runtime;
-
 protected:
 	u32 m_objects_per_update;
 	float m_time_limit;
 
 public:
-	bool m_unloading; // set by CALifeSimulatorBase::unload: objects are deleted on purpose
-
 	IC CALifeScheduleRegistry();
 	virtual ~CALifeScheduleRegistry();
 	void add(CSE_ALifeDynamicObject* object);
 	void remove(CSE_ALifeDynamicObject* object, bool no_assert = false);
-	void on_destroy(CSE_ALifeSchedulable* schedulable);
-	void update();
+	IC void update();
 	IC CSE_ALifeSchedulable* object(const ALife::_OBJECT_ID& id, bool no_assert = false) const;
 	IC const u32& objects_per_update() const;
 	IC void objects_per_update(const u32& objects_per_update);

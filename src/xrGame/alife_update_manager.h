@@ -28,8 +28,8 @@ private:
 
 protected:
 	u64 m_max_process_time;
-	float m_process_time_seconds;
 	float m_update_monster_factor;
+	float m_switch_process_time = 0.f;
 	u32 m_objects_per_update;
 	u32 m_scheduled_time_limit;
 	u32 m_switch_time;
@@ -50,7 +50,6 @@ public:
 	virtual float shedule_Scale();
 	virtual void shedule_Update(u32 dt);
 	virtual bool shedule_Needed() { return true; };
-	virtual bool shedule_AllowDeferred() const { return false; }
 	void update_switch();
 	void update_scheduled(bool init_ef = true);
 	void load(LPCSTR game_name = 0, bool no_assert = false, bool new_only = false);

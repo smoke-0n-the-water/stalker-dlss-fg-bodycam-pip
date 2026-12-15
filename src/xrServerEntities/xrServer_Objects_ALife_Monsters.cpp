@@ -1,4 +1,4 @@
-﻿////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////
 //	Module 		: xrServer_Objects_ALife.h
 //	Created 	: 19.09.2002
 //  Modified 	: 04.06.2003
@@ -7,6 +7,8 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "stdafx.h"
+#include "../xrCore/perf_slow_event.h"
+#include "../xrCore/perf_character.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "object_broker.h"
@@ -346,48 +348,51 @@ shared_str CSE_ALifeTraderAbstract::specific_character()
 		//а потом делаем случайный выбор
 	else
 	{
+		perf_character::scan perf_character_scan(char_info.data()->m_Class.c_str());
+		PERF_SCOPE("character_template_scan", char_info.data()->m_Class.c_str(), CSpecificCharacter::GetMaxIndex() + 1);
 		m_CheckedCharacters.clear();
 		m_DefaultCharacters.clear();
 
-		const SCharacterProfile* const character_data = char_info.data();
-		const shared_str& character_class = character_data->m_Class;
-		const CHARACTER_RANK_VALUE character_rank = character_data->m_Rank;
-		const CHARACTER_REPUTATION_VALUE character_reputation = character_data->m_Reputation;
-		const xr_vector<shared_str>& candidate_ids = CSpecificCharacter::RandomSelectionIds(character_class);
-			CSpecificCharacter spec_char;
-
-#ifdef XRGAME_EXPORTS
-		CSpecificCharacter::BeginLoadProfileBatch();
-#endif
-		for (const shared_str& id : candidate_ids)
+		for (int i = 0; i <= CSpecificCharacter::GetMaxIndex(); i++)
 		{
-			spec_char.Load(id);
-			const SSpecificCharacterData* const spec_data = spec_char.data();
+			const SSpecificCharacterData& spec_char = CSpecificCharacter::DataByIndex(i);
+			const shared_str& id = CSpecificCharacter::GetByIndex(i)->id;
 
-			// The immutable index already removed no_random and non-matching class
-			// entries in original XML order. Keep all rank/reputation/default/registry
-			// checks exactly where they were so random-selection semantics are unchanged.
-			if (spec_data->m_bDefaultForCommunity)
+			if (spec_char.m_bNoRandom) continue;
+
+			bool class_found = false;
+			for (std::size_t j = 0; j < spec_char.m_Classes.size(); j++)
+			{
+				if (char_info.data()->m_Class == spec_char.m_Classes[j])
+				{
+					class_found = true;
+					break;
+				}
+			}
+			if (!char_info.data()->m_Class.size() || class_found)
+			{
+				//запомнить пподходящий персонаж с флажком m_bDefaultForCommunity
+				if (spec_char.m_bDefaultForCommunity)
 					m_DefaultCharacters.push_back(id);
 
-			if (character_rank == NO_RANK || _abs(spec_data->m_Rank - character_rank) < RANK_DELTA)
+				if (char_info.data()->m_Rank == NO_RANK || _abs(spec_char.m_Rank - char_info.data()->m_Rank) <
+					RANK_DELTA)
 				{
-				if (character_reputation == NO_REPUTATION ||
-					_abs(spec_data->m_Reputation - character_reputation) < REPUTATION_DELTA)
+					if (char_info.data()->m_Reputation == NO_REPUTATION || _abs(
+						spec_char.m_Reputation - char_info.data()->m_Reputation) < REPUTATION_DELTA)
 					{
 #ifdef XRGAME_EXPORTS
 						int* count = NULL;
 						if(ai().get_alife())
 							count = ai().alife().registry().get<CSpecificCharacterRegistry>().object(id, true);
+						//если индекс еще не был использован
 						if (NULL == count)
 #endif
 							m_CheckedCharacters.push_back(id);
 					}
 				}
 			}
-#ifdef XRGAME_EXPORTS
-		CSpecificCharacter::EndLoadProfileBatch(character_profile().c_str(), 0);
-#endif
+		}
 		VERIFY3(!m_DefaultCharacters.empty(),
 		          "no default specific character set for class", *char_info.data()->m_Class);
 

@@ -60,9 +60,6 @@ TEMPLATE_SPECIALIZATION
 IC void CLevelManagerTemplate::before_search(const _vertex_id_type start_vertex_id,
                                              const _vertex_id_type dest_vertex_id)
 {
-	// Upstream behaviour restored: the Quark graft emptied this, expecting its level path builder
-	// to snapshot the border into the evaluator, but that builder was never merged, so level
-	// paths ignored space restrictors (stuck NPCs/mutants).
 	if (m_object)
 	{
 		m_object->add_border(start_vertex_id, dest_vertex_id);

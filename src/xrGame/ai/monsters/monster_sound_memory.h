@@ -115,7 +115,7 @@ public:
 	bool is_loud_sound(float val);
 
 	void clear() { Sounds.clear(); }
-	bool remove_links(CObject* O);
+	void remove_links(CObject* O);
 
 	// help sounds
 	bool hear_help_sound();

@@ -27,7 +27,7 @@ bool CScriptPropertyEvaluatorWrapper::evaluate()
 {
 	try
 	{
-		return (call_bool_noargs("evaluate"));
+		return (::luabind::call_member<bool>(this, "evaluate"));
 	}
 #ifdef DEBUG
 	catch(::luabind::cast_failed &exception) {
