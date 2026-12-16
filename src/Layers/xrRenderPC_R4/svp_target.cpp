@@ -349,6 +349,8 @@ void CRenderTarget::SetActive(bool force)
 			Device.mFullTransformHud.mul(Device.mProjectHud, Device.mViewHud);
 	}
 	RImplementation.Target = this;
+	// the scope pass renders at its own size, never upscaled: no main-view upscaler mip bias
+	dlss::SelectMipBias(!isMain);
 
 	RImplementation.ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 

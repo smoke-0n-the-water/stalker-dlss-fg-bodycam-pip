@@ -86,6 +86,9 @@ dlss::Offset rasterJitter;
 dlss::Offset previousJitter;
 bool inScene = false, mainView = false, configured = false;
 bool hdrInput = false;
+// The main view's mip bias for this scene (BeginScene), while sceneMipBiasSet.
+float sceneMipBias = 0.f;
+bool sceneMipBiasSet = false;
 unsigned jitterIndex = 0;
 Fvector lastPosition, lastDirection;
 float lastFov = 0;
@@ -452,11 +455,23 @@ void BeginScene()
         lastDirection = Device.vCameraDirection;
         lastFov = Device.fFOV;
         haveCamera = true;
-        SSManager.SetMipLODBias(ps_r__tf_Mipbias + log2f(float(RenderWidth()) / Device.dwWidth));
+        // Display-resolution texture detail, as NVIDIA and AMD specify: log2(render / display) alone.
+        // r__tf_mipbias stacked on top of it made thin foliage shimmer under the DLSS 4 presets.
+        sceneMipBias = log2f(float(RenderWidth()) / Device.dwWidth);
+        sceneMipBiasSet = true;
+        SSManager.SetMipLODBias(sceneMipBias);
     }
+    else
+        sceneMipBiasSet = false;
     // Single gate for the whole jitter chain (binders, NGX/FSR3 jitterOffset).
     rasterJitter = (Active() && ps_r_upscaler_jitter != 0)
         ? Jitter(jitterIndex++, renderSize, {Device.dwWidth, Device.dwHeight}) : Offset{};
+}
+
+void SelectMipBias(bool scopePass)
+{
+    if (sceneMipBiasSet && inScene)
+        SSManager.SetMipLODBias(scopePass ? ps_r__tf_Mipbias : sceneMipBias);
 }
 
 void EndScene(bool invalidateHistory)
@@ -464,6 +479,7 @@ void EndScene(bool invalidateHistory)
     if (configured && inScene && mainView) previousJitter = rasterJitter;
     if (configured && inScene) SSManager.SetMipLODBias(ps_r__tf_Mipbias);
     inScene = mainView = false;
+    sceneMipBiasSet = false;
     rasterJitter = {};
     if (invalidateHistory) { ResetHistory(); jitterIndex = 0; haveCamera = false; previousJitter = {}; }
 }
