@@ -47,11 +47,33 @@ bool RuntimeMatchesSetting(const D3D12PresentBridge& bridge)
 // Only DLSS-G can change multiplier; FSR frame generation is a fixed 2x, so there the
 // per-scope choice is limited to pausing it. The runtime (DLSS vs FSR) always follows
 // r_frame_generation, which is what vid_restart builds the bridge from.
+// The scope state the multiplier follows, held for a few frames after each change: every change
+// reconfigures DLSS-G (slDLSSGSetOptions with a new frame count), which repaces its output, so the
+// raise and lower transitions, where the scope state can flicker, must not switch it repeatedly.
+bool ScopedForGeneration()
+{
+    constexpr u32 holdFrames = 8;
+    static bool latched = false;
+    static u32 changedFrame = 0, evaluatedFrame = u32(-1);
+    if (evaluatedFrame == Device.dwFrame)
+        return latched;
+    evaluatedFrame = Device.dwFrame;
+    const bool scoped = Device.true_pip_on && Device.m_SecondViewport.IsSVPActive();
+    if (scoped == latched)
+        changedFrame = Device.dwFrame;
+    else if (Device.dwFrame - changedFrame >= holdFrames)
+    {
+        latched = scoped;
+        changedFrame = Device.dwFrame;
+    }
+    return latched;
+}
+
 u32 EffectiveMode()
 {
     const u32 pip = ps_r_frame_generation_pip;
     if (!pip || !ps_r_frame_generation) return ps_r_frame_generation;
-    if (!Device.true_pip_on || !Device.m_SecondViewport.IsSVPActive()) return ps_r_frame_generation;
+    if (!ScopedForGeneration()) return ps_r_frame_generation;
     if (pip == 1) return Off;
     if (ps_r_frame_generation == Fsr) return ps_r_frame_generation;
     return pip == 2 ? u32(Dlss) : pip; // pip ids 3/4 are the same as Dlss3x/Dlss4x
