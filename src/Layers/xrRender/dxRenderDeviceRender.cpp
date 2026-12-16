@@ -442,7 +442,23 @@ dxRenderDeviceRender::DeviceState dxRenderDeviceRender::PollDeviceState()
 {
 	HW.Validate();
 #if defined(USE_DX10) || defined(USE_DX11)
+#ifdef XR_DX12_BRIDGE
+	// Under the DX12 bridge the swapchain is Streamline's, and every Present on it, a test one
+	// too, goes through its hooks and frame generation's pacing. The rendering device's own
+	// removal state answers the same question without presenting.
+	HRESULT _hr;
+	if (HW.PresentationBridge())
+	{
+		_hr = HW.pDevice->GetDeviceRemovedReason();
+		// any removal reason is a lost device here, as DEVICE_REMOVED from the test present was
+		if (FAILED(_hr) && _hr != DXGI_ERROR_DEVICE_RESET)
+			_hr = DXGI_ERROR_DEVICE_REMOVED;
+	}
+	else
+		_hr = HW.m_pSwapChain->Present(0, DXGI_PRESENT_TEST);
+#else
     HRESULT _hr = HW.m_pSwapChain->Present(0, DXGI_PRESENT_TEST);
+#endif
 
 	if (FAILED(_hr))
 	{
