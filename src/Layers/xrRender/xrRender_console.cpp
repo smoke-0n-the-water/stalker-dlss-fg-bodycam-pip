@@ -180,8 +180,10 @@ int ps_r_fg_dlss_frames_max = 0;
 // included. Reflex cannot see the DX11 queue, which otherwise filled every bridge slot (0 = no cap).
 int ps_r_fg_queue_frames = 2;
 // With frame generation on and r__framelimit 0, hold its output under the monitor's refresh rate through
-// Reflex (refresh - refresh^2/3600), so no generated frame is dropped by the compositor (0 = no cap).
-int ps_r_fg_refresh_cap = 1;
+// Reflex (refresh - refresh^2/3600). Off by default: on a composed (DWM) swapchain at a fixed refresh,
+// 224 fps into 240 Hz repeats a frame every ~15 and looked less smooth than the uncapped output
+// (Walter, 2026-12-17). For G-SYNC/VRR setups (1 = cap).
+int ps_r_fg_refresh_cap = 0;
 // DX12-only: AMD FSR through the bridge (FSR 4 on supported Radeon GPUs).
 static xr_token upscaler_token_dx12[] = {{"off", 0}, {"dlss", 1}, {"fsr3", 2}, {"fsr4", 3}, {nullptr, 0}};
 #endif
