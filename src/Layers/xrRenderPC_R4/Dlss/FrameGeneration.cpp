@@ -10,6 +10,7 @@ extern u32 ps_r_frame_generation;
 extern u32 ps_r_frame_generation_pip;
 extern int ps_r_fg_diagnostics;
 extern int ps_framelimiter;
+extern int ps_r_fg_refresh_cap;
 extern bool IsMainMenuActive();
 extern bool use_reshade;
 
@@ -143,6 +144,8 @@ void BeginSimulation()
     UINT limitUs = 0;
     if (ReflexLimitsFrames())
         limitUs = UINT(1e6f * FrameLimitScale() / float(ps_framelimiter));
+    else if (const float capFps = RefreshCapFps(); capFps > 0.f)
+        limitUs = UINT(1e6f * FrameLimitScale() / capFps); // Reflex limits the rendered frames: output / multiplier
     const u32 mode = EffectiveMode();
     R_CHK(bridge->BeginFrame(limitUs, mode != Off, FramesToGenerate(mode)));
 }
@@ -339,6 +342,44 @@ void Reset()
     havePrevious = simulationFrame = renderStarted = scopeFrame = sceneCaptured = false;
     lastReason = nullptr;
     if (auto* bridge = HW.PresentationBridge()) bridge->ResetHistory();
+}
+
+namespace
+{
+// Refresh of the monitor holding the game window, re-read every few seconds (the window can move).
+float WindowRefreshHz()
+{
+    static float hz = 0.f;
+    static DWORD readAt = 0;
+    const DWORD now = GetTickCount();
+    if (hz <= 0.f || now - readAt > 3000)
+    {
+        readAt = now;
+        MONITORINFOEXA mi = {};
+        mi.cbSize = sizeof(mi);
+        DEVMODEA dm = {};
+        dm.dmSize = sizeof(dm);
+        if (GetMonitorInfoA(MonitorFromWindow(HW.m_hWnd, MONITOR_DEFAULTTONEAREST), &mi) &&
+            EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
+            hz = float(dm.dmDisplayFrequency);
+    }
+    return hz;
+}
+}
+
+// r_fg_refresh_cap: with frame generation on and no r__framelimit, its output is held under the refresh
+// rate, at Reflex's own cap (refresh - refresh^2 / 3600, 224 at 240 Hz). Without it the generated frames
+// outran the display: the compositor dropped 17-20% of them and the rest alternated between one and two
+// refresh intervals (PresentMon, 240 Hz, 4x, 2026-12-17), a high counter that looked uneven.
+float RefreshCapFps()
+{
+    if (!ps_r_fg_refresh_cap || ps_framelimiter > 0 || FrameLimitScale() <= 1.f)
+        return 0.f;
+    auto* bridge = HW.PresentationBridge();
+    if (!bridge || !bridge->GetStreamline() || bridge->GenerationFailed() || Device.Paused() || IsMainMenuActive())
+        return 0.f;
+    const float hz = WindowRefreshHz();
+    return hz > 30.f ? hz - hz * hz / 3600.f : 0.f;
 }
 
 bool ReflexLimitsFrames()
