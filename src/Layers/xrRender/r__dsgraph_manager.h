@@ -169,6 +169,7 @@ public:
 	void r_dsgraph_render_native_ui(bool renderHudUi);
 	void r_dsgraph_extract_dlss_effects();
 	void r_dsgraph_render_dlss_effects();
+	void r_dsgraph_render_dlss_effects_scope(); // the same world effects in the scope view, list kept
 	// Laser beams, or reflex sight reticles, drawn again: their lists are kept.
 	void r_dsgraph_render_fg_mask(bool reticles);
 	void r_dsgraph_extract_fg_reticles();

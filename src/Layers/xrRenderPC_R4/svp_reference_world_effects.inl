@@ -57,6 +57,7 @@ void CRenderTarget::scope_reference_capture_particles()
     g_svp_reference_particle_replay = true;
     graph.r_dsgraph_render_static(1, false);
     graph.r_dsgraph_render_dynamic(1, false);
+    graph.r_dsgraph_render_dlss_effects_scope(); // particles the main view holds for after the upscaler
     graph.r_dsgraph_render_sorted(false);
     g_svp_reference_particle_replay = false;
     RCache.set_ColorWriteEnable();

@@ -1172,6 +1172,16 @@ void CDSGraphManager::r_dsgraph_extract_dlss_effects()
 	}), world.end());
 }
 
+// The scope (SVP) view and its Reference particle replay: the world effects the main view holds for after
+// the upscaler (translucent particles, laser beams), drawn with the scope camera and its culling. The scope
+// is never upscaled and has no pass after it; without this, blood and muzzle flash particles were missing
+// from the scope once the post chain ran after reconstruction. The main view draws and clears the list later.
+void CDSGraphManager::r_dsgraph_render_dlss_effects_scope()
+{
+	PROF_EVENT("r_dsgraph_render_dlss_effects_scope");
+	r_dsgraph_render_graph_sorted(RGraph.mapDlssEffects, false);
+}
+
 void CDSGraphManager::r_dsgraph_render_dlss_effects()
 {
 	PROF_EVENT("r_dsgraph_render_dlss_effects");
