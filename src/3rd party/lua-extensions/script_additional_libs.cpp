@@ -200,7 +200,7 @@ std::uniform_real_distribution<float> float_random_01;
 
 int gen_random_in_range(int a1, int a2)
 {	//unsigned?
-    std::uniform_int_distribution<> dist(a1, a2);
+    std::uniform_int_distribution<int> dist(a1, a2);
     return dist(intgen);
 }
 

@@ -21,7 +21,6 @@
 // OR OTHER DEALINGS IN THE SOFTWARE.
 
 #pragma once
-#include <luabind/lua_include.hpp>
 
 #define LUABIND_DONT_COPY_STRINGS
 
@@ -32,7 +31,7 @@
 #	endif // LUABIND_NO_ERROR_CHECKING
 
 #	if defined(_MSC_VER)
-#	pragma warning(disable: 4251 577 297)
+#		pragma warning(disable: 4251 577 297)
 #	endif
 #   define LUABIND_DTOR_NOEXCEPT noexcept
 #else

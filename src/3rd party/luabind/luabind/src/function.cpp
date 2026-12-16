@@ -50,7 +50,7 @@ namespace luabind { namespace detail { namespace free_functions {
         bool ambiguous = false;
         int min_match = std::numeric_limits<int>::max();
         int match_index = -1;
-        [[maybe_unused]]bool ret;
+        bool ret;
 
 #ifdef LUABIND_NO_ERROR_CHECKING
         if (rep->overloads().size() == 1)
@@ -138,7 +138,7 @@ namespace luabind { namespace detail { namespace free_functions {
             lua_error(L);
         }
 #endif
-        // a call that matched no overload raises an error instead of indexing before the overload table
+        // This safety boundary must remain active when release error checking is disabled.
         if (match_index < 0)
         {
             {
@@ -147,10 +147,8 @@ namespace luabind { namespace detail { namespace free_functions {
                 msg += "'";
                 lua_pushstring(L, msg.c_str());
             }
-
             lua_error(L);
         }
-
         overload_rep const& ov_rep = rep->overloads()[match_index];
 
 #ifndef LUABIND_NO_EXCEPTIONS
@@ -175,6 +173,7 @@ namespace luabind { namespace detail { namespace free_functions {
         {
             string_class msg = rep->name();
             msg += "() threw an exception";
+            report_caught_exception(msg.c_str());
             lua_pushstring(L, msg.c_str());
         }
         // we can only reach this line if an exception was thrown
@@ -185,4 +184,3 @@ namespace luabind { namespace detail { namespace free_functions {
 
     
 }}} // namespace luabind::detail::free_functions
-

@@ -168,8 +168,6 @@ namespace luabind { namespace detail
 			m_thread_ref = ref(L);
 		}
 
-		int get_ref() const { return m_ref; }
-
 	private:
 		lua_State* L;
 		int m_ref;

@@ -95,7 +95,6 @@ namespace luabind
 	
 						assert(0 && "the lua function threw an error and exceptions are disabled."
 								"If you want to handle this error use luabind::set_error_callback()");
-						
 #endif
 					}
 					// pops the return values from the function
@@ -126,7 +125,6 @@ namespace luabind
 	
 						assert(0 && "the lua function threw an error and exceptions are disabled."
 							"If you want to handle this error use luabind::set_error_callback()");
-						
 #endif
 					}
 
@@ -146,7 +144,6 @@ namespace luabind
 
 						assert(0 && "the lua function's return value could not be converted."
 							"If you want to handle this error use luabind::set_error_callback()");
-						
 #endif
 					}
 #endif
@@ -180,7 +177,6 @@ namespace luabind
 	
 						assert(0 && "the lua function threw an error and exceptions are disabled."
 							"If you want to handle this error use luabind::set_error_callback()");
-						
 #endif
 					}
 
@@ -200,7 +196,6 @@ namespace luabind
 
 						assert(0 && "the lua function's return value could not be converted."
 							"If you want to handle this error use luabind::set_error_callback()");
-						
 #endif
 					}
 #endif
@@ -278,7 +273,6 @@ namespace luabind
                         {
                             assert(0 && "the lua function threw an error and exceptions are disabled."
                                 "If you want to handle this error use luabind::set_error_callback()");
-                            
                         }
 #endif
 					}
@@ -310,7 +304,6 @@ namespace luabind
 	
 						assert(0 && "the lua function threw an error and exceptions are disabled."
 							"If you want to handle this error use luabind::set_error_callback()");
-						
 #endif
 					}
 					// pops the return values from the function
@@ -334,6 +327,7 @@ namespace luabind
             luabind::detail::proxy_member_caller<R, const Args*...>
         >;
 
+        detail::prepare_lua_call(obj.lua_state());
         obj.pushvalue();
         lua_pushstring(obj.lua_state(), name);
         lua_gettable(obj.lua_state(), -2);

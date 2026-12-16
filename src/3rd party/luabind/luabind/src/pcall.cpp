@@ -28,6 +28,8 @@ namespace luabind { namespace detail
 {
 	namespace
 	{
+		void (*g_pcall_gate)(lua_State* L) = nullptr;
+		void (*g_caught_exception)(const char* where) = nullptr;
 		pcall_profile_begin_callback g_profile_begin = nullptr;
 		pcall_profile_end_callback g_profile_end = nullptr;
 		lua_to_cpp_profile_begin_callback g_lua_to_cpp_profile_begin = nullptr;
@@ -59,6 +61,34 @@ namespace luabind { namespace detail
 	}
 
 	thread_local unsigned int g_lua_to_cpp_profile_scope_depth = 0;
+	const lua_call_observer* g_lua_call_observer = nullptr;
+
+	void set_lua_call_observer(const lua_call_observer* observer)
+	{
+		g_lua_call_observer = observer;
+	}
+
+	void set_pcall_gate(void (*gate)(lua_State* L))
+	{
+		g_pcall_gate = gate;
+	}
+
+	void prepare_lua_call(lua_State* L)
+	{
+		if (L && g_pcall_gate)
+			g_pcall_gate(L);
+	}
+
+	void set_caught_exception_callback(void (*callback)(const char* where))
+	{
+		g_caught_exception = callback;
+	}
+
+	void report_caught_exception(const char* where)
+	{
+		if (g_caught_exception)
+			g_caught_exception(where);
+	}
 
 	void set_pcall_profile_callbacks(
 		pcall_profile_begin_callback begin_callback,
@@ -99,6 +129,18 @@ namespace luabind { namespace detail
 			g_lua_to_cpp_profile_end(context);
 	}
 
+	thread_local int t_lua_calls = 0;
+	struct lua_call_scope
+	{
+		lua_call_scope() { ++t_lua_calls; }
+		~lua_call_scope() { --t_lua_calls; }
+	};
+
+	bool lua_running_on_this_thread()
+	{
+		return t_lua_calls > 0;
+	}
+
 	int pcall(lua_State *L, int nargs, int nresults)
 	{
 		void* profile_context = nullptr;
@@ -119,7 +161,12 @@ namespace luabind { namespace detail
 			lua_insert(L, base);  // push pcall_callback under chunk and args
 			en = base;
   		}
-		int result = lua_pcall(L, nargs, nresults, en);
+		int result;
+		{
+			const lua_call_scope scope;
+			const observed_lua_call observed(L);
+			result = lua_pcall(L, nargs, nresults, en);
+		}
 		if ( en )
 			lua_remove(L, en);  // remove pcall_callback
 		if (profile_end)
@@ -137,12 +184,15 @@ namespace luabind { namespace detail
 			profile_end = g_profile_end;
 		}
 
-		const int result = lua_resume(L, nargs);
+		int result;
+		{
+			const lua_call_scope scope;
+			const observed_lua_call observed(L);
+			result = lua_resume(L, nargs);
+		}
 		if (profile_end)
 			profile_end(profile_context, result);
 		return result;
 	}
 
 }}
-luabind::memory_allocation_function_pointer		luabind::allocator = 0;
-luabind::memory_allocation_function_parameter	luabind::allocator_parameter = 0;

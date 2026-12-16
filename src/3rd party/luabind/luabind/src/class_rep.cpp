@@ -476,7 +476,7 @@ int luabind::detail::class_rep::constructor_dispatcher(lua_State* L)
 	bool ambiguous = false;
 	int match_index = -1;
 	int min_match = std::numeric_limits<int>::max();
-	[[maybe_unused]]bool found = false;
+	bool found;
 
 #ifdef LUABIND_NO_ERROR_CHECKING
 
@@ -592,6 +592,7 @@ int luabind::detail::class_rep::constructor_dispatcher(lua_State* L)
 		{
 			string_class msg = crep->name();
 			msg += "() threw an exception";
+			report_caught_exception(msg.c_str());
 			lua_pushstring(L, msg.c_str());
 		}
 	}
@@ -641,7 +642,7 @@ int luabind::detail::class_rep::function_dispatcher(lua_State* L)
 	bool ambiguous = false;
 	int match_index = -1;
 	int min_match = std::numeric_limits<int>::max();
-	[[maybe_unused]]bool found;
+	bool found;
 
 #ifdef LUABIND_NO_ERROR_CHECKING
 	if (rep->overloads().size() == 1)
@@ -726,7 +727,7 @@ int luabind::detail::class_rep::function_dispatcher(lua_State* L)
 
 #endif
 
-	// a call that matched no overload raises an error instead of indexing before the overload table
+	// Do not index before the overload table in release builds on a failed match.
 	if (match_index < 0)
 	{
 		{
@@ -735,85 +736,56 @@ int luabind::detail::class_rep::function_dispatcher(lua_State* L)
 			msg += "'";
 			lua_pushstring(L, msg.c_str());
 		}
-
 		lua_error(L);
 	}
 
-#ifndef LUABIND_NO_EXCEPTIONS
+	const overload_rep& overload = rep->overloads()[match_index];
+	if (force_static_call && !overload.has_static())
+	{
+		lua_pushstring(L, "pure virtual function called");
+		return lua_error(L);
+	}
 
 	try
 	{
-
-#else
-        bool success = true;
-        try
-        {
-
-            const overload_rep& o = rep->overloads()[match_index];
-
-            if (force_static_call && !o.has_static())
-            {
-                lua_pushstring(L, "pure virtual function called");
-            }
-            else
-            {
-                return o.call(L, force_static_call != 0);
-            }
-        }
-        catch (...)
-        {
-            auto cb = get_error_callback_not_crash();
-            if (cb)
-            {
-                cb(L);
-            }
-            success = false;
-        }
-
-        if (!success)
-        {
-            // Execute it any way to not crash in game
-            const overload_rep& o = rep->overloads()[match_index];
-
-            if (force_static_call && !o.has_static())
-            {
-                lua_pushstring(L, "pure virtual function called");
-            }
-            else
-            {
-                return o.call(L, force_static_call != 0);
-            }
-        }
-        
-#endif
-#ifndef LUABIND_NO_EXCEPTIONS
-
+		return overload.call(L, force_static_call != 0);
 	}
-    catch(const error&)
-    {
-    }
-    catch(const std::exception& e)
+#ifndef LUABIND_NO_EXCEPTIONS
+	catch (const error&)
+	{
+	}
+#endif
+	catch (const std::exception& e)
 	{
 		lua_pushstring(L, e.what());
 	}
-	catch (const char* s)
+	catch (const char* message)
 	{
-		lua_pushstring(L, s);
+		lua_pushstring(L, message);
 	}
-	catch(...)
+	catch (...)
 	{
+#ifdef LUABIND_NO_EXCEPTIONS
+		report_caught_exception("luabind object call");
+		if (auto callback = get_error_callback_not_crash())
+			callback(L);
+		// LuaJIT still needs to unwind the original Lua error or native fault.
+		throw;
+#else
 		string_class msg = rep->crep->name();
 		msg += ":";
 		msg += rep->name;
 		msg += "() threw an exception";
+		report_caught_exception(msg.c_str());
 		lua_pushstring(L, msg.c_str());
+#endif
 	}
 
+#ifdef LUABIND_NO_EXCEPTIONS
+	if (auto callback = get_error_callback_not_crash())
+		callback(L);
 #endif
-
-	// we can only reach this line if an error occured
-	lua_error(L);
-	return 0; // will never be reached
+	return lua_error(L);
 }
 
 void luabind::detail::class_rep::add_base_class(const luabind::detail::class_rep::base_info& binfo, lua_State* lookup_state)
@@ -955,7 +927,7 @@ int luabind::detail::class_rep::super_callback(lua_State* L)
 		bool ambiguous = false;
 		int match_index = -1;
 		int min_match = std::numeric_limits<int>::max();
-		[[maybe_unused]]bool found;
+		bool found;
 			
 #ifdef LUABIND_NO_ERROR_CHECKING
 
@@ -1091,6 +1063,7 @@ int luabind::detail::class_rep::super_callback(lua_State* L)
 		{
 			string_class msg = base->m_name;
 			msg += "() threw an exception";
+			report_caught_exception(msg.c_str());
 			lua_pushstring(L, msg.c_str());
 		}
 		// can only be reached if an exception was thrown
@@ -1349,8 +1322,9 @@ int luabind::detail::class_rep::lua_class_settable(lua_State* L)
 	if (j == crep->m_setters.end()
 		|| std::strlen(key) != lua_strlen(L, 2))
 	{
-#ifndef LUABIND_NO_ERROR_CHECKING
 		map_class<const char*, class_rep::callback, ltstr>::iterator k = crep->m_getters.find(key);
+
+#ifndef LUABIND_NO_ERROR_CHECKING
 
 		if (k != crep->m_getters.end())
 		{
@@ -1364,6 +1338,7 @@ int luabind::detail::class_rep::lua_class_settable(lua_State* L)
 			}
 			lua_error(L);
 		}
+
 #endif
 
 		detail::lua_reference const& tbl = obj->get_lua_table();
@@ -1504,14 +1479,6 @@ int luabind::detail::class_rep::static_class_gettable(lua_State* L)
 		msg += "' in class '";
 		msg += crep->name();
 		msg += "'";
-
-		// log the callstack
-		luabind::object debug_space = luabind::get_globals(L)["debug"];
-		luabind::object traceback = debug_space["traceback"];
-		string_class tracebackstr = luabind::call_function<string_class>(traceback);
-		msg += "\n traceback: \n";
-		msg += tracebackstr;
-
 		lua_pushstring(L, msg.c_str());
 	}
 	lua_error(L);
