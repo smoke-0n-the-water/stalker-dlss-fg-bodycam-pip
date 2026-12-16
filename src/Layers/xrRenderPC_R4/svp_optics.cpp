@@ -610,7 +610,8 @@ void CRenderTarget::phase_scope_glass_edge()
 		scope_reference_composited_frame != Device.dwFrame || ps_r__svp_lens_edge_width <= 0.f)
 		return;
 	svp_stats::section_begin(svp_stats::SEC_GLASS_COMPOSE);
-	if (reticle_glow_frame == Device.dwFrame)
+	// The glow targets are render-sized: the display-size Post-Upscale Lens pass draws the edge alone.
+	if (reticle_glow_frame == Device.dwFrame && !upscaler_post)
 		u_setrt(rt_Generic_0, rt_reticle_emission, rt_reticle_glow_source, nullptr);
 	else
 		u_setrt(rt_Generic_0, nullptr, nullptr, nullptr);
@@ -1123,7 +1124,8 @@ void CRenderTarget::draw_pip_lens(const ref_shader& scope_image_shader, bool ref
 		D3D_VIEWPORT saved[1];
 		UINT savedCount = 1;
 		HW.pContext->RSGetViewports(&savedCount, saved);
-		if (svp && ps_r__svp_fg_reticle_mask && s_svp_fg_reticle_mask && M->fg_mask_begin())
+		// once per frame, before the upscale; the Post-Upscale Lens pass (upscaler_post) leaves it
+		if (svp && !M->upscaler_post && ps_r__svp_fg_reticle_mask && s_svp_fg_reticle_mask && M->fg_mask_begin())
 		{
 			u_setrt(M->rt_fg_mask, nullptr, nullptr, nullptr);
 			set_viewport_size(HW.pContext, float(M->rt_fg_mask->dwWidth), float(M->rt_fg_mask->dwHeight));

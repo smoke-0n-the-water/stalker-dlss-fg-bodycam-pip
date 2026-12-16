@@ -3,6 +3,7 @@
 #include "Dlss/FrameGeneration.h"
 #endif
 #include "r4_rendertarget.h"
+#include "svp_optics.h"
 #include "../../xrEngine/CustomHUD.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
@@ -348,6 +349,126 @@ void CRenderTarget::phase_dlss_scope(float jitterX, float jitterY)
 	RCache.InvalidateTextures();
 }
 
+// Post-Upscale Lens (docs/adr/0002): a True PiP lens is drawn again at display size over the
+// reconstructed frame, so the upscaler never rebuilds the magnified image from the render-size scene.
+// Decided at the main combine's tail, where the lens maps are kept for it.
+bool CRenderTarget::PipLensAfterUpscale() const
+{
+	if (!ps_r__svp_lens_after_upscale || !m_is_main_target || !dlss::Active() || dlss_post_swapped ||
+		!s_dlss_display_copy._get() || RImplementation.o.dx10_msaa)
+		return false;
+	if (!Device.true_pip_on || !Device.m_SecondViewport.IsSVPActive() || !RImplementation.TargetSVP ||
+		RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
+		return false;
+	// Night vision, thermal and electronic sights process the lens together with the scene before the
+	// upscale; they keep the old order.
+	return ps_r2_nightvision <= 0 && ps_r2_heatvision <= 0 && !svp_electronic_image_active();
+}
+
+// The late lens slot of phase_combine (phase_3DSSReticle, the forward physical glass) and, with
+// deferred glass, its display-size image pass, run again over the reconstructed frame. The scene
+// targets those passes use trade storage with display-size stand-ins for the duration, so the passes
+// and their shaders stay unchanged; depth is the scene depth reprojected to display size. The
+// render-size reticle glow targets were filled before the upscale and are composited here, once.
+void CRenderTarget::phase_dlss_pip_lens(float jitterX, float jitterY, bool draw)
+{
+	auto& G = RImplementation.GMBase.RGraph;
+	if (dlss_pip_frame != Device.dwFrame)
+		return;
+	dlss_pip_frame = u32(-1);
+	if (draw && !G.mapScopeHUDSorted.empty())
+	{
+		const u32 w = Device.dwWidth, h = Device.dwHeight;
+		if (!rt_dlss_scope_color)
+		{
+			rt_dlss_scope_color.create("$user$dlss_scope_color", w, h, D3DFMT_A16B16G16R16F);
+			rt_dlss_scope_heat.create("$user$dlss_scope_heat", w, h, D3DFMT_A8R8G8B8);
+		}
+		dlss_display_position(jitterX, jitterY);
+		if (!rt_dlss_lens_temp)
+			rt_dlss_lens_temp.create("$user$dlss_lens_temp", w, h, rt_dlss_post_source->fmt);
+		if (!rt_dlss_lens_generic2)
+			rt_dlss_lens_generic2.create("$user$dlss_lens_generic2", w, h, rt_dlss_display_position->fmt);
+		if (!reported_pip_lens)
+		{
+			Msg("[Upscaler] PiP scope lens drawn after reconstruction: native=%ux%u, scene=%ux%u, %s glass",
+				w, h, dlss::RenderWidth(), dlss::RenderHeight(), scope_glass_deferred_current() ? "deferred" : "forward");
+			reported_pip_lens = true;
+		}
+
+		// Heat at display pixels, as phase_dlss_scope makes it.
+		const float fw = float(w), fh = float(h);
+		u32 offset;
+		FVF::TL* quad = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, offset);
+		quad[0].set(0, fh, EPS_S, 1, 0xffffffff, 0, 1);
+		quad[1].set(0, 0, EPS_S, 1, 0xffffffff, 0, 0);
+		quad[2].set(fw, fh, EPS_S, 1, 0xffffffff, 1, 1);
+		quad[3].set(fw, 0, EPS_S, 1, 0xffffffff, 1, 0);
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		u_setrt(rt_dlss_scope_heat, nullptr, nullptr, nullptr);
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_Stencil(FALSE);
+		RCache.set_ColorWriteEnable();
+		RCache.set_Geometry(g_combine);
+		RCache.set_Element(s_dlss_display_copy->E[1]);
+		RCache.set_c("dlss_display_copy_params", float(dlss::RenderWidth()) / fw,
+			float(dlss::RenderHeight()) / fh, jitterX, jitterY);
+		RCache.Render(D3DPT_TRIANGLELIST, offset, 0, 4, 0, 2);
+
+		// The lens passes read the frame without the lens (overlays, glass) and a position copy.
+		HW.pContext->CopyResource(rt_dlss_lens_temp->pSurface, rt_dlss_post_source->pSurface);
+		HW.pContext->CopyResource(rt_dlss_lens_generic2->pSurface, rt_dlss_display_position->pSurface);
+
+		phase_dlss_native_depth(jitterX, jitterY, true);
+		// Reticles mark stencil 254 and cutouts test it.
+		HW.pContext->ClearDepthStencilView(HW.pBaseZB, D3D_CLEAR_STENCIL, 1.f, 0);
+
+		ref_rt* scene[] = {&rt_Generic_0, &rt_Position, &rt_Generic_2, &rt_Generic_temp, &rt_Heat};
+		ref_rt* display[] = {&rt_dlss_post_source, &rt_dlss_display_position, &rt_dlss_lens_generic2,
+			&rt_dlss_lens_temp, &rt_dlss_scope_heat};
+		const auto swap = [&]
+		{
+			for (u32 i = 0; i < 5; ++i)
+				(*scene[i])->swap_storage(**display[i]);
+			RCache.InvalidateTextures();
+			RemapTextures();
+		};
+		swap();
+		upscaler_post = true;
+		set_viewport_size(HW.pContext, fw, fh);
+
+		if (scope_glass_deferred_current())
+			phase_scope_glass_image(); // the optical image over the glass, by the exit pupil's share
+		phase_3DSSReticle();
+		if (scope_glass_forward_layer_allowed() && prepare_scope_physical_glass())
+		{
+			u_setrt(rt_Generic_0, nullptr, rt_Position, baseZB);
+			RCache.set_CullMode(CULL_CCW);
+			RCache.set_Stencil(FALSE);
+			RCache.set_ColorWriteEnable();
+			RImplementation.GMBase.r_dsgraph_render_physical_glass(ScopeGlassPass::forward);
+		}
+		// reticle_glow_compose left the glow for this frame's display-size lens
+		if (reticle_glow_frame == Device.dwFrame && reticle_glow_composed_frame != Device.dwFrame)
+		{
+			reticle_glow_composite(rt_Generic_0, false);
+			reticle_glow_composed_frame = Device.dwFrame;
+		}
+
+		upscaler_post = false;
+		swap();
+		set_viewport_size(HW.pContext, fw, fh);
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_Stencil(FALSE);
+		RCache.set_ColorWriteEnable();
+	}
+	G.mapScopeHUDSorted.clear();
+	G.mapScopeHUDObjective.clear();
+	G.mapPhysicalScopeGlass.clear();
+	G.mapReflexHUDSorted.clear();
+	G.mapScopeHUDOverlay.clear();
+}
+
 // Scene positions resampled to display pixels, for passes after reconstruction
 // that Load them by pixel coordinate.
 void CRenderTarget::dlss_display_position(float jitterX, float jitterY)
@@ -668,7 +789,9 @@ void CRenderTarget::phase_dlss_postprocess()
 	// (shared "Bodycam DLSS Scope Fix"; main-target guard added because this tree's
 	// dlss::Configured() does not check the target itself)
 	// Never with the post chain after reconstruction: phase_combine keeps scope frames on the old order.
-	const bool resolveScope = !postAfterUpscale && dlss::Configured() && this == RImplementation.TargetMain &&
+	// The Post-Upscale Lens keeps the lens maps past the combine; it replaces this resolve.
+	const bool resolveScope = !postAfterUpscale && dlss_pip_frame != Device.dwFrame && dlss::Configured() &&
+		this == RImplementation.TargetMain &&
 		rt_dlss_scope_mask && s_dlss_scope_resolve && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive() &&
 		!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty();
 	if (resolveScope)
@@ -755,6 +878,12 @@ void CRenderTarget::phase_dlss_postprocess()
 			sceneJitter.y / dlss::RenderHeight(), 0.f, 0.f);
 		RCache.Render(D3DPT_TRIANGLELIST, offset, 0, 4, 0, 2);
 	}
+
+	// True PiP lenses at display size over the reconstruction (Post-Upscale Lens). Before the beams
+	// and reflex reticles, which were drawn over the lens before as well; the lens shows the scope's
+	// own view, so it does not magnify them. Only after a successful evaluation: otherwise the frame
+	// is the spatially scaled scene, which already holds the lens.
+	phase_dlss_pip_lens(sceneJitter.x, sceneJitter.y, dlssOutput);
 
 	// Without the post chain after reconstruction, laser beams go over its result.
 	// Before the scope lenses, which magnify them with the rest of the frame.

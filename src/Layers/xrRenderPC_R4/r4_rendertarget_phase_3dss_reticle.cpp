@@ -364,6 +364,10 @@ void CRenderTarget::reticle_glow_compose()
 	tube_illumination_composite(RImplementation.o.dx10_msaa ? rt_Generic : rt_Color, false);
 	if (this != RImplementation.TargetMain || reticle_glow_frame != Device.dwFrame || reticle_glow_composed_frame == Device.dwFrame)
 		return;
+	// The Post-Upscale Lens draws over the lens after reconstruction and composites the glow there
+	// (phase_dlss_pip_lens); here it would be covered.
+	if (dlss_pip_frame == Device.dwFrame)
+		return;
 	reticle_glow_composite(RImplementation.o.dx10_msaa ? rt_Generic : rt_Color, false);
 }
 
@@ -385,17 +389,20 @@ void CRenderTarget::reticle_glow_composite(const ref_rt& target, bool night_visi
 {
 	// A bitmap or an unloaded atlas must not inherit the previous sight's controls.
 	const auto params = reticle_glow_settings.Get(Device.dwFrame);
-	const float w = float(RenderScreenWidth()), h = float(RenderScreenHeight()); // scene size: the frame target is the pre-upscale image
+	// w, h: the frame the glow targets cover, scene size (render size under DLSS). The quad is in the
+	// pixels screen_res maps: the same before the upscale, the display after it (phase_dlss_pip_lens).
+	const float w = float(dlss::RenderWidth()), h = float(dlss::RenderHeight());
+	const float qw = float(RenderScreenWidth()), qh = float(RenderScreenHeight());
 	u32 offset = 0;
 	FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, offset);
 	const u32 C = color_rgba(0, 0, 0, 255);
-	pv->set(0, h, EPS_S, 1.f, C, 0.f, 1.f);
+	pv->set(0, qh, EPS_S, 1.f, C, 0.f, 1.f);
 	pv++;
 	pv->set(0, 0, EPS_S, 1.f, C, 0.f, 0.f);
 	pv++;
-	pv->set(w, h, EPS_S, 1.f, C, 1.f, 1.f);
+	pv->set(qw, qh, EPS_S, 1.f, C, 1.f, 1.f);
 	pv++;
-	pv->set(w, 0, EPS_S, 1.f, C, 1.f, 0.f);
+	pv->set(qw, 0, EPS_S, 1.f, C, 1.f, 0.f);
 	pv++;
 	RCache.Vertex.Unlock(4, g_combine->vb_stride);
 
@@ -499,7 +506,7 @@ void CRenderTarget::reticle_glow_composite(const ref_rt& target, bool night_visi
 		blur(s_reticle_fibre, s_reticle_fibre_final, rt_reticle_fibre_full, rt_reticle_fibre_half, rt_reticle_fibre_quarter, fibre_px);
 	}
 
-	set_viewport_size(HW.pContext, w, h);
+	set_viewport_size(HW.pContext, float(target->dwWidth), float(target->dwHeight));
 	u_setrt(target, nullptr, nullptr, HW.pBaseZB);
 	RCache.set_Element(s_reticle_glow_final->E[1]);
 	RCache.set_c("reticle_source_glow", params.illum_strength, params.fibre_strength, size.x * fibre_px, 0.f);

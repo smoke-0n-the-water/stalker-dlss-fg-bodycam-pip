@@ -1024,13 +1024,20 @@ void CRenderTarget::phase_combine()
 		dlss_post_scope_seen = !lensGraph.mapScopeHUDSorted.empty() || !lensGraph.mapScopeHUDObjective.empty()
 			|| !lensGraph.mapPhysicalScopeGlass.empty() || !lensGraph.mapReflexHUDSorted.empty()
 			|| !lensGraph.mapScopeHUDOverlay.empty();
-		// lenses left for phase_dlss_scope survive until it draws them
-		if (dlss_scope_frame != Device.dwFrame)
-			RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
-		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
-		RImplementation.GMBase.RGraph.mapPhysicalScopeGlass.clear();
-		RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
-		RImplementation.GMBase.RGraph.mapScopeHUDOverlay.clear();
+		// Post-Upscale Lens: the lens maps survive until phase_dlss_pip_lens draws the lens again
+		// at display size and clears them.
+		if (PipLensAfterUpscale())
+			dlss_pip_frame = Device.dwFrame;
+		else
+		{
+			// lenses left for phase_dlss_scope survive until it draws them
+			if (dlss_scope_frame != Device.dwFrame)
+				RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
+			RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
+			RImplementation.GMBase.RGraph.mapPhysicalScopeGlass.clear();
+			RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
+			RImplementation.GMBase.RGraph.mapScopeHUDOverlay.clear();
+		}
 	}
 
 	if (ssfx_PrevPos_Requiered && !postAfterUpscale)
