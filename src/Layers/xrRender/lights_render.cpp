@@ -399,7 +399,11 @@ void CRender::render_lights(light_Package& LP)
                             else if(ps_pfx_volumetric_mode!=1)++v.skipped[unsigned(Skip::OtherMode)];
                         }
 #endif
-						if (L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
+						// r__svp_skip_volumetric: the scope combine never composites them (phase_combine)
+						const bool svp_skips_volumetric =
+							Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && ps_r__svp_skip_volumetric;
+						if (L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS) &&
+							!svp_skips_volumetric)
 						{
 #ifdef USE_DX11
 						float w = float(RenderScreenWidth());

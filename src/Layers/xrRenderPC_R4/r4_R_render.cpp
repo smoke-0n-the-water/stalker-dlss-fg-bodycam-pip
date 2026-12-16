@@ -688,7 +688,8 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
 		TargetSVP->SetActive();
 		svp_stats::section_begin(svp_stats::SEC_D_VOLBLUR);
-		if (RImplementation.o.ssfx_volumetric && RImplementation.o.advancedpp)
+		// r__svp_skip_volumetric: nothing was accumulated and the scope combine does not composite them
+		if (RImplementation.o.ssfx_volumetric && RImplementation.o.advancedpp && !ps_r__svp_skip_volumetric)
 			Target->phase_ssfx_volumetric_blur();
 		svp_stats::section_end(svp_stats::SEC_D_VOLBLUR);
 		phase = PHASE_NORMAL;

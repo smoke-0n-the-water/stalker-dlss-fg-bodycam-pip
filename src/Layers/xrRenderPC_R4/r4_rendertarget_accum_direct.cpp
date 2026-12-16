@@ -1216,6 +1216,8 @@ void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, con
 	//	if (sub_phase!=SE_SUN_FAR) return;
 
 	if ((sub_phase != SE_SUN_NEAR) && (sub_phase != SE_SUN_FAR)) return;
+	// r__svp_skip_volumetric: the scope combine never composites them (phase_combine), so do not draw them
+	if (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && ps_r__svp_skip_volumetric) return;
 
 	// the scope replay reruns this pass so only the main pass feeds the row
 	const bool tm_vol = !Device.m_SecondViewport.m_render_pass_is_svp;
