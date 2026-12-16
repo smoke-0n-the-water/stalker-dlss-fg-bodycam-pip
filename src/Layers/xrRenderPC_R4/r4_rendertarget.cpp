@@ -1800,7 +1800,9 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		}
 		// Main target only: the SVP/scope target is never reconstructed by the
 		// main upscaler pass and keeps its render-size chain.
-		if (isMain && !ps_r_upscaler_post_after)
+		// The Post-Upscale Lens (r__svp_lens_after_upscale) needs the post chain after reconstruction
+		// on every frame, whatever r_upscaler_post_after says.
+		if (isMain && !ps_r_upscaler_post_after && !ps_r__svp_lens_after_upscale)
 		{
 			Msg("[Upscaler] r_upscaler_post_after is off: post-processing, volumetric lights and particles stay before reconstruction");
 			// Screen-space sunshafts are drawn here before reconstruction from jittered depth: thin

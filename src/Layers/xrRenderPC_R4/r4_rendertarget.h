@@ -124,8 +124,8 @@ public:
 	xr_vector<std::pair<ref_texture, ref_rt>> RenderTargetRemaps;
 	// UPSCALER: targets the scene and the post stage both use, with display-size twins that trade resources at the upscale
 	xr_vector<std::pair<ref_rt, ref_rt>> upscaler_twins;
-	// True only inside phase_dlss_pip_lens: the lens passes then draw at display size over the upscaled
-	// frame, and leave the render-size reticle glow targets (filled before the upscale) alone.
+	// True only inside phase_lens_after_upscale: the lens slot then draws at display size after
+	// reconstruction (enables the display-size glass image pass, phase_scope_glass_image).
 	bool upscaler_post = false;
 
 	// MRT-path
@@ -557,11 +557,10 @@ public:
 	bool dlss_post_scope_seen = false;
 	// Frame whose stock 3DSS lenses were left for phase_dlss_scope (r_upscaler_scope_after)
 	u32 dlss_scope_frame = u32(-1);
-	// Post-Upscale Lens (r__svp_lens_after_upscale): frame whose PiP lens maps were kept past the
-	// combine so phase_dlss_pip_lens draws the lens again at display size over the upscaled frame.
-	u32 dlss_pip_frame = u32(-1);
-	ref_rt rt_dlss_lens_temp; // display-size stand-in for rt_Generic_temp during that pass
-	ref_rt rt_dlss_lens_generic2; // display-size stand-in for rt_Generic_2 during that pass
+	// Post-Upscale Lens (r__svp_lens_after_upscale): display-size stand-ins the lens slot trades
+	// storage with while it runs after reconstruction (phase_lens_after_upscale).
+	ref_rt rt_dlss_lens_temp, rt_dlss_lens_generic2, rt_dlss_lens_heat; // rt_Generic_temp, rt_Generic_2, rt_Heat
+	ref_rt rt_dlss_lens_ocular, rt_dlss_lens_capture_tc; // the Reference image's scene-extent intermediates
 	bool reported_pip_lens = false;
 	mutable u32 dlss_post_frame = u32(-1);
 	mutable bool dlss_post_frame_after = false;
@@ -777,8 +776,8 @@ public:
 	bool ScopeAfterUpscale() const;
 	void phase_dlss_native_depth(float jitterX, float jitterY, bool lens = false);
 	void phase_dlss_scope(float jitterX, float jitterY);
-	bool PipLensAfterUpscale() const;
-	void phase_dlss_pip_lens(float jitterX, float jitterY, bool draw); // draw: the upscaler produced the frame
+	void phase_lens_after_upscale();
+	void reticle_glow_size(u32& w, u32& h) const;
 	void dlss_display_position(float jitterX, float jitterY);
 	void phase_lut();
 	void phase_smaa();

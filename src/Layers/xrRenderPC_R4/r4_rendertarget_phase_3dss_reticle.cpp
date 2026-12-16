@@ -99,9 +99,7 @@ void CRenderTarget::reticle_glow_create()
 	static CBlender_reticle_glow fibre_lobes(false, true), fibre_final(true, true);
 	s_reticle_fibre.create(&fibre_lobes, "reticle_fibre");
 	s_reticle_fibre_final.create(&fibre_final, "reticle_fibre_final");
-	// one texel per 16 px tile (reticle_glow_tile.ps)
-	rt_reticle_glow_mask[0].create("$user$reticle_glow_mask", (dlss::RenderWidth() + 15) / 16, (dlss::RenderHeight() + 15) / 16, D3DFMT_A8R8G8B8);
-	rt_reticle_glow_mask[1].create("$user$reticle_glow_mask_tmp", (dlss::RenderWidth() + 15) / 16, (dlss::RenderHeight() + 15) / 16, D3DFMT_A8R8G8B8);
+	// the reach mask targets are made with the glow targets (reticle_glow_targets), at their size
 	static CBlender_reticle_glow_mask mask;
 	s_reticle_glow_mask.create(&mask, "reticle_glow_mask");
 	rt_tube_source.create("$user$tube_source", 1, 1, D3DFMT_A16B16G16R16F);
@@ -109,50 +107,86 @@ void CRenderTarget::reticle_glow_create()
 	s_tube_illumination.create(&tube_illumination_blender(), "tube_illumination");
 }
 
+// The frame the lenses draw their reticle light into, and so the glow targets' size: the scene (render size
+// under DLSS), or the display with the Post-Upscale Lens, whose lens slot runs after reconstruction.
+void CRenderTarget::reticle_glow_size(u32& w, u32& h) const
+{
+	if (ps_r__svp_lens_after_upscale && !dlss_post_twins.empty())
+	{
+		w = Width;
+		h = Height;
+	}
+	else
+	{
+		w = dlss::RenderWidth();
+		h = dlss::RenderHeight();
+	}
+}
+
+namespace
+{
+// create() returns a registered target by name whatever its size: a target of another size goes first
+void reticle_glow_target(ref_rt& rt, LPCSTR name, u32 w, u32 h, D3DFORMAT fmt)
+{
+	if (rt && (rt->dwWidth != w || rt->dwHeight != h))
+		rt.destroy();
+	if (!rt)
+		rt.create(name, w, h, fmt);
+}
+}
+
 // Five full-size RGBA16F targets: allocated on the first frame a reticle glows, then retained until the render target
-// is destroyed. The shaders above bind them by name, so they pick them up once they exist.
+// is destroyed or the lens frame changes size (reticle_glow_size). The shaders above bind them by name, so they pick
+// them up once they exist.
 void CRenderTarget::reticle_glow_targets()
 {
-	if (rt_reticle_glow_full)
+	u32 w, h;
+	reticle_glow_size(w, h);
+	if (rt_reticle_glow_full && rt_reticle_glow_full->dwWidth == w && rt_reticle_glow_full->dwHeight == h)
 		return;
 	CTimer allocation;
 	allocation.Start();
-	rt_reticle_emission.create("$user$reticle_emission", dlss::RenderWidth(), dlss::RenderHeight(), D3DFMT_A16B16G16R16F);
-	rt_reticle_glow_source.create("$user$reticle_glow_source", dlss::RenderWidth(), dlss::RenderHeight(), D3DFMT_A16B16G16R16F);
-	rt_reticle_image_emission.create("$user$reticle_image_emission", dlss::RenderWidth(), dlss::RenderHeight(), D3DFMT_A16B16G16R16F);
-	rt_reticle_image_glow.create("$user$reticle_image_glow", dlss::RenderWidth(), dlss::RenderHeight(), D3DFMT_A16B16G16R16F);
-	const u32 hw = _max(dlss::RenderWidth() / 2, 1u);
-	const u32 hh = _max(dlss::RenderHeight() / 2, 1u);
-	rt_reticle_glow_full.create("$user$reticle_glow_full", dlss::RenderWidth(), dlss::RenderHeight(), D3DFMT_A16B16G16R16F);
-	rt_reticle_glow_half[0].create("$user$reticle_glow_half0", hw, hh, D3DFMT_A16B16G16R16F);
-	rt_reticle_glow_half[1].create("$user$reticle_glow_half1", hw, hh, D3DFMT_A16B16G16R16F);
-	rt_reticle_glow_quarter[0].create("$user$reticle_glow_quarter0", _max(hw / 2, 1u), _max(hh / 2, 1u), D3DFMT_A16B16G16R16F);
-	rt_reticle_glow_quarter[1].create("$user$reticle_glow_quarter1", _max(hw / 2, 1u), _max(hh / 2, 1u), D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_emission, "$user$reticle_emission", w, h, D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_glow_source, "$user$reticle_glow_source", w, h, D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_image_emission, "$user$reticle_image_emission", w, h, D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_image_glow, "$user$reticle_image_glow", w, h, D3DFMT_A16B16G16R16F);
+	const u32 hw = _max(w / 2, 1u);
+	const u32 hh = _max(h / 2, 1u);
+	reticle_glow_target(rt_reticle_glow_full, "$user$reticle_glow_full", w, h, D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_glow_half[0], "$user$reticle_glow_half0", hw, hh, D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_glow_half[1], "$user$reticle_glow_half1", hw, hh, D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_glow_quarter[0], "$user$reticle_glow_quarter0", _max(hw / 2, 1u), _max(hh / 2, 1u), D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_glow_quarter[1], "$user$reticle_glow_quarter1", _max(hw / 2, 1u), _max(hh / 2, 1u), D3DFMT_A16B16G16R16F);
+	// one texel per 16 px tile (reticle_glow_tile.ps)
+	reticle_glow_target(rt_reticle_glow_mask[0], "$user$reticle_glow_mask", (w + 15) / 16, (h + 15) / 16, D3DFMT_A8R8G8B8);
+	reticle_glow_target(rt_reticle_glow_mask[1], "$user$reticle_glow_mask_tmp", (w + 15) / 16, (h + 15) / 16, D3DFMT_A8R8G8B8);
 	// the reticles add into these two; reticle_glow_begin clears them only from the next frame
 	const FLOAT clear[4] = { 0.f, 0.f, 0.f, 0.f };
 	HW.pContext->ClearRenderTargetView(rt_reticle_emission->pRT, clear);
 	HW.pContext->ClearRenderTargetView(rt_reticle_glow_source->pRT, clear);
 	if (ps_r__scope_glass_debug)
-		Msg("[RETICLE] glow targets: %u bytes, %.3f ms", 8u * (5u * dlss::RenderWidth() * dlss::RenderHeight() + 2u * hw * hh + 2u * _max(hw / 2, 1u) * _max(hh / 2, 1u)),
+		Msg("[RETICLE] glow targets %ux%u: %u bytes, %.3f ms", w, h, 8u * (5u * w * h + 2u * hw * hh + 2u * _max(hw / 2, 1u) * _max(hh / 2, 1u)),
 			allocation.GetElapsed_sec() * 1000.f);
 }
 
-// Allocate once on first fibre use, then retain until the render target is destroyed.
+// Allocate once on first fibre use, then retain until the render target is destroyed or the glow targets change size.
 void CRenderTarget::reticle_fibre_create()
 {
-	if (rt_reticle_fibre_full)
+	u32 w, h;
+	reticle_glow_size(w, h);
+	if (rt_reticle_fibre_full && rt_reticle_fibre_full->dwWidth == w && rt_reticle_fibre_full->dwHeight == h)
 		return;
 	CTimer allocation;
 	allocation.Start();
-	const u32 hw = _max(dlss::RenderWidth() / 2, 1u);
-	const u32 hh = _max(dlss::RenderHeight() / 2, 1u);
-	rt_reticle_fibre_full.create("$user$reticle_fibre_full", dlss::RenderWidth(), dlss::RenderHeight(), D3DFMT_A16B16G16R16F);
-	rt_reticle_fibre_half[0].create("$user$reticle_fibre_half0", hw, hh, D3DFMT_A16B16G16R16F);
-	rt_reticle_fibre_half[1].create("$user$reticle_fibre_half1", hw, hh, D3DFMT_A16B16G16R16F);
-	rt_reticle_fibre_quarter[0].create("$user$reticle_fibre_quarter0", _max(hw / 2, 1u), _max(hh / 2, 1u), D3DFMT_A16B16G16R16F);
-	rt_reticle_fibre_quarter[1].create("$user$reticle_fibre_quarter1", _max(hw / 2, 1u), _max(hh / 2, 1u), D3DFMT_A16B16G16R16F);
+	const u32 hw = _max(w / 2, 1u);
+	const u32 hh = _max(h / 2, 1u);
+	reticle_glow_target(rt_reticle_fibre_full, "$user$reticle_fibre_full", w, h, D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_fibre_half[0], "$user$reticle_fibre_half0", hw, hh, D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_fibre_half[1], "$user$reticle_fibre_half1", hw, hh, D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_fibre_quarter[0], "$user$reticle_fibre_quarter0", _max(hw / 2, 1u), _max(hh / 2, 1u), D3DFMT_A16B16G16R16F);
+	reticle_glow_target(rt_reticle_fibre_quarter[1], "$user$reticle_fibre_quarter1", _max(hw / 2, 1u), _max(hh / 2, 1u), D3DFMT_A16B16G16R16F);
 	if (ps_r__scope_glass_debug)
-		Msg("[RETICLE] fibre targets: %u bytes, %.3f ms", 8u * (dlss::RenderWidth() * dlss::RenderHeight() + 2u * hw * hh + 2u * _max(hw / 2, 1u) * _max(hh / 2, 1u)),
+		Msg("[RETICLE] fibre targets %ux%u: %u bytes, %.3f ms", w, h, 8u * (w * h + 2u * hw * hh + 2u * _max(hw / 2, 1u) * _max(hh / 2, 1u)),
 			allocation.GetElapsed_sec() * 1000.f);
 }
 
@@ -214,7 +248,9 @@ bool CRenderTarget::reticle_glow_clip(Irect& r) const
 	if (disabled || reticle_glow_full_frame == Device.dwFrame || !Device.true_pip_on || !vp.IsSVPActive() || vp.eyepiece.radius <= EPS)
 		return false;
 	const Fmatrix& MH = Device.mFullTransformHud;
-	const float w = float(dlss::RenderWidth()), h = float(dlss::RenderHeight()); // the glow targets are scene-sized (render size under DLSS)
+	u32 gw, gh;
+	reticle_glow_size(gw, gh); // the glow targets' frame
+	const float w = float(gw), h = float(gh);
 	auto to_px = [&](const Fvector& p, float& sx, float& sy) {
 		const float x = p.x * MH._11 + p.y * MH._21 + p.z * MH._31 + MH._41;
 		const float y = p.x * MH._12 + p.y * MH._22 + p.z * MH._32 + MH._42;
@@ -364,10 +400,6 @@ void CRenderTarget::reticle_glow_compose()
 	tube_illumination_composite(RImplementation.o.dx10_msaa ? rt_Generic : rt_Color, false);
 	if (this != RImplementation.TargetMain || reticle_glow_frame != Device.dwFrame || reticle_glow_composed_frame == Device.dwFrame)
 		return;
-	// The Post-Upscale Lens draws over the lens after reconstruction and composites the glow there
-	// (phase_dlss_pip_lens); here it would be covered.
-	if (dlss_pip_frame == Device.dwFrame)
-		return;
 	reticle_glow_composite(RImplementation.o.dx10_msaa ? rt_Generic : rt_Color, false);
 }
 
@@ -389,9 +421,11 @@ void CRenderTarget::reticle_glow_composite(const ref_rt& target, bool night_visi
 {
 	// A bitmap or an unloaded atlas must not inherit the previous sight's controls.
 	const auto params = reticle_glow_settings.Get(Device.dwFrame);
-	// w, h: the frame the glow targets cover, scene size (render size under DLSS). The quad is in the
-	// pixels screen_res maps: the same before the upscale, the display after it (phase_dlss_pip_lens).
-	const float w = float(dlss::RenderWidth()), h = float(dlss::RenderHeight());
+	// w, h: the frame the glow targets cover (reticle_glow_size). The quad is in the pixels screen_res maps,
+	// the scene before reconstruction and the display after it.
+	u32 gw, gh;
+	reticle_glow_size(gw, gh);
+	const float w = float(gw), h = float(gh);
 	const float qw = float(RenderScreenWidth()), qh = float(RenderScreenHeight());
 	u32 offset = 0;
 	FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, offset);

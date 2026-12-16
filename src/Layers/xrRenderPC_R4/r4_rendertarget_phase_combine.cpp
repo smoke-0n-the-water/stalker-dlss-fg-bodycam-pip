@@ -818,6 +818,11 @@ void CRenderTarget::phase_combine()
 			PIX_EVENT(phase_sunshafts);
 			phase_sunshafts();
 		}
+		// Post-Upscale Lens: the lens slot runs after reconstruction, but frame generation takes the
+		// scene's motion vectors at the reconstruction (dlss_post_upscale), so the scope image's
+		// motion over the lens goes in first, as the late lens pass wrote it in the old order.
+		if (this == RImplementation.TargetMain && ps_r__svp_lens_after_upscale)
+			phase_svp_lens_motion();
 		dlss_post_upscale();
 		dlss_post_effects(dlss_post_jitter.x, dlss_post_jitter.y);
 		// Beams and the volumetric sun change on their own but carry the motion
@@ -880,18 +885,30 @@ void CRenderTarget::phase_combine()
 
 	// pip composite the lens once on the MAIN view only, whenever a 3DSS scope is aimed under true_pip
 	// (magnified or a 1x reflex/eyepiece was captured), true_pip off keeps the stock scope_3D_fake_enabled gate
-	// (skipped on the one frame a lens appears while the post chain already runs after reconstruction)
-	if (this == RImplementation.TargetMain && !postAfterUpscale
+	// (without the Post-Upscale Lens, skipped on the one frame a lens appears while the post chain
+	// already runs after reconstruction)
+	const bool lensSlot = this == RImplementation.TargetMain
 		&& (scope_3D_fake_enabled
 			|| (Device.true_pip_on
 				&& (Device.m_SecondViewport.IsSVPActive()
 					|| !RImplementation.GMBase.RGraph.mapReflexHUDSorted.empty()
 					|| !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty()
-					|| !RImplementation.GMBase.RGraph.mapScopeHUDOverlay.empty()))))
+					|| !RImplementation.GMBase.RGraph.mapScopeHUDOverlay.empty())));
+	if (lensSlot && !postAfterUpscale)
 	{
 		svp_stats::cpu_begin(svp_stats::CPU_LENS);
 		svp_stats::section_begin(svp_stats::SEC_D_RETICLE);
 		phase_3DSSReticle(); // PiP reticle/depth overlays and legacy 3DSS
+		svp_stats::section_end(svp_stats::SEC_D_RETICLE);
+		svp_stats::cpu_end(svp_stats::CPU_LENS);
+	}
+	// Post-Upscale Lens: the same slot at display size, after reconstruction and before the
+	// post-processing below, which then grades the lens with the rest of the frame.
+	else if (lensSlot && ps_r__svp_lens_after_upscale)
+	{
+		svp_stats::cpu_begin(svp_stats::CPU_LENS);
+		svp_stats::section_begin(svp_stats::SEC_D_RETICLE);
+		phase_lens_after_upscale();
 		svp_stats::section_end(svp_stats::SEC_D_RETICLE);
 		svp_stats::cpu_end(svp_stats::CPU_LENS);
 	}
@@ -1024,20 +1041,13 @@ void CRenderTarget::phase_combine()
 		dlss_post_scope_seen = !lensGraph.mapScopeHUDSorted.empty() || !lensGraph.mapScopeHUDObjective.empty()
 			|| !lensGraph.mapPhysicalScopeGlass.empty() || !lensGraph.mapReflexHUDSorted.empty()
 			|| !lensGraph.mapScopeHUDOverlay.empty();
-		// Post-Upscale Lens: the lens maps survive until phase_dlss_pip_lens draws the lens again
-		// at display size and clears them.
-		if (PipLensAfterUpscale())
-			dlss_pip_frame = Device.dwFrame;
-		else
-		{
-			// lenses left for phase_dlss_scope survive until it draws them
-			if (dlss_scope_frame != Device.dwFrame)
-				RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
-			RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
-			RImplementation.GMBase.RGraph.mapPhysicalScopeGlass.clear();
-			RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
-			RImplementation.GMBase.RGraph.mapScopeHUDOverlay.clear();
-		}
+		// lenses left for phase_dlss_scope survive until it draws them
+		if (dlss_scope_frame != Device.dwFrame)
+			RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
+		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
+		RImplementation.GMBase.RGraph.mapPhysicalScopeGlass.clear();
+		RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
+		RImplementation.GMBase.RGraph.mapScopeHUDOverlay.clear();
 	}
 
 	if (ssfx_PrevPos_Requiered && !postAfterUpscale)

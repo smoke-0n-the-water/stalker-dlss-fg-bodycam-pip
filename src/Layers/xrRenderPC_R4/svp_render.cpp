@@ -102,10 +102,11 @@ void CRender::renderViewports(BOOL bSUN)
 		ResetSVPHistory();
 		// With the Post-Upscale Lens the upscaler's output under the lens is drawn over, so aiming in or
 		// swapping optics keeps its history (a reset there made the whole view shimmer as the scope came
-		// up). Aiming out still resets: the lens leaves the upscaler's input and its history would ghost.
-		// Night vision, thermal and electronic sights keep the lens in the upscaler (PipLensAfterUpscale).
-		const bool lens_after_upscale = ps_r__svp_lens_after_upscale && svp && ps_r2_nightvision <= 0 &&
-			ps_r2_heatvision <= 0 && !svp_electronic_image_active();
+		// up). Aiming out still resets: the deferred glass's image leaves the upscaler's input and its
+		// history would ghost.
+		// Only where the lens slot really runs after reconstruction this frame.
+		const bool lens_after_upscale = ps_r__svp_lens_after_upscale && svp && TargetMain &&
+			TargetMain->DlssPostAfterUpscale();
 		if (!lens_after_upscale)
 			dlss::InvalidateHistory();
 	}

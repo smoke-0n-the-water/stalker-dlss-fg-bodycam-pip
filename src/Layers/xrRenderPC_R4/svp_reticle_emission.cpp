@@ -20,10 +20,6 @@ void CRenderTarget::draw_reticle_emission(const ref_shader& shader, ID3DDepthSte
 		reticle_glow_note(lens.pVisual);
 	}
 	const bool separate = reticle_glow_wanted();
-	// The Post-Upscale Lens pass (upscaler_post) draws at display size: the render-size glow targets
-	// already hold this frame's emission from the pass before the upscale.
-	if (separate && upscaler_post)
-		return;
 	if (separate)
 	{
 		reticle_glow_targets();
@@ -40,10 +36,12 @@ void CRenderTarget::draw_reticle_emission(const ref_shader& shader, ID3DDepthSte
 	const float capture = separate && S && S->reticle_capture_frame == Device.dwFrame && !S->reticle_capture_light_current() ? 1.f : 0.f;
 	// the lens shaders take their screen derivatives in main view pixels (output_res), which the stock image pass
 	// sets only for its own shader; without it the capture coordinate and the reticle angle are not defined
-	// these targets are scene-sized here (render size under DLSS), like the reference glyph pass; the frame
-	// itself is display-sized in the Post-Upscale Lens pass
-	const float w = float(upscaler_post ? Device.dwWidth : dlss::RenderWidth());
-	const float h = float(upscaler_post ? Device.dwHeight : dlss::RenderHeight());
+	// these targets have the size of the frame the lenses are drawn into (reticle_glow_size): scene size,
+	// render size under DLSS, or display size with the Post-Upscale Lens
+	u32 gw, gh;
+	reticle_glow_size(gw, gh);
+	const float w = float(gw);
+	const float h = float(gh);
 	draw_scope(shader,
 		[capture, w, h]
 		{
@@ -96,9 +94,7 @@ void CRenderTarget::draw_reference_capture_light()
 	const CRenderTarget* S = RImplementation.TargetSVP;
 	if (!S || !S->reticle_capture_light_current() || !rt_scope_reference_capture_tc || !s_scope_reference_capture_light)
 		return;
-	// The render-size glow targets took this frame's capture light before the upscale; the display-size
-	// Post-Upscale Lens pass (upscaler_post) adds the light to the frame only.
-	const bool glow = S->reticle_capture_frame == Device.dwFrame && !upscaler_post;
+	const bool glow = S->reticle_capture_frame == Device.dwFrame;
 	if (glow)
 	{
 		reticle_glow_targets();
