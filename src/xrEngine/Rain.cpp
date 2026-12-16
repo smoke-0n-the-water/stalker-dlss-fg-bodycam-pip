@@ -280,12 +280,15 @@ void CEffect_Rain::UpdateItems()
 	float b_radius_wrap_sqr = _sqr((rain_radius * 1.5f));
 
 	// SSS Rain shader is available
-#if defined(USE_DX11)
-	if (RImplementation.o.ssfx_rain)
+#if defined(STATIC_RENDERER_R4)
+	if (g_pGamePersistent->ssfx_rain)
 	{
+		extern Fvector4 ps_ssfx_rain_1;
+		extern Fvector4 ps_ssfx_rain_drops_setup;
 		_drop_speed = ps_ssfx_rain_1.z;
-		rain_max_particles = ps_ssfx_rain_drops_setup.x;
+		rain_max_particles = (int)ps_ssfx_rain_drops_setup.x;
 		rain_radius = ps_ssfx_rain_drops_setup.y;
+		b_radius_wrap_sqr = _sqr((rain_radius * 1.5f));
 	}
 #endif
 

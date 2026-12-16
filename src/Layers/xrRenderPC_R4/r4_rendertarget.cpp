@@ -757,6 +757,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	b_ssfx_ssr = xr_new<CBlender_ssfx_ssr>(); // SSR
 	b_ssfx_volumetric_blur = xr_new<CBlender_ssfx_volumetric_blur>(); // Volumetric Blur
 	b_ssfx_ao = xr_new<CBlender_ssfx_ao>(); // AO
+	b_ssfx_terrain = xr_new<CBlender_ssfx_terrain>(); // Terrain Height Atlas
 
 	// HDAO
 	b_hdao_cs = xr_new<CBlender_CS_HDAO>();
@@ -1003,6 +1004,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		rt_ssfx_temp2 = createUnique(r2_RT_ssfx_temp2, w, h, D3DFMT_A8R8G8B8); // Temp RT
 		rt_ssfx_temp3 = createUnique(r2_RT_ssfx_temp3, w, h, D3DFMT_A8R8G8B8); // Temp RT
 
+		rt_ssfx_pos_special = createUnique(r2_RT_ssfx_pos_special, w, h, D3DFMT_A16B16G16R16F, 1); // SSS 24 Special Pos (No HUD + HUD + MatID)
 		rt_ssfx_accum = createUnique(r2_RT_ssfx_accum, w, h, D3DFMT_A16B16G16R16F, SampleCount); // Volumetric Acc
 		rt_ssfx_ssr = createUnique(r2_RT_ssfx_ssr, w, h, D3DFMT_A8R8G8B8); // SSR Acc
 		rt_ssfx_water = createUnique(r2_RT_ssfx_water, w, h, D3DFMT_A8R8G8B8); // Water Acc
@@ -1042,7 +1044,6 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		rt_ssfx_volumetric = createUnique(r2_RT_ssfx_volumetric, w / volsize, h / volsize, D3DFMT_A16B16G16R16F); // Volumetric
 		rt_ssfx_volumetric_tmp = createUnique(r2_RT_ssfx_volumetric_tmp, w / volsize, h / volsize, D3DFMT_A16B16G16R16F); // Volumetric
 		rt_ssfx_rain = createUnique(r2_RT_ssfx_rain, w / 8.0f, h / 8.0f, D3DFMT_A8R8G8B8); // Rain refraction buffer
-		rt_ssfx_water_waves = createUnique(r2_RT_ssfx_water_waves, 512, 512, D3DFMT_A8R8G8B8); // Water Waves
 
 		rt_ssfx_prevPos = createUnique(r2_RT_ssfx_prevPos, w, h, D3DFMT_A16B16G16R16F, SampleCount);
 
@@ -1059,6 +1060,24 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		//	temp: for higher quality blends
 		if (RImplementation.o.advancedpp)
 			rt_Generic_2 = createUnique(r2_RT_generic2, w, h, D3DFMT_A16B16G16R16F, SampleCount);
+	}
+
+	// Shared global SSFX RTs (created once on main, shared by SVP to avoid duplicating VRAM)
+	if (isMain)
+	{
+		rt_ssfx_rain_ripples_prev.create(r2_RT_ssfx_rain_ripples_prev, 512, 512, D3DFMT_G16R16F, 1);
+		rt_ssfx_rain_ripples.create(r2_RT_ssfx_rain_ripples, 512, 512, D3DFMT_G16R16F, 1, false, true);
+		rt_ssfx_terrain_height.create(r2_RT_ssfx_terrain_h, 2048, 2048, D3DFMT_A8R8G8B8, 1, false, true);
+		rt_ssfx_water_waves.create(r2_RT_ssfx_water_waves, 256, 256, D3DFMT_A8R8G8B8, 1, false, true);
+		rt_ssfx_water_waves_tmp.create(r2_RT_ssfx_water_waves_tmp, 256, 256, D3DFMT_A8R8G8B8, 1);
+	}
+	else
+	{
+		rt_ssfx_rain_ripples_prev = RImplementation.TargetMain->rt_ssfx_rain_ripples_prev;
+		rt_ssfx_rain_ripples = RImplementation.TargetMain->rt_ssfx_rain_ripples;
+		rt_ssfx_terrain_height = RImplementation.TargetMain->rt_ssfx_terrain_height;
+		rt_ssfx_water_waves = RImplementation.TargetMain->rt_ssfx_water_waves;
+		rt_ssfx_water_waves_tmp = RImplementation.TargetMain->rt_ssfx_water_waves_tmp;
 	}
 
 	s_hdr10_bloom_downsample.create(b_hdr10_bloom_downsample, "hdr10_bloom_downsample");
@@ -1095,6 +1114,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	s_occq.create(b_occq, "r2\\occq");
 
 	// Screen Space Shaders Stuff
+	if (RImplementation.o.ssfx_core)
+		s_ssfx_special_pos.create("ssfx_special_pos"); // Special Pos buffer ( No HUD POS, POS and MAT_ID )
 	s_ssfx_fog_scattering.create(b_ssfx_fog_scattering, "ssfx_fog_scattering"); // SSS Fog Scattering
 	s_ssfx_motion_blur.create(b_ssfx_motion_blur, "ssfx_motion_blur"); // SSS Motion Blur
 	s_ssfx_taa.create(b_ssfx_taa, "ssfx_taa"); // SSS TAA
@@ -1109,10 +1130,14 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	s_ssfx_volumetric_blur.create(b_ssfx_volumetric_blur, "ssfx_volumetric_blur"); // Volumetric Blur
 	
 	s_ssfx_water_ssr.create("ssfx_water_ssr"); // Water SSR
-	s_ssfx_water.create("ssfx_water"); // Water
+	if (!RImplementation.o.ssfx_core || RImplementation.b_loaded)
+		s_ssfx_water.create("ssfx_water"); // Water (per-level flowmap created in level_Load when ssfx_core)
 	s_ssfx_water_blur.create(b_ssfx_water_blur, "ssfx_water_blur"); // Water
 
 	s_ssfx_ao.create(b_ssfx_ao, "ssfx_ao"); // SSR
+
+	if (RImplementation.o.ssfx_ice)
+		s_ssfx_ice.create("ssfx_ice"); // Ice Shader
 
 	// SSS 23: Deprecated
 	/*string32 cskin_buffer;
@@ -1138,6 +1163,23 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			rt_smap_depth = createUnique(r2_RT_smap_depth, size, size, depth_format);
 		else
 			rt_smap_depth = RImplementation.TargetMain->rt_smap_depth;
+
+		if (RImplementation.o.ssfx_core)
+		{
+			LPCSTR smap_name[] = { r2_RT_sun_smap_depth0, r2_RT_sun_smap_depth1, r2_RT_sun_smap_depth2 };
+			for (int i = 0; i < 3; ++i)
+			{
+				if (isMain)
+				{
+					int ResFactor = size;
+					if (ps_ssfx_sun_resolution[i] > 0)
+						ResFactor = std::min(4096, std::max(512, int(ps_ssfx_sun_resolution[i])));
+					rt_sun_smap_depth[i].create(smap_name[i], ResFactor, ResFactor, depth_format);
+				}
+				else
+					rt_sun_smap_depth[i] = RImplementation.TargetMain->rt_sun_smap_depth[i];
+			}
+		}
 
 		if (RImplementation.o.dx10_minmax_sm)
 		{
@@ -1997,6 +2039,7 @@ CRenderTarget::~CRenderTarget()
 	xr_delete(b_ssfx_ssr); // SSR Phase
 	xr_delete(b_ssfx_volumetric_blur); // Volumetric Phase
 	xr_delete(b_ssfx_ao); // AO Phase
+	xr_delete(b_ssfx_terrain); // Terrain Height Atlas
 
 	// HDR10
 	xr_delete(b_hdr10_bloom_downsample);

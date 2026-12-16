@@ -25,6 +25,17 @@ enum
 };
 extern ECORE_API u32 ps_r_upscaler_sunshafts;
 extern ECORE_API int ps_r_dlss_hdr_input;
+extern ECORE_API int trees_branches_cullmode;
+extern ECORE_API int trees_trunk_alphamask;
+extern ECORE_API Fvector3 ps_ssfx_sun_resolution;
+extern ECORE_API Fvector3 ps_ssfx_sun_delay;
+extern ECORE_API Fvector4 ps_ssfx_flowmap_setup;
+extern ECORE_API Fvector4 ps_ssfx_ice;
+extern ECORE_API Fvector4 ps_ssfx_ice_color_close;
+extern ECORE_API Fvector3 ps_ssfx_ice_color_far;
+extern ECORE_API Fvector4 ps_ssfx_dev_1;
+extern ECORE_API Fvector4 ps_ssfx_dev_2;
+extern ECORE_API Fvector4 ps_ssfx_dev_3;
 extern ECORE_API float ps_ssfx_fog_scattering;
 extern ECORE_API Fvector4 ps_ssfx_motionblur;
 extern ECORE_API Fvector4 ps_ssfx_taa;
@@ -498,6 +509,10 @@ extern ECORE_API int ps_r__light_lean;
 extern ECORE_API int ps_r__device_state_interval;
 // 0 scans every constant buffer slot on every draw like today, 1 walks only the bound slots, 2 also runs the full scan and reports misses
 extern ECORE_API int ps_r__cb_dirty_list;
+
+// Streamline Reflex & Live RCAS Sharpening (SSS24 compatible)
+extern ECORE_API u32 ps_ssfx_reflex;
+extern ECORE_API float ps_ssfx_upscaler_sharp;
 
 extern void xrRender_initconsole();
 extern BOOL xrRender_test_hw();

@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "upscaler/upscaler.h"
 
 void set_viewport(ID3DDeviceContext* dev, float w, float h)
 {
@@ -207,9 +208,24 @@ void CRenderTarget::phase_ssfx_ao()
 	//Set pass
 	RCache.set_Element(s_ssfx_ao->E[0]);
 	RCache.set_c("ao_setup", ao_setup);
+	RCache.set_c("m_prev_to_curr", Matrix_Prev_to_Cur);
 
-	RCache.set_c("m_current", Matrix_current);
-	RCache.set_c("m_previous", Matrix_previous);
+	// UPSCALER: rt_ssfx_motion_vectors carries jittered MVs during the pre-upscale scene pass;
+	// feed matching jittered current/previous projections so ssfx_ao's vel_history stays zero on static pixels.
+	if ((this == RImplementation.TargetMain && Upscaler::Enabled()) ||
+		(this != RImplementation.TargetMain && Upscaler::ScopeEnabled()))
+	{
+		Fmatrix m_prev_full, m_prev_rel;
+		m_prev_full.mul(Device.mProject_prev, Device.mView_prev);
+		m_prev_rel.mul(m_prev_full, Device.mInvView);
+		RCache.set_c("m_current", Device.mProject);
+		RCache.set_c("m_previous", m_prev_rel);
+	}
+	else
+	{
+		RCache.set_c("m_current", Matrix_current);
+		RCache.set_c("m_previous", Matrix_previous);
+	}
 
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
@@ -355,6 +371,7 @@ void CRenderTarget::phase_ssfx_il()
 	//Set pass
 	RCache.set_Element(s_ssfx_ao->E[3]);
 	RCache.set_c("ao_setup", il_setup);
+	RCache.set_c("m_prev_to_curr", Matrix_Prev_to_Cur);
 	RCache.set_c("m_current", Matrix_current);
 	RCache.set_c("m_previous", Matrix_previous);
 	RCache.set_Geometry(g_combine);

@@ -541,9 +541,15 @@ void CRenderTarget::phase_combine()
 		gen0_dirty = true; // the ssr combine pass composites straight into rt_Generic_0
 	}
 
+	// Procedural rain ripples (shared global RT; run once per frame on main viewport even when no water is visible)
+	if (RImplementation.o.ssfx_core && !svp_pass)
+	{
+		phase_ssfx_rain_ripples();
+	}
+
 	// pip water SSR only at level 0 (the reflective water below needs it, the SSS shader discards it
 	// otherwise), always on the main
-	const bool water_chain = RImplementation.o.ssfx_water
+	const bool water_chain = RImplementation.o.ssfx_water && !RImplementation.o.ssfx_ice
 		&& ((svp_pass && ps_r__svp_skip_ssr == 0) || !Device.m_SecondViewport.IsSVPFrame());
 	// lean drops the whole chain with no water in the graph, one clear on the way in kills the stale reflection
 	const bool lean_water = (ps_r__pp_lean != 0) && RImplementation.GMBase.RGraph.mapWater.empty();
@@ -602,20 +608,24 @@ void CRenderTarget::phase_combine()
 	}
 
 	if (!RImplementation.o.dx10_msaa)
-		u_setrt(rt_Generic_0, 0, 0, u_SceneDepth());
+		u_setrt(rt_Generic_0, 0, rt_ssfx_motion_vectors, u_SceneDepth());
 	else
-		u_setrt(rt_Generic_0_r, 0, 0, rt_MSAADepth->pZRT);
+		u_setrt(rt_Generic_0_r, 0, rt_ssfx_motion_vectors, rt_MSAADepth->pZRT);
 
 	// Final water rendering ( All the code above can be omitted if the Water module isn't installed )
 	// pip the SSS water shader flattens the scope water (ssfx_issvp), force_water_reflect turns the
 	// reflection back on for the SVP draw at level 0, do not clear the shared mapWater (main pass needs it)
-	Device.m_SecondViewport.force_water_reflect = svp_pass && (ps_r__svp_skip_ssr == 0);
-	RCache.set_xform_world(Fidentity);
-	const u32 water_calls0 = RCache.stat.calls;
-	RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
-	if (RCache.stat.calls != water_calls0)
-		gen0_dirty = true;
-	Device.m_SecondViewport.force_water_reflect = false;
+	// SSS 24: with ice the water is drawn in the G-buffer (renderGBuffer)
+	if (!RImplementation.o.ssfx_ice)
+	{
+		Device.m_SecondViewport.force_water_reflect = svp_pass && (ps_r__svp_skip_ssr == 0);
+		RCache.set_xform_world(Fidentity);
+		const u32 water_calls0 = RCache.stat.calls;
+		RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
+		if (RCache.stat.calls != water_calls0)
+			gen0_dirty = true;
+		Device.m_SecondViewport.force_water_reflect = false;
+	}
 	timers.end(svp_stats::SEC_C_WATER);
 
 	timers.begin(svp_stats::SEC_C_RAIN);

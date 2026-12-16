@@ -318,6 +318,19 @@ void tree_ib_reorder(u32 ib_id, u16* data, u32 ib_count, u32& cursor)
 			    r.i_count / 3, acmr_before, tree_ib_acmr(&tree_idx_a[0], r.i_count));
 			++tree_acmr_reported;
 		}
+
+		// Create Water Shader & Terrain height data (per-level flowmap & height atlas)
+		m_sun_frame[0] = m_sun_frame[1] = m_sun_frame[2] = 0;
+		if (RImplementation.o.ssfx_water)
+		{
+			if (TargetMain) TargetMain->s_ssfx_water.create("ssfx_water");
+			if (TargetSVP)  TargetSVP->s_ssfx_water.create("ssfx_water");
+		}
+		if (RImplementation.o.ssfx_terrain)
+		{
+			UpdateSSFXTerrain_Textures = true;
+			if (TargetMain) TargetMain->s_ssfx_terrain.create(TargetMain->b_ssfx_terrain, "ssfx_terrain_build");
+		}
 	}
 }
 }

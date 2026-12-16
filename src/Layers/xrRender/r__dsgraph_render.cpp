@@ -1364,6 +1364,8 @@ void CDSGraphManager::r_dsgraph_render_water_ssr()
 void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 {
 	PROF_EVENT("r_dsgraph_render_water_ssr", PROF_CAT(Rendering));
+	if (RGraph.mapWater.empty())
+		return;
     std::sort(RGraph.mapWater.begin(), RGraph.mapWater.end());
 	// docked once, and the wind is frame constant so the whole setup is loop invariant
 	static shared_str c_wind_setup = "wind_setup";
@@ -1375,9 +1377,12 @@ void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 		VERIFY(V);
 
 #ifdef USE_DX11
-		if (RImplementation.o.ssfx_water)
+		if (RImplementation.o.ssfx_water || RImplementation.o.ssfx_ice)
 		{
-			RCache.set_Shader(RImplementation.Target->s_ssfx_water);
+			if (!RImplementation.o.ssfx_ice)
+				RCache.set_Shader(RImplementation.Target->s_ssfx_water);
+			else
+				RCache.set_Shader(RImplementation.Target->s_ssfx_ice);
 		}
 #endif
 

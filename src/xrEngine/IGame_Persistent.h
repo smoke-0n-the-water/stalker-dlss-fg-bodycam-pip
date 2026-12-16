@@ -90,6 +90,7 @@ public:
 	void PrepareGrassFrameState();
 	void InvalidateGrassFrameState();
 
+	u32 ssfx_rain = 0;
 	CPerlinNoise1D* PerlinNoise1D;
 
 	struct grass_data

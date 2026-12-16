@@ -46,6 +46,10 @@
 #define		r2_RT_smap_depth	"$user$smap_depth"		// ---directional
 #define		r2_RT_smap_depth_minmax	"$user$smap_depth_minmax"
 
+#define		r2_RT_sun_smap_depth0	"$user$sun_smap_depth0"		// ---directional
+#define		r2_RT_sun_smap_depth1	"$user$sun_smap_depth1"		// ---directional
+#define		r2_RT_sun_smap_depth2	"$user$sun_smap_depth2"		// ---directional
+
 #define		r2_material			"$user$material"		// ---
 #define		r2_ds2_fade			"$user$ds2_fade"		// ---
 
@@ -87,11 +91,14 @@
 #define		r2_RT_ssfx_temp2		"$user$ssfx_temp2" // SSS Temp3
 #define		r2_RT_ssfx_temp3		"$user$ssfx_temp3"
 #define		r2_RT_ssfx_accum		"$user$ssfx_accum" // SSS Volumetric
+#define		r2_RT_ssfx_pos_special	"$user$ssfx_pos_special"
+#define		r2_RT_ssfx_terrain_h	"$user$ssfx_terrain_h"
 //#define		r2_RT_ssfx_hud			"$user$ssfx_hud" // HUD & Velocity Buffer
 
 #define		r2_RT_ssfx_ssr			"$user$ssfx_ssr" // SSR Acc
 #define		r2_RT_ssfx_water		"$user$ssfx_water" // Water Acc
 #define		r2_RT_ssfx_water_waves	"$user$ssfx_water_waves"
+#define		r2_RT_ssfx_water_waves_tmp	"$user$ssfx_water_waves_tmp"
 #define		r2_RT_ssfx_ao			"$user$ssfx_ao" // AO Acc
 #define		r2_RT_ssfx_il			"$user$ssfx_il" // IL Acc
 
@@ -103,6 +110,8 @@
 #define		r2_RT_ssfx_bloom_emissive	"$user$ssfx_bloom_emissive" // Bloom
 #define		r2_RT_ssfx_bloom_lens	"$user$ssfx_bloom_lens" // Bloom
 #define		r2_RT_ssfx_rain			"$user$ssfx_rain" // Rain refraction buffer
+#define		r2_RT_ssfx_rain_ripples		"$user$ssfx_rain_ripples" // Rain ripples
+#define		r2_RT_ssfx_rain_ripples_prev	"$user$ssfx_rain_ripples_prev" // Rain ripples
 #define		r2_RT_ssfx_volumetric	"$user$ssfx_volumetric" // Volumetric
 #define		r2_RT_ssfx_volumetric_tmp	"$user$ssfx_volumetric_tmp" // Volumetric
 
