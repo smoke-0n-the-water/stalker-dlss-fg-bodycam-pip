@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
+
+extern int ps_r_fg_queue_frames; // xrRender_console.cpp
 #pragma comment(lib, "d3dcompiler.lib")
 
 namespace
@@ -557,6 +559,11 @@ HRESULT D3D12PresentBridge::AcquireFrame()
     if (m_slots.empty()) return Check(E_UNEXPECTED, "Bridge not initialized");
     m_currentSlot = m_nextSlot;
     auto& slot = m_slots[m_currentSlot];
+    // While frame generation runs, Reflex paces only this D3D12 queue: the D3D11 frames feeding it are
+    // invisible to it and could queue up to one per slot, each a rendered frame of input latency on top of
+    // DLSS-G's own hold. r_fg_queue_frames caps the frames in flight, this one included (0 = slots only).
+    if (m_lastGenerated && ps_r_fg_queue_frames > 0 && m_serial >= UINT64(ps_r_fg_queue_frames))
+        BRIDGE_CHECK(WaitFor(m_finished12.Get(), m_serial - UINT64(ps_r_fg_queue_frames) + 1));
     // DX11 is about to rewrite this slot's FG inputs. DLSS-G finished reading
     // them frames ago in practice, so this rarely waits; when it does, it waits
     // on the CPU, which cannot block DLSS-G's own queue (see AfterPresent).

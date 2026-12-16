@@ -176,6 +176,9 @@ int ps_r_fg_laser_fill_view = 0;
 // The most generated frames DLSS-G last reported (1 = 2x only), 0 = never started.
 // Hides 3x/4x in sessions that start without DLSS-G; updated whenever it starts.
 int ps_r_fg_dlss_frames_max = 0;
+// While frame generation runs: the most rendered frames in flight to the DX12 bridge, the one being built
+// included. Reflex cannot see the DX11 queue, which otherwise filled every bridge slot (0 = no cap).
+int ps_r_fg_queue_frames = 2;
 // DX12-only: AMD FSR through the bridge (FSR 4 on supported Radeon GPUs).
 static xr_token upscaler_token_dx12[] = {{"off", 0}, {"dlss", 1}, {"fsr3", 2}, {"fsr4", 3}, {nullptr, 0}};
 #endif
@@ -2081,6 +2084,7 @@ void xrRender_initconsole()
     CMD4(CCC_Integer, "r_fg_laser_fill", &ps_r_fg_laser_fill, 0, 1);
     CMD4(CCC_UnsavedInteger, "r_fg_laser_fill_view", &ps_r_fg_laser_fill_view, 0, 1);
     CMD4(CCC_Integer, "r_fg_dlss_frames_max", &ps_r_fg_dlss_frames_max, 0, 5);
+    CMD4(CCC_Integer, "r_fg_queue_frames", &ps_r_fg_queue_frames, 0, 3);
 #endif
 	CMD3(CCC_Token, "r_fsr3_quality", &ps_r_fsr3_quality, fsr3_quality_token);
 	CMD3(CCC_Token, "r_dlss_preset", &ps_r_dlss_preset, dlss_preset_token);
