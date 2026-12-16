@@ -546,7 +546,7 @@ void CRender::create()
 		o.ssfx_glass = FS.exist(fn, "$game_shaders$", "r3\\ssfx_glass", ".ps") ? 1 : 0;
 	}
 
-	Msg("- Supports SSS UPDATE 24 - MT [ Bodycam 0.4.1 | Streamline DLSS + Reflex ]");
+	Msg("- Supports SSS UPDATE 24 [ SlopRay 0.77, ported from Trohm sss24DLSS ]");
 	Msg("- SSS CORE INSTALLED %i", o.ssfx_core);
 	Msg("- SSS HUD SHADER INSTALLED %i", o.ssfx_hud_raindrops);
 	Msg("- SSS MOTION VECTORS SHADER INSTALLED %i", o.ssfx_motionvectors);

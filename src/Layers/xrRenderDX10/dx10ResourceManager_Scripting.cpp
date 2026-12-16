@@ -144,9 +144,10 @@ public:
 		return *this;
 	}
 
-	adopt_compiler& _o_afterUpscaling(bool E)
+	// Trohm's sss24DLSS flag for its Streamline pipeline. SlopRay picks what draws after the upscaler itself
+	// (laser beams, reflex reticles, PiP lenses), so shaders that set it still compile and it changes nothing.
+	adopt_compiler& _o_afterUpscaling(bool)
 	{
-		C->SH->flags.afterUpscaling = E;
 		return *this;
 	}
 

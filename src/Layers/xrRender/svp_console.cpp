@@ -295,7 +295,7 @@ void svp_console_init()
 	CMD4(CCC_Float, "r__svp_rain_debug", &ps_r__svp_rain_debug, 0.0f,
 		3.0f); // svp force scope rain, value = density stand-in (0 = live weather)
 	CMD4(CCC_Integer, "r__svp_uv_debug", &ps_r__svp_uv_debug, 0, 2); // svp sample coordinate display
-	CMD4(CCC_Float, "r__svp_sharpen", &ps_r__svp_sharpen, 0.0f, 1.0f); // svp contrast-adaptive sharpen (0 = off)
+	CMD4(CCC_Float, "r__svp_sharpen", &ps_r__svp_sharpen, 0.0f, 2.0f); // svp contrast-adaptive sharpen (0 = off, 1 = the old maximum, up to 2)
 	CMD4(CCC_Integer, "r__svp_taa", &ps_r__svp_taa, 0, 1); // scope view TAA under an upscaler
 	CMD4(CCC_Float, "r__svp_lens_body_motion", &ps_r__svp_lens_body_motion, 0.0f, 1.0f); // lens image: scope body motion share (A/B)
 	CMD4(CCC_Integer, "r__svp_fg_reticle_mask", &ps_r__svp_fg_reticle_mask, 0, 1); // FG shows the scope reticle from the real frame

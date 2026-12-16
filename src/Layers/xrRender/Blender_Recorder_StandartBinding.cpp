@@ -680,28 +680,6 @@ static class cl_screen_res : public R_constant_setup
 	}
 } binder_screen_res;
 
-#if defined(USE_DX11)
-namespace Upscaler { bool Enabled(); u32 RenderWidth(); u32 RenderHeight(); u32 DisplayWidth(); u32 DisplayHeight(); }
-#endif
-
-static class cl_screen_res_real : public R_constant_setup
-{
-	virtual void setup(R_constant* C)
-	{
-#if defined(USE_DX11)
-		if (Upscaler::Enabled())
-		{
-			const float rw = (float)Upscaler::RenderWidth();
-			const float rh = (float)Upscaler::RenderHeight();
-			RCache.set_c(C, rw, rh, 1.0f / rw, 1.0f / rh);
-			return;
-		}
-#endif
-		RCache.set_c(C, (float)RDEVICE.dwWidth, (float)RDEVICE.dwHeight, 1.0f / (float)RDEVICE.dwWidth,
-		             1.0f / (float)RDEVICE.dwHeight);
-	}
-} binder_screen_res_real;
-
 static class cl_screen_params : public R_constant_setup
 {
 	Fvector4 result;
@@ -1420,24 +1398,6 @@ static class ssfx_flowmap_setup : public R_constant_setup
 	}
 }    ssfx_flowmap_setup;
 
-static class ssfx_upscaling_setup : public R_constant_setup
-{
-	virtual void setup(R_constant* C)
-	{
-#if defined(USE_DX11)
-		if (Upscaler::Enabled())
-		{
-			const float scale = (Upscaler::DisplayWidth() > 0)
-				? (float)Upscaler::RenderWidth() / (float)Upscaler::DisplayWidth()
-				: 1.0f;
-			RCache.set_c(C, 2.0f, scale, 0.0f, 0.0f); // 2 = DLSS
-			return;
-		}
-#endif
-		RCache.set_c(C, 0.0f, 1.0f, ps_ssfx_taa.x, 0.0f); // 0 NO - 1 FSR - 2 DLSS
-	}
-}    binder_ssfx_upscaling_setup;
-
 static class ssfx_dev_1 : public R_constant_setup
 {
 	virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_dev_1); }
@@ -1775,7 +1735,7 @@ void CBlender_Compile::SetMapping()
 
 	r_Constant("screen_res", &binder_screen_res);
 	// beef nvg rework declares this alias, unbound it reads (0,0) and its depth taps collapse to texel 0
-	r_Constant("screen_res_real", &binder_screen_res_real);
+	r_Constant("screen_res_real", &binder_screen_res);
 	r_Constant("ogse_c_screen", &binder_screen_params);
 	r_Constant("near_far_plane", &binder_near_far_plane);
 	// misc
@@ -1808,8 +1768,6 @@ void CBlender_Compile::SetMapping()
 	r_Constant("ssfx_dev_1", &ssfx_dev_1);
 	r_Constant("ssfx_dev_2", &ssfx_dev_2);
 	r_Constant("ssfx_dev_3", &ssfx_dev_3);
-
-	r_Constant("ssfx_upscaling_setup", &binder_ssfx_upscaling_setup);
 
 	r_Constant("ssfx_flowmap_setup", &ssfx_flowmap_setup);
 	r_Constant("ssfx_ice", &ssfx_ice);

@@ -176,7 +176,15 @@ ref_rt& CRenderTarget::phase_upscaler_camera_mv()
 // in svp_optics.cpp, where the lens meshes are still listed.
 void CRenderTarget::phase_svp_lens_motion()
 {
+	// DX11 too: DLSS reconstructs the lens from these vectors there as well. Without them a DX11 scope
+	// showed its raw render-resolution image (blocky, flickering leaves); only the frame generation
+	// check is DX12-only.
+#if defined(USE_DX11)
 #ifdef XR_DX12_BRIDGE
+	const bool fg_reads_motion = fg::NeedsSceneInputs();
+#else
+	const bool fg_reads_motion = false;
+#endif
 	if (this != RImplementation.TargetMain || !Device.true_pip_on || !Device.m_SecondViewport.IsSVPActive())
 		return;
 	// Scoped frames only from here; the first reason the pass is skipped is logged on each change.
@@ -184,7 +192,7 @@ void CRenderTarget::phase_svp_lens_motion()
 	if (ps_r__svp_fg_lens_motion <= 0.f) skipped = "r__svp_fg_lens_motion 0";
 	else if (RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty()) skipped = "no lens mesh this frame";
 	else if (!RImplementation.TargetSVP) skipped = "no scope target";
-	else if (!dlss::Active() && !fg::NeedsSceneInputs()) skipped = "neither DLSS nor frame generation reads motion";
+	else if (!dlss::Active() && !fg_reads_motion) skipped = "neither DLSS nor frame generation reads motion";
 	else
 	{
 		EnsureScopeShaders();
