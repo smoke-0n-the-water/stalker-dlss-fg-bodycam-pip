@@ -54,6 +54,14 @@ void CRenderTarget::scope_reference_capture_particles()
         graph.r_dsgraph_render_water(false);
         Device.m_SecondViewport.force_water_reflect = false;
     }
+    // Rain and thunderbolts: the combine draws them into rt_Generic_0 after the water (RenderLast), also
+    // after this capture took its colour, so with scope effects on the scope showed no rain (Walter
+    // 2026-12-17; the scope pass drew 200-2100 drops a frame, measured). Same place in the order as the
+    // combine, on the same display-space target as the particles; the resolve below takes them into the
+    // capture. The rain shader reads the scope view's own rain buffer, made earlier in this combine.
+    RCache.set_xform_world(Fidentity);
+    g_pGamePersistent->Environment().RenderLast();
+    RCache.set_CullMode(CULL_CCW);
     g_svp_reference_particle_replay = true;
     graph.r_dsgraph_render_static(1, false);
     graph.r_dsgraph_render_dynamic(1, false);
