@@ -10,6 +10,7 @@ extern u32 ps_r_frame_generation;
 extern u32 ps_r_frame_generation_pip;
 extern int ps_r_fg_diagnostics;
 extern int ps_framelimiter;
+extern u32 ps_r_smart_frame_cap;
 extern bool IsMainMenuActive();
 extern bool use_reshade;
 
@@ -47,11 +48,33 @@ bool RuntimeMatchesSetting(const D3D12PresentBridge& bridge)
 // Only DLSS-G can change multiplier; FSR frame generation is a fixed 2x, so there the
 // per-scope choice is limited to pausing it. The runtime (DLSS vs FSR) always follows
 // r_frame_generation, which is what vid_restart builds the bridge from.
+// The scope state the multiplier follows, held for a few frames after each change: every change
+// reconfigures DLSS-G (slDLSSGSetOptions with a new frame count), which repaces its output, so the
+// raise and lower transitions, where the scope state can flicker, must not switch it repeatedly.
+bool ScopedForGeneration()
+{
+    constexpr u32 holdFrames = 8;
+    static bool latched = false;
+    static u32 changedFrame = 0, evaluatedFrame = u32(-1);
+    if (evaluatedFrame == Device.dwFrame)
+        return latched;
+    evaluatedFrame = Device.dwFrame;
+    const bool scoped = Device.true_pip_on && Device.m_SecondViewport.IsSVPActive();
+    if (scoped == latched)
+        changedFrame = Device.dwFrame;
+    else if (Device.dwFrame - changedFrame >= holdFrames)
+    {
+        latched = scoped;
+        changedFrame = Device.dwFrame;
+    }
+    return latched;
+}
+
 u32 EffectiveMode()
 {
     const u32 pip = ps_r_frame_generation_pip;
     if (!pip || !ps_r_frame_generation) return ps_r_frame_generation;
-    if (!Device.true_pip_on || !Device.m_SecondViewport.IsSVPActive()) return ps_r_frame_generation;
+    if (!ScopedForGeneration()) return ps_r_frame_generation;
     if (pip == 1) return Off;
     if (ps_r_frame_generation == Fsr) return ps_r_frame_generation;
     return pip == 2 ? u32(Dlss) : pip; // pip ids 3/4 are the same as Dlss3x/Dlss4x
@@ -97,6 +120,8 @@ void ToFloats(float (&target)[16], const Fmatrix& source)
 }
 }
 
+void LogFrameCap(D3D12PresentBridge& bridge, float targetFps, UINT limitUs);
+
 void BeginSimulation()
 {
     auto* bridge = HW.PresentationBridge();
@@ -118,9 +143,15 @@ void BeginSimulation()
     scopeFrame = !Device.true_pip_on && svp.IsSVPActive() &&
         (Device.dwFrame + 1) % svp.GetSVPFrameDelay() == 0;
     if (scopeFrame) return;
-    UINT limitUs = 0;
-    if (ReflexLimitsFrames())
-        limitUs = UINT(1e6f * FrameLimitScale() / float(ps_framelimiter));
+    // Presented-frame target: r__framelimit or Smart Frame Cap, whichever is lower. Sent to Reflex as is:
+    // with DLSS-G running, Reflex's frameLimitUs limits the PRESENTED frames, generated ones included.
+    // Measured 2026-12-17 (240 Hz, 4x): a 17865 us limit gave 56.0 fps presented from 14.0 rendered, so
+    // dividing the target by the multiplier first (as this code did) capped the render rate at 1/16.
+    float targetFps = ReflexLimitsFrames() ? float(ps_framelimiter) : 0.f;
+    if (const float capFps = SmartFrameCapFps(); capFps > 0.f && (targetFps <= 0.f || capFps < targetFps))
+        targetFps = capFps;
+    const UINT limitUs = targetFps > 0.f ? UINT(1e6f / targetFps) : 0;
+    LogFrameCap(*bridge, targetFps, limitUs);
     const u32 mode = EffectiveMode();
     R_CHK(bridge->BeginFrame(limitUs, mode != Off, FramesToGenerate(mode)));
 }
@@ -317,6 +348,98 @@ void Reset()
     havePrevious = simulationFrame = renderStarted = scopeFrame = sceneCaptured = false;
     lastReason = nullptr;
     if (auto* bridge = HW.PresentationBridge()) bridge->ResetHistory();
+}
+
+namespace
+{
+// Refresh of the monitor holding the game window, re-read every few seconds (the window can move).
+float WindowRefreshHz()
+{
+    static float hz = 0.f;
+    static DWORD readAt = 0;
+    const DWORD now = GetTickCount();
+    if (hz <= 0.f || now - readAt > 3000)
+    {
+        readAt = now;
+        MONITORINFOEXA mi = {};
+        mi.cbSize = sizeof(mi);
+        DEVMODEA dm = {};
+        dm.dmSize = sizeof(dm);
+        if (GetMonitorInfoA(MonitorFromWindow(HW.m_hWnd, MONITOR_DEFAULTTONEAREST), &mi) &&
+            EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
+            hz = float(dm.dmDisplayFrequency);
+    }
+    return hz;
+}
+}
+
+// Smart Frame Cap (r_smart_frame_cap): OptiScaler's VRR Frame Cap Calculator, done for the player. Same
+// formula, 1000 / (1000/Hz + 0.3 ms) to one decimal (223.9 at 240 Hz, 138.0 at 144 Hz), from the refresh of
+// the monitor holding the window (re-read every 3 s, so a monitor or refresh change is picked up). Applied
+// with frame generation on or off; menus and pause keep the engine's eco limiter. Without a cap the
+// generated frames outran the display: the compositor dropped 17-20% of them (PresentMon, 240 Hz, 4x,
+// 2026-12-17).
+// While Smart Frame Cap is on: the target, the Reflex limit sent, and what was measured over a second,
+// rendered frames per second and the frames DLSS-G actually presented per rendered frame (Streamline's
+// numFramesActuallyPresented), so a run shows the presented rate the player sees. Logged when the target
+// or the multiplier changes (after a settling second), not every second.
+void LogFrameCap(D3D12PresentBridge& bridge, float targetFps, UINT limitUs)
+{
+    static DWORD since = 0;
+    static u32 frames = 0;
+    static UINT64 presented0 = 0, rendered0 = 0;
+    if (!ps_r_smart_frame_cap)
+    {
+        since = 0;
+        return;
+    }
+    const DWORD now = GetTickCount();
+    if (!since)
+    {
+        since = now;
+        frames = 0;
+        presented0 = bridge.TotalPresented();
+        rendered0 = bridge.EnabledPresents();
+        return;
+    }
+    ++frames;
+    if (now - since < 1000)
+        return;
+    static float stateTarget = -1.f, stateScale = -1.f;
+    static int secondsInState = 0;
+    if (targetFps != stateTarget || FrameLimitScale() != stateScale)
+    {
+        stateTarget = targetFps;
+        stateScale = FrameLimitScale();
+        secondsInState = 0;
+    }
+    const bool log = ++secondsInState == 2; // the second full second in this state
+    const float seconds = float(now - since) / 1000.f;
+    const UINT64 fgRendered = bridge.EnabledPresents() - rendered0;
+    const float perFrame = fgRendered ? float(bridge.TotalPresented() - presented0) / float(fgRendered) : 1.f;
+    const float renderedFps = float(frames) / seconds;
+    if (log) Msg("[Smart Frame Cap] refresh %.0f Hz, target %.1f fps presented, multiplier %.0f, Reflex limit %u us (%.1f fps); "
+        "measured %.1f fps rendered x %.2f presented per frame = %.1f fps presented",
+        WindowRefreshHz(), targetFps, FrameLimitScale(), limitUs, limitUs ? 1e6f / float(limitUs) : 0.f,
+        renderedFps, perFrame, renderedFps * perFrame);
+    since = now;
+    frames = 0;
+    presented0 = bridge.TotalPresented();
+    rendered0 = bridge.EnabledPresents();
+}
+
+float SmartFrameCapFps()
+{
+    if (!ps_r_smart_frame_cap)
+        return 0.f;
+    auto* bridge = HW.PresentationBridge();
+    if (!bridge || !bridge->GetStreamline() || Device.Paused() || IsMainMenuActive())
+        return 0.f;
+    const float hz = WindowRefreshHz();
+    if (hz <= 30.f)
+        return 0.f;
+    constexpr float marginMs = 0.3f;
+    return std::round(10000.f / (1000.f / hz + marginMs)) / 10.f;
 }
 
 bool ReflexLimitsFrames()

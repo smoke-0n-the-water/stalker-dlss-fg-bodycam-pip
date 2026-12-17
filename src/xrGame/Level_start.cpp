@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../xrCore/perf_slow_event.h"
 #include "level.h"
 #include "Level_Bullet_Manager.h"
 #include "xrserver.h"
@@ -13,7 +14,6 @@
 #include "string_table.h"
 #include "UIGameCustom.h"
 #include "ui/UICDkey.h"
-#include "alife_storage_manager.h"
 
 int g_cl_save_demo = 0;
 extern XRCORE_API bool g_allow_heap_min;
@@ -77,19 +77,6 @@ bool CLevel::net_Start(const char* op_server, const char* op_client)
 		};
 	};
 	m_caServerOptions = op_server;
-
-	typedef IGame_Persistent::params game_params;
-	const game_params& params = g_pGamePersistent->m_game_params;
-	if (!xr_strcmp(params.m_game_type, "single") && !xr_strcmp(params.m_alife, "alife") &&
-		!xr_strcmp(params.m_new_or_load, "load") && params.m_game_or_spawn[0])
-	{
-		CALifeStorageManager::prepare_load_async(params.m_game_or_spawn);
-	}
-	else
-	{
-		CALifeStorageManager::discard_prepared_load();
-	}
-
 	//---------------------------------------------------------------------
 	if (!IsDemoPlay())
 	{
@@ -121,6 +108,7 @@ shared_str level_name(const shared_str& server_options);
 
 bool CLevel::net_start1()
 {
+	PERF_SCOPE("load_callback", "net_start1");
 	PROF_EVENT("CLevel::net_start1", PROF_CAT(Scene));
 	// Start client and server if need it
 	if (m_caServerOptions.size())
@@ -168,6 +156,7 @@ bool CLevel::net_start1()
 
 bool CLevel::net_start2()
 {
+	PERF_SCOPE("load_callback", "net_start2");
 	PROF_EVENT("CLevel::net_start2", PROF_CAT(Scene));
 	if (net_start_result_total && m_caServerOptions.size())
 	{
@@ -188,6 +177,7 @@ bool CLevel::net_start2()
 
 bool CLevel::net_start3()
 {
+	PERF_SCOPE("load_callback", "net_start3");
 	PROF_EVENT("CLevel::net_start3", PROF_CAT(Scene));
 	if (!net_start_result_total) return true;
 	//add server port if don't have one in options
@@ -234,6 +224,7 @@ bool CLevel::net_start3()
 
 bool CLevel::net_start4()
 {
+	PERF_SCOPE("load_callback", "net_start4");
 	PROF_EVENT("CLevel::net_start4", PROF_CAT(Scene));
 	if (!net_start_result_total) return true;
 
@@ -251,6 +242,7 @@ bool CLevel::net_start4()
 
 bool CLevel::net_start5()
 {
+	PERF_SCOPE("load_callback", "net_start5");
 	PROF_EVENT("CLevel::net_start5", PROF_CAT(Scene));
 	if (net_start_result_total)
 	{
@@ -269,12 +261,12 @@ bool CLevel::net_start5()
 
 bool CLevel::net_start6()
 {
+	PERF_SCOPE("load_callback", "net_start6");
 	PROF_EVENT("CLevel::net_start6", PROF_CAT(Scene));
 	//init bullet manager
 	BulletManager().Clear();
 	BulletManager().Load();
 
-	CALifeStorageManager::discard_prepared_load();
 	pApp->LoadEnd();
 
 	if (net_start_result_total)

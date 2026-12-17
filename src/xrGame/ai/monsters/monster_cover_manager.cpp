@@ -216,38 +216,29 @@ void CMonsterCoverManager::less_cover_direction(Fvector& dir)
 	m_object->Center(trace_from);
 	Fvector direction;
 
-	// Both searches start at the same angle. Test that static ray once.
-	direction.setHP(angle, 0.f);
-	if (Level().ObjectSpace.RayPick(trace_from, direction, TRACE_STATIC_DIST, collide::rqtStatic, l_rq, m_object) &&
-		l_rq.range < TRACE_STATIC_DIST)
+	// trace discretely left
+	for (float ang = angle; angle_difference(ang, angle) < ANGLE_DISP; ang = angle_normalize(ang - ANGLE_DISP_STEP))
 	{
-		angle_from = angle;
-		angle_to = angle;
-	}
-	else
-	{
-		// trace discretely left
-		for (float ang = angle_normalize(angle - ANGLE_DISP_STEP);
-			angle_difference(ang, angle) < ANGLE_DISP; ang = angle_normalize(ang - ANGLE_DISP_STEP))
-		{
-			direction.setHP(ang, 0.f);
+		direction.setHP(ang, 0.f);
 
-			if (Level().ObjectSpace.RayPick(trace_from, direction, TRACE_STATIC_DIST, collide::rqtStatic, l_rq, m_object) &&
-				l_rq.range < TRACE_STATIC_DIST)
+		if (Level().ObjectSpace.RayPick(trace_from, direction, TRACE_STATIC_DIST, collide::rqtStatic, l_rq, m_object))
+		{
+			if ((l_rq.range < TRACE_STATIC_DIST))
 			{
 				angle_from = ang;
 				break;
 			}
 		}
+	}
 
-		// trace discretely right
-		for (float ang = angle_normalize(angle + ANGLE_DISP_STEP);
-			angle_difference(ang, angle) < ANGLE_DISP; ang = angle_normalize(ang + ANGLE_DISP_STEP))
+	// trace discretely right
+	for (float ang = angle; angle_difference(ang, angle) < ANGLE_DISP; ang = angle_normalize(ang + ANGLE_DISP_STEP))
+	{
+		direction.setHP(ang, 0.f);
+
+		if (Level().ObjectSpace.RayPick(trace_from, direction, TRACE_STATIC_DIST, collide::rqtStatic, l_rq, m_object))
 		{
-			direction.setHP(ang, 0.f);
-
-			if (Level().ObjectSpace.RayPick(trace_from, direction, TRACE_STATIC_DIST, collide::rqtStatic, l_rq, m_object) &&
-				l_rq.range < TRACE_STATIC_DIST)
+			if ((l_rq.range < TRACE_STATIC_DIST))
 			{
 				angle_to = ang;
 				break;

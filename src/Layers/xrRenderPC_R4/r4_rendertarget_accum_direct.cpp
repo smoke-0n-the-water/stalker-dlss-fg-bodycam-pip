@@ -253,6 +253,11 @@ void CRenderTarget::accum_direct(u32 sub_phase)
 		RCache.set_c("m_shadow", m_shadow);
 		RCache.set_c("m_sunmask", m_clouds_shadow);
 
+		if (RImplementation.o.ssfx_core && sub_phase < 3 && rt_sun_smap_depth[sub_phase])
+			RCache.set_c("m_SMAP_res", float(rt_sun_smap_depth[sub_phase]->dwWidth), 0.f, 0.f, 0.f);
+
+		RCache.set_c("m_cascade_id", float(sub_phase + 1), 0.f, 0.f, 0.f);
+
 		// nv-DBT
 		float zMin, zMax;
 		if (SE_SUN_NEAR == sub_phase)
@@ -592,6 +597,11 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 		RCache.set_c("m_shadow", m_shadow);
 		RCache.set_c("m_sunmask", m_clouds_shadow);
+
+		if (RImplementation.o.ssfx_core && sub_phase < 3 && rt_sun_smap_depth[sub_phase])
+			RCache.set_c("m_SMAP_res", float(rt_sun_smap_depth[sub_phase]->dwWidth), 0.f, 0.f, 0.f);
+
+		RCache.set_c("m_cascade_id", float(sub_phase + 1), 0.f, 0.f, 0.f);
 
 		if (sub_phase == SE_SUN_FAR)
 		{
@@ -1206,6 +1216,8 @@ void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, con
 	//	if (sub_phase!=SE_SUN_FAR) return;
 
 	if ((sub_phase != SE_SUN_NEAR) && (sub_phase != SE_SUN_FAR)) return;
+	// r__svp_skip_volumetric: the scope combine never composites them (phase_combine), so do not draw them
+	if (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && ps_r__svp_skip_volumetric) return;
 
 	// the scope replay reruns this pass so only the main pass feeds the row
 	const bool tm_vol = !Device.m_SecondViewport.m_render_pass_is_svp;
@@ -1233,16 +1245,20 @@ void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, con
 	//	Set correct depth surface
 	//	It's slow. Make this when shader is created
 	{
-		// Minmax and non-minmax select different shader elements.
-		if (!ps_r__light_lean || m_sun_volume_binding != Element)
+		// Minmax and non-minmax select different shader elements; with ssfx_core each cascade has its own smap.
+		if (!ps_r__light_lean || m_sun_volume_binding != Element || (RImplementation.o.ssfx_core && m_sun_volume_subphase != sub_phase))
 		{
-			char* pszSMapName;
+			LPCSTR pszSMapName;
 			BOOL b_HW_smap = RImplementation.o.HW_smap;
-			BOOL b_HW_PCF = RImplementation.o.HW_smap_PCF;
 			if (b_HW_smap)
 			{
-				if (b_HW_PCF) pszSMapName = r2_RT_smap_depth;
-				else pszSMapName = r2_RT_smap_depth;
+				if (RImplementation.o.ssfx_core && sub_phase < 3)
+				{
+					static LPCSTR smap_name[] = { r2_RT_sun_smap_depth0, r2_RT_sun_smap_depth1, r2_RT_sun_smap_depth2 };
+					pszSMapName = smap_name[sub_phase];
+				}
+				else
+					pszSMapName = r2_RT_smap_depth;
 			}
 			else pszSMapName = r2_RT_smap_surf;
 			//s_smap
@@ -1262,7 +1278,10 @@ void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, con
 				}
 			}
 			if (ps_r__light_lean)
+			{
 				m_sun_volume_binding = Element;
+				m_sun_volume_subphase = sub_phase;
+			}
 		}
 	}
 

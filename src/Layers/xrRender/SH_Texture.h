@@ -60,6 +60,7 @@ public:
     float streamFade = 0.f; // MinLOD fade: >0 from this LOD down to 0, <0 from 0 up to -streamFade
     bool streamTracked = false;
     bool streamRequested = false;
+    bool streamTopPriority = false; // grass, terrain and animated models (r__tex_stream_priority): queue first, held longer
     ID3DBaseTexture* TryLoadStreamBase(u32& bytes);
     void AdoptStreamTexture(ID3DBaseTexture* surface, ID3DShaderResourceView* view,
         u32 mip, u32 bytes, ID3DBaseTexture*& oldSurface, ID3DShaderResourceView*& oldView);
@@ -219,7 +220,8 @@ ref_texture;
 #ifdef USE_DX11
 struct Shader;
 namespace texture_stream {
-    void hint(Shader* shader, float ssa, bool hud = false); // hud: full detail; HUD and scope-pass hints go first
+    void hint(Shader* shader, float ssa, bool hud = false, bool character = false); // hud: full detail; HUD and scope-pass hints go first
+    void set_grass_pass(bool active); // textures bound in between belong to grass (r__tex_stream_priority)
     void request(const ref_texture& texture);
     void tick();
     void drain(); // join/cancel only at load/unload boundaries, never in Apply

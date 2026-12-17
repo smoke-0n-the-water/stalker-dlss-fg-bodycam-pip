@@ -100,7 +100,15 @@ void CRender::renderViewports(BOOL bSUN)
 	if (svp_edge || disc_swap)
 	{
 		ResetSVPHistory();
-		dlss::InvalidateHistory();
+		// With the Post-Upscale Lens the upscaler's output under the lens is drawn over, so aiming in or
+		// swapping optics keeps its history (a reset there made the whole view shimmer as the scope came
+		// up). Aiming out still resets: the deferred glass's image leaves the upscaler's input and its
+		// history would ghost.
+		// Only where the lens slot really runs after reconstruction this frame.
+		const bool lens_after_upscale = ps_r__svp_lens_after_upscale && svp && TargetMain &&
+			TargetMain->DlssPostAfterUpscale();
+		if (!lens_after_upscale)
+			dlss::InvalidateHistory();
 	}
 	svp_stats::cpu_end(svp_stats::CPU_MISC);
 	// creation can fail at VRAM exhaustion, fall back to the single stock pass this frame

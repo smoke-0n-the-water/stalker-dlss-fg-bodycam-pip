@@ -11,6 +11,9 @@ void ReleaseTargets();
 void ShutdownDevice();
 void BeginScene();
 void EndScene(bool invalidateHistory = false);
+// Texture mip bias while the scene is drawn: the main view's for the upscaler, the plain r__tf_mipbias
+// for the scope (SVP) pass, which is never upscaled. Called on every target switch.
+void SelectMipBias(bool scopePass);
 bool Active();
 bool Configured();
 // SSS 24's ssfx_upscaling_setup.x: 0 none, 1 FSR, 2 DLSS (while Active()).

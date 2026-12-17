@@ -3,6 +3,8 @@
 #include "Dlss/FrameGeneration.h"
 #endif
 #include "r4_rendertarget.h"
+#include "svp_optics.h"
+#include "svp_stats.h"
 #include "../../xrEngine/CustomHUD.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
@@ -176,15 +178,27 @@ ref_rt& CRenderTarget::phase_upscaler_camera_mv()
 // in svp_optics.cpp, where the lens meshes are still listed.
 void CRenderTarget::phase_svp_lens_motion()
 {
+	// DX11 too: DLSS reconstructs the lens from these vectors there as well. Without them a DX11 scope
+	// showed its raw render-resolution image (blocky, flickering leaves); only the frame generation
+	// check is DX12-only.
+#if defined(USE_DX11)
 #ifdef XR_DX12_BRIDGE
+	const bool fg_reads_motion = fg::NeedsSceneInputs();
+#else
+	const bool fg_reads_motion = false;
+#endif
 	if (this != RImplementation.TargetMain || !Device.true_pip_on || !Device.m_SecondViewport.IsSVPActive())
+		return;
+	// The Post-Upscale Lens slot runs after reconstruction, where the vectors are display-size twins
+	// that neither DLSS nor frame generation reads; phase_combine wrote them before the upscale.
+	if (upscaler_post)
 		return;
 	// Scoped frames only from here; the first reason the pass is skipped is logged on each change.
 	const char* skipped = nullptr;
 	if (ps_r__svp_fg_lens_motion <= 0.f) skipped = "r__svp_fg_lens_motion 0";
 	else if (RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty()) skipped = "no lens mesh this frame";
 	else if (!RImplementation.TargetSVP) skipped = "no scope target";
-	else if (!dlss::Active() && !fg::NeedsSceneInputs()) skipped = "neither DLSS nor frame generation reads motion";
+	else if (!dlss::Active() && !fg_reads_motion) skipped = "neither DLSS nor frame generation reads motion";
 	else
 	{
 		EnsureScopeShaders();
@@ -340,6 +354,111 @@ void CRenderTarget::phase_dlss_scope(float jitterX, float jitterY)
 	RCache.InvalidateTextures();
 }
 
+// Post-Upscale Lens (docs/adr/0002): the late lens slot of phase_combine (the Reference image, deferred
+// glass image, phase_3DSSReticle and the forward physical glass), run after reconstruction at display
+// size, before the bloom, DOF, LUT and the installed combine, which then grade the lens with the rest
+// of the frame. The post chain's scene targets are already their display-size twins here. The lens
+// passes also read rt_Generic_2, rt_Generic_temp and rt_Heat and write the Reference image's two
+// scene-extent intermediates: those trade storage with display-size stand-ins for the slot, so the
+// passes and their shaders stay unchanged. Depth is the scene depth reprojected to display size,
+// with the lenses' widened depth.
+void CRenderTarget::phase_lens_after_upscale()
+{
+	const u32 w = Device.dwWidth, h = Device.dwHeight;
+	const float fw = float(w), fh = float(h);
+	const auto stand_in = [w, h](ref_rt& rt, LPCSTR name, D3DFORMAT fmt)
+	{
+		if (rt && (rt->dwWidth != w || rt->dwHeight != h || rt->fmt != fmt))
+			rt.destroy();
+		if (!rt)
+			rt.create(name, w, h, fmt);
+	};
+	// rt_Generic_0 and rt_Position hold their display-size twins here: the copies below match them.
+	stand_in(rt_dlss_lens_temp, "$user$dlss_lens_temp", rt_Generic_0->fmt);
+	stand_in(rt_dlss_lens_generic2, "$user$dlss_lens_generic2", rt_Position->fmt);
+	stand_in(rt_dlss_lens_heat, "$user$dlss_lens_heat", rt_Heat->fmt);
+	stand_in(rt_dlss_lens_ocular, "$user$dlss_lens_ocular", D3DFMT_A16B16G16R16F);
+	stand_in(rt_dlss_lens_capture_tc, "$user$dlss_lens_capture_tc", D3DFMT_A16B16G16R16F);
+	if (!reported_pip_lens)
+	{
+		Msg("[Upscaler] Scope lenses drawn after reconstruction, before post-processing: native=%ux%u, scene=%ux%u",
+			w, h, dlss::RenderWidth(), dlss::RenderHeight());
+		reported_pip_lens = true;
+	}
+
+	// The scene without the lens (overlays, glass), a position copy, and heat at display pixels.
+	HW.pContext->CopyResource(rt_dlss_lens_temp->pSurface, rt_Generic_0->pSurface);
+	HW.pContext->CopyResource(rt_dlss_lens_generic2->pSurface, rt_Position->pSurface);
+	u32 offset;
+	FVF::TL* quad = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, offset);
+	quad[0].set(0, fh, EPS_S, 1, 0xffffffff, 0, 1);
+	quad[1].set(0, 0, EPS_S, 1, 0xffffffff, 0, 0);
+	quad[2].set(fw, fh, EPS_S, 1, 0xffffffff, 1, 1);
+	quad[3].set(fw, 0, EPS_S, 1, 0xffffffff, 1, 0);
+	RCache.Vertex.Unlock(4, g_combine->vb_stride);
+	u_setrt(rt_dlss_lens_heat, nullptr, nullptr, nullptr);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_ColorWriteEnable();
+	RCache.set_Geometry(g_combine);
+	RCache.set_Element(s_dlss_display_copy->E[1]);
+	RCache.set_c("dlss_display_copy_params", float(dlss::RenderWidth()) / fw, float(dlss::RenderHeight()) / fh,
+		dlss_post_jitter.x, dlss_post_jitter.y);
+	RCache.Render(D3DPT_TRIANGLELIST, offset, 0, 4, 0, 2);
+
+	phase_dlss_native_depth(dlss_post_jitter.x, dlss_post_jitter.y, true);
+	// Reticles mark stencil 254 and cutouts test it.
+	HW.pContext->ClearDepthStencilView(HW.pBaseZB, D3D_CLEAR_STENCIL, 1.f, 0);
+
+	// The Reference intermediates exist once a Reference image was drawn; without one there is
+	// nothing to trade, and the pass creates them at this size.
+	ref_rt* scene[] = {&rt_Generic_2, &rt_Generic_temp, &rt_Heat, &rt_scope_reference_ocular, &rt_scope_reference_capture_tc};
+	ref_rt* display[] = {&rt_dlss_lens_generic2, &rt_dlss_lens_temp, &rt_dlss_lens_heat, &rt_dlss_lens_ocular,
+		&rt_dlss_lens_capture_tc};
+	bool traded[5] = {};
+	for (u32 i = 0; i < 5; ++i)
+	{
+		traded[i] = (*scene[i])._get() != nullptr;
+		if (traded[i])
+			(*scene[i])->swap_storage(**display[i]);
+	}
+	RCache.InvalidateTextures();
+	RemapTextures();
+	upscaler_post = true;
+	set_viewport_size(HW.pContext, fw, fh);
+
+	if (scope_reference_current())
+	{
+		svp_stats::section_begin(svp_stats::SEC_D_OCULAR);
+		phase_scope_reference_ocular();
+		svp_stats::section_end(svp_stats::SEC_D_OCULAR);
+	}
+	if (scope_glass_deferred_current())
+		phase_scope_glass_image(); // the optical image over the glass, by the exit pupil's share
+	phase_3DSSReticle();
+	if (scope_glass_forward_layer_allowed() && prepare_scope_physical_glass())
+	{
+		u_setrt(rt_Generic_0, nullptr, rt_Position, baseZB);
+		RCache.set_CullMode(CULL_CCW);
+		RCache.set_Stencil(FALSE);
+		RCache.set_ColorWriteEnable();
+		svp_stats::section_begin(svp_stats::SEC_D_PHYSGLASS);
+		RImplementation.GMBase.r_dsgraph_render_physical_glass(ScopeGlassPass::forward);
+		svp_stats::section_end(svp_stats::SEC_D_PHYSGLASS);
+	}
+
+	upscaler_post = false;
+	for (u32 i = 0; i < 5; ++i)
+		if (traded[i])
+			(*scene[i])->swap_storage(**display[i]);
+	RCache.InvalidateTextures();
+	RemapTextures();
+	set_viewport_size(HW.pContext, fw, fh);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_ColorWriteEnable();
+}
+
 // Scene positions resampled to display pixels, for passes after reconstruction
 // that Load them by pixel coordinate.
 void CRenderTarget::dlss_display_position(float jitterX, float jitterY)
@@ -378,15 +497,20 @@ void CRenderTarget::dlss_post_twin(ref_rt& scene, float divisor, int resample)
 
 bool CRenderTarget::DlssPostAfterUpscale() const
 {
-	// Frames that are not reconstructed (scope views) keep the render-size chain.
+	// Frames that are not reconstructed keep the render-size chain.
 	if (dlss_post_twins.empty() || !dlss::Active())
 		return false;
 	if (dlss_post_frame != Device.dwFrame)
 	{
 		dlss_post_frame = Device.dwFrame;
-		// Not scope_3D_fake_enabled: 3DSS for GAMMA sets r__3Dfakescope 1 at game start,
-		// so only lens geometry actually drawn says a lens is in use.
-		dlss_post_frame_after = !dlss_post_scope_seen && !Device.m_SecondViewport.IsSVPActive();
+		// Post-Upscale Lens (r__svp_lens_after_upscale, docs/adr/0002): every frame takes this order and
+		// the lens slot runs after reconstruction at display size (phase_lens_after_upscale), so the
+		// order never flips when a scope comes up (the old Laser Fix colour flip).
+		// Without it, scoped frames keep the render-size chain. Not scope_3D_fake_enabled: 3DSS for
+		// GAMMA sets r__3Dfakescope 1 at game start, so only lens geometry actually drawn says a lens
+		// is in use.
+		dlss_post_frame_after = ps_r__svp_lens_after_upscale ||
+			(!dlss_post_scope_seen && !Device.m_SecondViewport.IsSVPActive());
 	}
 	return dlss_post_frame_after;
 }

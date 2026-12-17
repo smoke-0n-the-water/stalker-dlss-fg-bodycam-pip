@@ -139,8 +139,17 @@ void CControlAnimationBase::clear_override_animation()
 
 void CControlAnimationBase::set_override_animation(EMotionAnim anim, u32 index)
 {
+	// No argument (eAnimUndefined) means clear: the attack-on-run state ends its attack animation this way
+	// (finalize, critical_finalize). The lookup below read m_anim_storage[u32(-1)], memory far outside the
+	// vector: whether the override was cleared depended on what lay there, and in our engine it mostly was
+	// not, so a boar whose attack state restarted mid-swing kept stand_attack_run_* and charged non-stop.
+	if (anim == eAnimUndefined)
+	{
+		clear_override_animation();
+		return;
+	}
 	if (m_override_animation == anim) return;
-	if (!m_anim_storage[anim]) return;
+	if (u32(anim) >= m_anim_storage.size() || !m_anim_storage[anim]) return;
 
 	m_override_animation = anim;
 	m_override_animation_index = index;
@@ -150,7 +159,13 @@ void CControlAnimationBase::set_override_animation_script(EMotionAnim anim, u32 
 {
 	if (m_override_animation == anim) return;
 
-	if (!m_anim_storage[anim])
+	if (anim == eAnimUndefined)
+	{
+		clear_override_animation();
+		return;
+	}
+
+	if (u32(anim) >= m_anim_storage.size() || !m_anim_storage[anim])
 	{
 		Msg("![CControlAnimationBase] wrong animation id.");
 		return;

@@ -397,6 +397,19 @@ void CRender::level_Load(IReader* fs)
 		//		g_pGamePersistent->LoadTitle("st_loading_details");
 		g_pGamePersistent->LoadTitle();
 		Details->Load();
+
+		// Create Water Shader & Terrain height data (per-level flowmap & height atlas)
+		m_sun_frame[0] = m_sun_frame[1] = m_sun_frame[2] = 0;
+		if (RImplementation.o.ssfx_water)
+		{
+			if (TargetMain) TargetMain->s_ssfx_water.create("ssfx_water");
+			if (TargetSVP)  TargetSVP->s_ssfx_water.create("ssfx_water");
+		}
+		if (RImplementation.o.ssfx_terrain)
+		{
+			UpdateSSFXTerrain_Textures = true;
+			if (TargetMain) TargetMain->s_ssfx_terrain.create(TargetMain->b_ssfx_terrain, "ssfx_terrain_build");
+		}
 	}
 
 	// Sectors
@@ -626,8 +639,6 @@ void CRender::level_Unload()
 	shader_warmup_stop();
 	shader_prewarm_release();
 	scope_vslr_destroy(); // scope reflections hold this level's sectors and captured scene
-	extern void light_shadow_cache_release();
-	light_shadow_cache_release(); // cached shadow maps of this level's lights (lights_render.cpp)
 	GMBase.clear();
 	GMRainWet.clear();
 	for (sun::cascade& cascade : m_sun_cascades)

@@ -45,7 +45,8 @@ IBlender& tube_illumination_blender()
 	return blender;
 }
 
-// Port: composites into the scene targets, render-sized under DLSS (V0.4 drew at display size after its upscale).
+// Port: composites into the frame target, render-sized under DLSS before reconstruction, display-sized after it
+// with the post chain after reconstruction (as V0.4 drew after its upscale).
 void CRenderTarget::tube_illumination_composite(const ref_rt& target, bool night_vision)
 {
 	const auto& vp = Device.m_SecondViewport;
@@ -66,10 +67,13 @@ void CRenderTarget::tube_illumination_composite(const ref_rt& target, bool night
 	u32 offset = 0;
 	FVF::TL* v = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, offset);
 	const u32 colour = color_rgba(0, 0, 0, 255);
-	v[0].set(0, float(dlss::RenderHeight()), EPS_S, 1.f, colour, 0, 1);
+	// in the pixels screen_res maps: the scene before reconstruction, the display after it (the post chain
+	// after reconstruction, which the Post-Upscale Lens uses)
+	const float qw = float(RenderScreenWidth()), qh = float(RenderScreenHeight());
+	v[0].set(0, qh, EPS_S, 1.f, colour, 0, 1);
 	v[1].set(0, 0, EPS_S, 1.f, colour, 0, 0);
-	v[2].set(float(dlss::RenderWidth()), float(dlss::RenderHeight()), EPS_S, 1.f, colour, 1, 1);
-	v[3].set(float(dlss::RenderWidth()), 0, EPS_S, 1.f, colour, 1, 0);
+	v[2].set(qw, qh, EPS_S, 1.f, colour, 1, 1);
+	v[3].set(qw, 0, EPS_S, 1.f, colour, 1, 0);
 	RCache.Vertex.Unlock(4, g_combine->vb_stride);
 	auto draw = [&]()
 	{
@@ -84,7 +88,7 @@ void CRenderTarget::tube_illumination_composite(const ref_rt& target, bool night
 	svp_stats::section_begin(svp_stats::SEC_D_TUBESRC);
 	draw();
 	svp_stats::section_end(svp_stats::SEC_D_TUBESRC);
-	set_viewport_size(HW.pContext, float(dlss::RenderWidth()), float(dlss::RenderHeight()));
+	set_viewport_size(HW.pContext, float(target->dwWidth), float(target->dwHeight));
 	u_setrt(target, nullptr, nullptr, HW.pBaseZB);
 	RCache.set_Element(s_tube_illumination->E[1]);
 	svp_bind_lens_constants();

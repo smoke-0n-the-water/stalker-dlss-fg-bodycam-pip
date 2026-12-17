@@ -343,6 +343,56 @@ void CDetailManager::UpdateVisibleM()
 	float r_ssaCHEAP = 16 * r_ssaDISCARD;
     float fade_start_ssa = r_ssaDISCARD * ps_r__ssaDISCARD_fade_k;
 
+	// Grass shadow casters outside the view. The sun shadow pass draws this same list, so grass just past
+	// the left/right edge used to cast nothing onto ground that is on screen: a frustum-shaped hole in the
+	// grass shadows that filled in only when the camera turned. A slot outside the frustum is kept when the
+	// volume its shadow can sweep (its sphere moved along the sun ray by the tallest grass's shadow length)
+	// reaches into the view, and only within the grass shadow distance. Those slots skip the HOM test
+	// (it answers for the camera's view); the main pass clips their few off-screen instances.
+	bool shadow_ext = false;
+	Fvector shadow_shift = { 0.f, 0.f, 0.f };
+	float shadow_grow = 0.f;
+	float shadow_limit_sq = 0.f;
+#ifndef _EDITOR
+	if (psDeviceFlags2.test(rsGrassShadow) && ps_ssfx_grass_shadows.x > 0 && g_pGamePersistent
+		&& g_pGamePersistent->Environment().CurrentEnv)
+	{
+		Fvector sun = g_pGamePersistent->Environment().CurrentEnv->sun_dir; // from the sun, downward
+		sun.normalize_safe();
+		if (sun.y < -0.05f)
+		{
+			float height = 0.f;
+			for (CDetail* D : objects)
+				height = _max(height, D->bv_sphere.P.y + D->bv_sphere.R);
+			// the ray from the blade top to the ground, capped where the low sun stretches it past use
+			const float sweep = _min(height / _max(-sun.y, 0.2f), 10.f);
+			if (sweep > 0.f)
+			{
+				shadow_ext = true;
+				shadow_shift.mul(sun, sweep * 0.5f);
+				shadow_grow = sweep * 0.5f;
+				shadow_limit_sq = fade_limit * ps_ssfx_grass_shadows.y;
+			}
+		}
+	}
+#endif
+	// fcvNone when neither the sphere nor (with shadow_ext, within the shadow distance) its shadow sweep
+	// touches the view; a sweep-only hit sets shadow_only and asks the caller to test every plane again
+	auto test_view = [&](const Fsphere& sphere, u32& mask, bool& shadow_only) -> u32
+	{
+		const u32 res = View.testSphere(sphere.P, sphere.R, mask);
+		if (fcvNone != res || !shadow_ext || EYE.distance_to_sqr(sphere.P) > shadow_limit_sq + sphere.R * sphere.R)
+			return res;
+		Fvector swept;
+		swept.add(sphere.P, shadow_shift);
+		u32 sweep_mask = 0xff;
+		if (fcvNone == View.testSphere(swept, sphere.R + shadow_grow, sweep_mask))
+			return fcvNone;
+		shadow_only = true;
+		mask = 0xff;
+		return fcvPartial;
+	};
+
 	// pip the scope pass culls its spans by the same slot spheres, a frame without them draws unculled
 	const bool fill_bounds = ps_r__detail_shadow_cull != 0 ||
 		(ps_r__svp_grass_cull != 0 && RDEVICE.true_pip_on && RDEVICE.m_SecondViewport.IsSVPActive());
@@ -388,7 +438,8 @@ void CDetailManager::UpdateVisibleM()
 				continue;
 			}
 			u32 mask = 0xff;
-			u32 res = View.testSphere(MS.vis.sphere.P, MS.vis.sphere.R, mask);
+			bool block_shadow_only = false;
+			u32 res = test_view(MS.vis.sphere, mask, block_shadow_only);
 			if (fcvNone == res)
 			{
 				continue; // invisible-view frustum
@@ -412,16 +463,18 @@ void CDetailManager::UpdateVisibleM()
 				}
 
 				// if upper test = fcvPartial - test inner slots
+				bool shadow_only = false;
 				if (fcvPartial == res)
 				{
 					u32 _mask = mask;
-					u32 _res = View.testSphere(S.vis.sphere.P, S.vis.sphere.R, _mask);
+					u32 _res = test_view(S.vis.sphere, _mask, shadow_only);
 					if (fcvNone == _res)
 					{
 						continue; // invisible-view frustum
 					}
 				}
 #ifndef _EDITOR
+				if (!shadow_only)
 				{
 					extern int ps_r__svp_stats;
 					extern u32 svp_stats_hom_tested;
@@ -652,8 +705,14 @@ void CDetailManager::Render()
 
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_xform_world(Fidentity);
+#ifdef USE_DX11
+	texture_stream::set_grass_pass(true);
+#endif
 	if (UseVS()) hw_Render();
 	else soft_Render();
+#ifdef USE_DX11
+	texture_stream::set_grass_pass(false);
+#endif
 	RCache.set_CullMode(CULL_CCW);
 
 	g_pGamePersistent->m_pGShaderConstants->m_blender_mode.w = 0.0f; //--#SM+#-- Флaa eонцa ?aндa?a o?aвu [end of grass render]	

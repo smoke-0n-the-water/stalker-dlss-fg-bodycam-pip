@@ -47,8 +47,8 @@ void spike_frame_begin()
 		}
 		if (s_spike_avg > 0.f && f.render_ms > 8.f && f.render_ms > s_spike_avg * 1.6f && now >= s_spike_next_ms && s_spike_lines < 30)
 		{
-			Msg("* [FrameSpike] frame %u: render %.1f ms (avg %.1f), frame %.1f ms | scene search %.1f, sun %.1f, lights %.1f (shadow maps %u, %u redrawn into the cache, %u drawn without it), turn %.0f deg",
-				f.frame, f.render_ms, s_spike_avg, Device.fTimeDelta * 1000.f, f.traverse_ms, f.sun_ms, f.lights_ms, f.smaps, f.cache_builds, f.cache_misses, f.turn_deg);
+			Msg("* [FrameSpike] frame %u: render %.1f ms (avg %.1f), frame %.1f ms | scene search %.1f, sun %.1f, lights %.1f (shadow maps %u), turn %.0f deg",
+				f.frame, f.render_ms, s_spike_avg, Device.fTimeDelta * 1000.f, f.traverse_ms, f.sun_ms, f.lights_ms, f.smaps, f.turn_deg);
 			s_spike_next_ms = now + 200;
 			++s_spike_lines;
 		}
@@ -191,6 +191,9 @@ void CRender::Render()
 
 	if (m_bFirstFrameAfterReset)
 	{
+		UpdateSSFXTerrain_Textures = true;
+		m_sun_frame[0] = m_sun_frame[1] = m_sun_frame[2] = 0;
+
 		for (light* L : v_all_lights)//critical!!!
 			L->m_moving_frames = 0;
 
@@ -319,6 +322,14 @@ void CRender::renderGBuffer(bool clearGraph)
 		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_DYNAMIC);
 		GMBase.r_dsgraph_render_dynamic(0, clearGraph && !bus_mask);
 		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_DYNAMIC);
+
+		if (RImplementation.o.ssfx_ice)
+		{
+			HW.pContext->CopyResource(Target->rt_ssfx_temp->pSurface, Target->rt_Color->pSurface);
+			HW.pContext->CopyResource(Target->rt_ssfx_accum->pSurface, Target->rt_Position->pSurface);
+			GMBase.r_dsgraph_render_water(!svp_pass);
+		}
+
 		Target->disable_aniso();
 	}
 
@@ -383,17 +394,7 @@ void CRender::renderGBuffer(bool clearGraph)
 		PIX_EVENT_C(DEFER_PART1_SPLIT, dx10_marker_gbuffer);
 		// level
 		Target->phase_scene_begin();
-		if (Target == TargetMain) // pip weapon HUD only in the main view, not the scope image
-		{
-			renderMainHud(clearGraph);
-		}
-		else if (svp_pass) // pip the weapon renders through the scope at low mag, one unit inside and out
-		{
-			renderScopeHud();
-		}
-		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_LODS);
-		GMBase.r_dsgraph_render_lods(true, clearGraph);
-		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_LODS);
+		// SSS 24: grass first, then the position copy SSS reads, then the weapon HUD and LODs
 		// pip r__svp_skip_grass drops the near-grass field on the scope pass (mostly off a zoomed cone)
 		if (Details && !(svp_pass && ps_r__svp_skip_grass))
 		{
@@ -410,6 +411,19 @@ void CRender::renderGBuffer(bool clearGraph)
 				Details->svp_End();
 			g_svp_defer_detail_clear = false;
 		}
+		if (RImplementation.o.ssfx_core)
+			HW.pContext->CopyResource(Target->rt_Accumulator->pSurface, Target->rt_Position->pSurface);
+		if (Target == TargetMain) // pip weapon HUD only in the main view, not the scope image
+		{
+			renderMainHud(clearGraph);
+		}
+		else if (svp_pass) // pip the weapon renders through the scope at low mag, one unit inside and out
+		{
+			renderScopeHud();
+		}
+		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_LODS);
+		GMBase.r_dsgraph_render_lods(true, clearGraph);
+		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_LODS);
 		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_END);
 		if (!svp_pass) Target->phase_scope_glass_deferred();
 		Target->phase_scene_end();
@@ -443,6 +457,17 @@ void CRender::renderGBuffer(bool clearGraph)
 		Target->mark_msaa_edges();
 	}
 
+	if (RImplementation.o.ssfx_core)
+	{
+		Target->phase_ssfx_special_pos();
+
+		if (RImplementation.o.ssfx_terrain && UpdateSSFXTerrain_Textures && Target == TargetMain)
+		{
+			UpdateSSFXTerrain_Textures = false;
+			Target->phase_ssfx_build_terrain();
+		}
+	}
+
 	//	TODO: DX10: Implement DX10 rain.
 	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF))
 	{
@@ -456,6 +481,8 @@ void CRender::renderGBuffer(bool clearGraph)
 		// Save previus and current matrices
 		{
 			static Fmatrix mm_saved_viewproj;
+			static Fmatrix mm_prev_to_cur;
+			static bool mm_prev_to_cur_init = false;
 
 			if (!Device.m_SecondViewport.IsSVPFrame())
 			{
@@ -464,6 +491,18 @@ void CRender::renderGBuffer(bool clearGraph)
 				Target->Matrix_previous.mul(mm_saved_viewproj, Device.mInvView);
 				Target->Matrix_current.set(Device.matrices[0].mProject);
 				mm_saved_viewproj.set(unjittered_full);
+
+				// Matrix Prev -> Curr (SSS24)
+				if (!mm_prev_to_cur_init)
+				{
+					mm_prev_to_cur.set(Device.mView);
+					mm_prev_to_cur_init = true;
+				}
+				Fmatrix inv_prev, p2c;
+				inv_prev.invert(mm_prev_to_cur);
+				p2c.mul_43(Device.mView, inv_prev);
+				Target->Matrix_Prev_to_Cur.set(p2c);
+				mm_prev_to_cur.set(Device.mView);
 			}
 			else if (svp_pass)
 			{
@@ -476,6 +515,7 @@ void CRender::renderGBuffer(bool clearGraph)
 				Target->Matrix_current.set(Device.matrices[1].mProject);
 				svp_prev_inv_view.invert(Device.matrices_previous[1].mView);
 				Target->Position_previous.set(svp_prev_inv_view.c);
+				Target->Matrix_Prev_to_Cur.mul_43(Device.matrices[1].mView, svp_prev_inv_view);
 			}
 		}
 
@@ -648,7 +688,8 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
 		TargetSVP->SetActive();
 		svp_stats::section_begin(svp_stats::SEC_D_VOLBLUR);
-		if (RImplementation.o.ssfx_volumetric)
+		// r__svp_skip_volumetric: nothing was accumulated and the scope combine does not composite them
+		if (RImplementation.o.ssfx_volumetric && RImplementation.o.advancedpp && !ps_r__svp_skip_volumetric)
 			Target->phase_ssfx_volumetric_blur();
 		svp_stats::section_end(svp_stats::SEC_D_VOLBLUR);
 		phase = PHASE_NORMAL;
@@ -681,7 +722,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 	}
 
 	{
-		if (RImplementation.o.ssfx_volumetric)
+		if (RImplementation.o.ssfx_volumetric && RImplementation.o.advancedpp)
 		{
 			PIX_EVENT(phase_ssfx_volumetric_blur);
 			Target->phase_ssfx_volumetric_blur();
@@ -816,6 +857,9 @@ void CRender::render_forward()
 		CParticlesAsync::Wait();
 		if (Target == TargetMain && GMBase.bus_mask_runs()) GMBase.r_dsgraph_bus_keep_forward();
 		GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
+		// pip the scope view has no pass after an upscaler: it draws the main view's held effects here
+		if (Target != TargetMain && Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
+			GMBase.r_dsgraph_render_dlss_effects_scope();
 		// Effects held for after the upscaler, if this frame is not reconstructed after all
 		if (Target == TargetMain && !Target->DlssEffectsAfterUpscale())
 			GMBase.r_dsgraph_render_dlss_effects();

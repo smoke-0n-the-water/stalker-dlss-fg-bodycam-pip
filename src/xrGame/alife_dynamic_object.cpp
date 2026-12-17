@@ -18,7 +18,6 @@
 #include "xrServer.h"
 #include "level.h"
 #include "map_manager.h"
-#include "../xrServerEntities/script_engine.h"
 
 void CSE_ALifeDynamicObject::on_spawn()
 {
@@ -29,55 +28,19 @@ void CSE_ALifeDynamicObject::on_spawn()
 
 void CSE_ALifeDynamicObject::on_register()
 {
-	const bool record = ai().script_engine().lua_recording() && CPU::qpc_freq;
-	LPCSTR record_name = name();
-	const u32 record_id = static_cast<u32>(ID);
-	CScopedLuaRecordPhase total_phase(ai().script_engine(), "alife_register", "dynamic.total",
-		record_name, record_id, 0, record);
-
 	CSE_ALifeObject* object = this;
-	u32 parent_depth = 0;
-	const u64 parent_started = record ? CPU::QPC() : 0;
 	while (object->ID_Parent != ALife::_OBJECT_ID(-1))
 	{
 		object = ai().alife().objects().object(object->ID_Parent);
 		VERIFY(object);
-		++parent_depth;
 	}
-	if (parent_started)
-		ai().script_engine().record_native_profile("alife_register", "dynamic.parent_traversal",
-			record_name, record_id, CPU::QPC() - parent_started, parent_depth);
 
-	bool graph_object_exists = false;
-	{
-		const u64 started = record ? CPU::QPC() : 0;
-		graph_object_exists = alife().graph().level().object(object->ID, true) != nullptr;
-		if (started)
-			ai().script_engine().record_native_profile("alife_register", "dynamic.graph_level_lookup",
-				record_name, record_id, CPU::QPC() - started, graph_object_exists ? 1u : 0u);
-	}
-	if (!graph_object_exists)
-	{
-		CScopedLuaRecordPhase phase(ai().script_engine(), "alife_register", "dynamic.clear_client_data",
-			record_name, record_id, 0, record);
+	if (!alife().graph().level().object(object->ID, true))
 		clear_client_data();
-	}
 
-	::luabind::functor<void> funct;
-	bool has_callback = false;
-	{
-		const u64 started = record ? CPU::QPC() : 0;
-		has_callback = ai().script_engine().functor("_G.CSE_ALifeDynamicObject_on_register", funct);
-		if (started)
-			ai().script_engine().record_native_profile("alife_register", "dynamic.lua_lookup",
-				record_name, record_id, CPU::QPC() - started, has_callback ? 1u : 0u);
-	}
-	if (has_callback)
-	{
-		CScopedLuaRecordPhase phase(ai().script_engine(), "alife_register", "dynamic.lua_callback",
-			record_name, record_id, 0, record);
-		funct((u16)ID);
-	}
+    ::luabind::functor<void> funct;
+    if (ai().script_engine().functor("_G.CSE_ALifeDynamicObject_on_register", funct))
+        funct((u16)ID);
 }
 
 void CSE_ALifeDynamicObject::on_before_register()

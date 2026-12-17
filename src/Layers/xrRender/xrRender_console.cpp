@@ -176,6 +176,17 @@ int ps_r_fg_laser_fill_view = 0;
 // The most generated frames DLSS-G last reported (1 = 2x only), 0 = never started.
 // Hides 3x/4x in sessions that start without DLSS-G; updated whenever it starts.
 int ps_r_fg_dlss_frames_max = 0;
+// While frame generation runs: the most rendered frames in flight to the DX12 bridge, the one being built
+// included. Reflex cannot see the DX11 queue, which otherwise filled every bridge slot (0 = no cap).
+int ps_r_fg_queue_frames = 2;
+// Smart Frame Cap (Video > Basic, DX12 only): holds the presented frame rate, generated frames
+// included, under the refresh rate of the monitor holding the window, at OptiScaler's VRR Frame Cap
+// Calculator value 1000 / (1000/Hz + 0.3 ms) (223.9 at 240 Hz), through Reflex. Off by default: it is
+// for G-SYNC/FreeSync displays; on a fixed-refresh composed swapchain a cap just under the refresh
+// repeats a frame every ~15 and looked less smooth than uncapped (Walter, 2026-12-17).
+u32 ps_r_smart_frame_cap = 0;
+// a token, so the menu can tell an engine that has it (an integer has no token list)
+static xr_token smart_frame_cap_token[] = {{"off", 0}, {"on", 1}, {nullptr, 0}};
 // DX12-only: AMD FSR through the bridge (FSR 4 on supported Radeon GPUs).
 static xr_token upscaler_token_dx12[] = {{"off", 0}, {"dlss", 1}, {"fsr3", 2}, {"fsr4", 3}, {nullptr, 0}};
 #endif
@@ -342,22 +353,15 @@ float ps_r2_dhemi_light_flow = 0.1f;
 int ps_r2_dhemi_count = 5; // 5
 int ps_r2_shadow_omnipart_vischeck = 1;
 // Shadow maps drawn per frame for point/spot lights (a point light uses up to 6). The nearest lights keep
-// their shadows; the rest still light the scene, without a shadow. 0 = no limit.
-int ps_r__light_shadow_budget = 24;
+// their shadows; the rest still light the scene, without a shadow. 0 = no limit. 128: at 24 lights swapped
+// shadows and flickered (player report 2026-12-15); logged spots want 37-120 maps, the Bar about 130.
+int ps_r__light_shadow_budget = 128;
 // Shadow budget priority: lights whose centre is outside this cone (degrees, around the view direction)
 // count as r__light_shadow_budget_behind times farther. 0 = no cone, nearest first.
 int ps_r__light_shadow_budget_fov = 120;
 float ps_r__light_shadow_budget_behind = 3.f;
 // ms a light that had its shadow keeps a 30% nearer priority, so lights at the cut-off do not swap (0 = off).
 int ps_r__light_shadow_budget_hold = 500;
-// Static shadow cache: how many still lights keep the depth of their level geometry between frames (2.3 MB
-// each at 768, 9 MB at 1536); only moving things are redrawn. 0 = off.
-int ps_r__light_shadow_cache = 384;
-// Its video memory cap in MB: -1 = from the card (off at 4 GB and below, 128/256/512/1024 MB at 6/8/12/16 GB), 0 = off.
-int ps_r__light_shadow_cache_mb = -1;
-// While the game uses more than this percent of the driver's video memory budget, no light is added and the
-// oldest are freed (texture streaming keeps its memory). 0 = ignore the budget.
-int ps_r__light_shadow_cache_vram_pct = 95;
 // 1 logs frames whose main-thread render time is far over the recent average, split by phase ([FrameSpike]).
 int ps_r__spike_log = 0;
 // Sun shadow cascade refresh: frames each far cascade reuses its last shadow map before drawing it again
@@ -533,6 +537,20 @@ float hud_fov_aim_factor = 0;
 int interpolation_based_scope_zoom = 0;
 
 // Screen Space Shaders Stuff
+int trees_branches_cullmode = 0;
+int trees_trunk_alphamask = 0;
+Fvector4 ps_ssfx_flowmap_setup = { 0, 0, 0, 0 }; // Scale and UV ( internal setup )
+Fvector4 ps_ssfx_ice = { 0.1f, 0.35f, 0.4f, 2.5f }; // Transparency, Reflection, Refraction, Texture Scale
+Fvector4 ps_ssfx_ice_color_close = { 0.6f, 0.9f, 1.0f, 1.0f };
+Fvector3 ps_ssfx_ice_color_far = { 1, 1, 1 };
+
+Fvector3 ps_ssfx_sun_delay = { 0, 1, 2 };
+Fvector3 ps_ssfx_sun_resolution = { 1536, 2048, 2560 }; // 1024 1536 2048 2560 3072 4096
+
+Fvector4 ps_ssfx_dev_1 = { 0,0,0,0 };
+Fvector4 ps_ssfx_dev_2 = { 0,0,0,0 };
+Fvector4 ps_ssfx_dev_3 = { 0,0,0,0 };
+
 Fvector4 ps_ssfx_floravariation = { 0.025, 0.1, 0.025, 0.05 }; // Grass Int, Grass Freq, Foliage Int, Foliage Freq ( 0.025, 0.1, 0.03, 0.05 )
 Fvector4 ps_ssfx_motionblur = { 6, 0, 0, 0 }; // Samples, Intensity, Only HUD, -
 Fvector4 ps_ssfx_taa = { 1, 0.5f, 0.6f, 0 }; // Enable, Jitter, Sharpness, -
@@ -552,7 +570,7 @@ Fvector4 ps_ssfx_bloom_1 = { 3.5f, 3.0f, 0.0f, 0.6f }; // Threshold, Exposure, -
 Fvector4 ps_ssfx_bloom_2 = { 3.0f, 1.5f, 1.5f, 1.0f }; // Blur Radius, Vibrance, Lens, Dirt
 
 Fvector4 ps_ssfx_sss_quality = { 12.0f, 4.0f, 1.0f, 1.0f }; // Dir Samples, Omni Samples, Dir Enable, Omni Enable
-Fvector4 ps_ssfx_sss = { 1.0f, 1.0f, 1.0f, 0.0f }; // Dir Len, Omni Len, Grass shadows, -
+Fvector4 ps_ssfx_sss = { 1.0f, 1.0f, 1.0f, 1.0f }; // Dir Len, Omni Len, Grass shadows, FadeDist Mul
 
 float ps_ssfx_hud_hemi = 0.15f; // HUD Hemi Offset
 
@@ -564,9 +582,9 @@ int ps_ssfx_ao_quality = 4; // AO Samples
 Fvector4 ps_ssfx_ao = { 1.0f, 5.0f, 1.0f, 2.5f }; // Res, AO int, Blur, Radius
 Fvector4 ps_ssfx_ao_setup1 = { 150.0, 1.0, 1.0, 0.0 }; // Distance, HUD, Flora, Max OCC
 
-Fvector4 ps_ssfx_water = { 1.0f, 0.8f, 1.0f, 0.0f }; // Res, Blur, Blur Perlin, -
+Fvector4 ps_ssfx_water = { 1.0f, 0.8f, 1.0f, 1.0f }; // Res, Blur, Blur Perlin, Water Scale
 Fvector3 ps_ssfx_water_quality = { 1.0, 2.0, 0.0 }; // SSR Quality, Parallax Quality, -
-Fvector4 ps_ssfx_water_setup1 = { 0.6f, 3.0f, 0.3f, 0.05f }; // Distortion, Turbidity, Softborder, Parallax Height
+Fvector4 ps_ssfx_water_setup1 = { 0.6f, 3.0f, 1.0f, 0.05f }; // Distortion, Turbidity, Flow Speed, Parallax Height
 Fvector4 ps_ssfx_water_setup2 = { 0.8f, 6.0f, 0.3f, 0.5f }; // Reflection, Specular, Caustics, Ripples
 
 int ps_ssfx_ssr_quality = 0; // Quality
@@ -577,7 +595,7 @@ Fvector4 ps_ssfx_terrain_quality = { 8, 0, 0, 0 };
 Fvector4 ps_ssfx_terrain_offset = { 0, 0, 0, 0 };
 
 Fvector3 ps_ssfx_shadows = { 256, 1536, 0.0f }; // LOD min res, LOD max res, -
-Fvector4 ps_ssfx_volumetric = { 1.0f, 1.0f, 3.0f, 1.0f }; // Force Volumetric, Vol Intensity, Vol Quality, -
+Fvector4 ps_ssfx_volumetric = { 1.0f, 1.0f, 3.0f, 0.07f }; // Force Volumetric, Vol Intensity, Vol Quality, Vol Max
 
 Fvector3 ps_ssfx_shadow_bias = { 0.4f, 0.03f, 0.0f };
 
@@ -639,6 +657,8 @@ int ps_r__tex_wait_log  = 0;  // log frames whose render thread waited at least 
 int ps_r__tex_vram_log  = 0;  // seconds between VRAM usage/budget lines, 0 = off
 int ps_r__tex_stream_vram_pct  = 90; // streaming VRAM target, percent of the driver budget; 0 = no budget
 int ps_r__tex_stream           = 1;  // 0: drawn textures go to full detail and stay there, new textures load whole
+// 1: grass, terrain and animated models (NPCs, mutants) stream first at full detail and stay 25 s out of view
+int ps_r__tex_stream_priority  = 1;
 // Texture streaming budget (Video > Basic): how much video memory the game may fill before textures stop going to
 // full detail. Under it (with room to spare) every visible texture streams to full detail; near it the on-screen size
 // estimate picks the detail; over it only the weapon, UI and sky are upgraded. auto = the card's memory less a reserve,
@@ -660,13 +680,13 @@ int ps_r__tex_res_batch_mb      = 256; // most texture memory one pass unloads (
 int ps_r__tex_res_swaps_per_frame = 4;  // LOD swaps CResourceManager::ApplyTextureSwaps() installs per frame
 int ps_r__tex_res_swap_mb         = 16; // most texture memory one frame's batch of swaps installs
 
-int ps_r__swapchain_buffers = 2;
-int ps_r__max_frame_latency = 0;
+int ps_r__swapchain_buffers = 3;
+int ps_r__max_frame_latency = 3;
 int ps_r__sun_minmax_lean = 1;
 int ps_r__dsgraph_sort_memo = 1;
 int ps_r__dx11_layout_memo = 1;
-int ps_r__light_scissor = 0;
-int ps_r__light_lean = 0;
+int ps_r__light_scissor = 1;
+int ps_r__light_lean = 1;
 int ps_r__device_state_interval = 1;
 int ps_r__smap_null_ps = 1;
 int ps_r__sun_lod_skip = 1;
@@ -1808,7 +1828,7 @@ void xrRender_initconsole()
 
 	Fvector tw_min, tw_max;
 
-	CMD4(CCC_Float, "r__geometry_lod", &ps_r__LOD, 0.1f, 1.5f);
+	CMD4(CCC_Float, "r__geometry_lod", &ps_r__LOD, 0.1f, 2.5f);
 	//.	CMD4(CCC_Float,		"r__geometry_lod_pow",	&ps_r__LOD_Power,			0,		2		);
 
 	//.	CMD4(CCC_Float,		"r__detail_density",	&ps_r__Detail_density,		.05f,	0.99f	);
@@ -2072,6 +2092,8 @@ void xrRender_initconsole()
     CMD4(CCC_Integer, "r_fg_laser_fill", &ps_r_fg_laser_fill, 0, 1);
     CMD4(CCC_UnsavedInteger, "r_fg_laser_fill_view", &ps_r_fg_laser_fill_view, 0, 1);
     CMD4(CCC_Integer, "r_fg_dlss_frames_max", &ps_r_fg_dlss_frames_max, 0, 5);
+    CMD4(CCC_Integer, "r_fg_queue_frames", &ps_r_fg_queue_frames, 0, 3);
+    CMD3(CCC_Token, "r_smart_frame_cap", &ps_r_smart_frame_cap, smart_frame_cap_token);
 #endif
 	CMD3(CCC_Token, "r_fsr3_quality", &ps_r_fsr3_quality, fsr3_quality_token);
 	CMD3(CCC_Token, "r_dlss_preset", &ps_r_dlss_preset, dlss_preset_token);
@@ -2148,6 +2170,20 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "interpolation_based_scope_zoom", &interpolation_based_scope_zoom, 0, 1);
 
 	// Screen Space Shaders
+	CMD4(CCC_Integer, "trees_branches_cullmode_none", &trees_branches_cullmode, 0, 1);
+	CMD4(CCC_Integer, "trees_trunk_alphamask", &trees_trunk_alphamask, 0, 1);
+	CMD4(CCC_Vector4, "ssfx_flowmap_setup", &ps_ssfx_flowmap_setup, Fvector4().set(-1, -1, -1, -1), Fvector4().set(1, 1, 1, 1));
+	CMD4(CCC_Vector4, "ssfx_ice", &ps_ssfx_ice, Fvector4().set(0, 0, 0, 0), Fvector4().set(1, 1, 1, 10));
+	CMD4(CCC_Vector4, "ssfx_ice_color_close", &ps_ssfx_ice_color_close, Fvector4().set(0, 0, 0, 0), Fvector4().set(1, 1, 1, 2));
+	CMD4(CCC_Vector3, "ssfx_ice_color_far", &ps_ssfx_ice_color_far, Fvector3().set(0, 0, 0), Fvector3().set(1, 1, 1));
+
+	CMD4(CCC_Vector3, "ssfx_cascades_resolution", &ps_ssfx_sun_resolution, Fvector3().set(0, 0, 0), Fvector3().set(4096, 4096, 4096));
+	CMD4(CCC_Vector3, "ssfx_cascades_delay", &ps_ssfx_sun_delay, Fvector3().set(0, 0, 0), Fvector3().set(5, 5, 5));
+
+	CMD4(CCC_Vector4, "ssfx_dev_1", &ps_ssfx_dev_1, Fvector4().set(-1000, -1000, -1000, -1000), Fvector4().set(1000, 1000, 1000, 1000));
+	CMD4(CCC_Vector4, "ssfx_dev_2", &ps_ssfx_dev_2, Fvector4().set(-1000, -1000, -1000, -1000), Fvector4().set(1000, 1000, 1000, 1000));
+	CMD4(CCC_Vector4, "ssfx_dev_3", &ps_ssfx_dev_3, Fvector4().set(-1000, -1000, -1000, -1000), Fvector4().set(1000, 1000, 1000, 1000));
+
 	CMD4(CCC_Vector4, "ssfx_floravariation", &ps_ssfx_floravariation, Fvector4().set(0, 0, 0, 0), Fvector4().set(10, 1, 10, 1));
 	CMD4(CCC_Vector4, "ssfx_taa", &ps_ssfx_taa, Fvector4().set(0, 0, 0, 0), Fvector4().set(1, 1, 2, 1));
 	CMD4(CCC_Vector4, "ssfx_motionblur", &ps_ssfx_motionblur, Fvector4().set(1, 0, 0, 0), Fvector4().set(16, 2, 1, 100));
@@ -2166,7 +2202,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Vector4, "ssfx_bloom_1", &ps_ssfx_bloom_1, Fvector4().set(1, 1, 0, 0), Fvector4().set(10, 100, 100, 10));
 	CMD4(CCC_Vector4, "ssfx_bloom_2", &ps_ssfx_bloom_2, Fvector4().set(1, 0, 0, 0), Fvector4().set(5, 10, 10, 10));
 	CMD4(CCC_Vector4, "ssfx_sss_quality", &ps_ssfx_sss_quality, Fvector4().set(1, 1, 0, 0), Fvector4().set(24, 12, 1, 1));
-	CMD4(CCC_Vector4, "ssfx_sss", &ps_ssfx_sss, Fvector4().set(0, 0, 0, 0), Fvector4().set(3, 3, 1, 1));
+	CMD4(CCC_Vector4, "ssfx_sss", &ps_ssfx_sss, Fvector4().set(0, 0, 0, 0), Fvector4().set(3, 3, 1, 2));
 
 	CMD4(CCC_Float, "ssfx_hud_hemi", &ps_ssfx_hud_hemi, 0.0f, 1.0f);
 
@@ -2178,9 +2214,9 @@ void xrRender_initconsole()
 	CMD4(CCC_Vector4, "ssfx_ao", &ps_ssfx_ao, Fvector4().set(0, 0, 0, 0), Fvector4().set(8, 10, 1, 10));
 	CMD4(CCC_Vector4, "ssfx_ao_setup1", &ps_ssfx_ao_setup1, Fvector4().set(0, 0, 0, 0), Fvector4().set(300, 1, 1, 1));
 
-	CMD4(CCC_Vector4, "ssfx_water", &ps_ssfx_water, Fvector4().set(1, 0, 0, 0), Fvector4().set(8, 1, 1, 0));
+	CMD4(CCC_Vector4, "ssfx_water", &ps_ssfx_water, Fvector4().set(1, 0, 0, 0.1), Fvector4().set(8, 1, 1, 5));
 	CMD4(CCC_Vector3, "ssfx_water_quality", &ps_ssfx_water_quality, Fvector3().set(0, 0, 0), Fvector3().set(4, 3, 0));
-	CMD4(CCC_Vector4, "ssfx_water_setup1", &ps_ssfx_water_setup1, Fvector4().set(0, 0, 0, 0), Fvector4().set(2, 10, 1, 0.1));
+	CMD4(CCC_Vector4, "ssfx_water_setup1", &ps_ssfx_water_setup1, Fvector4().set(0, 0, 0, 0), Fvector4().set(2, 10, 3, 0.1));
 	CMD4(CCC_Vector4, "ssfx_water_setup2", &ps_ssfx_water_setup2, Fvector4().set(0, 0, 0, 0), Fvector4().set(1, 10, 1, 1));
 
 	CMD4(CCC_Integer, "ssfx_ssr_quality", &ps_ssfx_ssr_quality, 0, 5);
@@ -2191,7 +2227,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Vector4, "ssfx_terrain_offset", &ps_ssfx_terrain_offset, Fvector4().set(-1, -1, -1, -1), Fvector4().set(1, 1, 1, 1));
 
 	CMD4(CCC_Vector3, "ssfx_shadows", &ps_ssfx_shadows, Fvector3().set(128, 1536, 0), Fvector3().set(1536, 4096, 0));
-	CMD4(CCC_Vector4, "ssfx_volumetric", &ps_ssfx_volumetric, Fvector4().set(0, 0, 1.0, 1.0), Fvector4().set(1.0, 5.0, 5.0, 16.0));
+	CMD4(CCC_Vector4, "ssfx_volumetric", &ps_ssfx_volumetric, Fvector4().set(0, 0, 1.0, 0), Fvector4().set(1.0, 5.0, 5.0, 1.0));
 
 	CMD4(CCC_Vector3, "ssfx_shadow_bias", &ps_ssfx_shadow_bias, Fvector3().set(0, 0, 0), Fvector3().set(1.0, 1.0, 1.0));
 
@@ -2218,7 +2254,7 @@ void xrRender_initconsole()
 
 	CMD4(CCC_Vector4, "ssfx_blood_decals", &ps_ssfx_blood_decals, Fvector4().set(0, 0, 0, 0), Fvector4().set(5, 5, 0, 0));
 
-	CMD4(CCC_Vector4, "ssfx_rain_drops_setup", &ps_ssfx_rain_drops_setup, Fvector4().set(1000, 10, 0, 0), Fvector4().set(5000, 30, 0, 0));
+	CMD4(CCC_Vector4, "ssfx_rain_drops_setup", &ps_ssfx_rain_drops_setup, Fvector4().set(1000, 10, 0, 0), Fvector4().set(5000, 50, 0, 0));
 	CMD4(CCC_Vector4, "ssfx_rain_1", &ps_ssfx_rain_1, Fvector4().set(0, 0, 0, 0), Fvector4().set(10, 5, 5, 2));
 	CMD4(CCC_Vector4, "ssfx_rain_2", &ps_ssfx_rain_2, Fvector4().set(0, 0, 0, 0), Fvector4().set(1, 10, 10, 10));
 	CMD4(CCC_Vector4, "ssfx_rain_3", &ps_ssfx_rain_3, Fvector4().set(0, 0, 0, 0), Fvector4().set(1, 10, 10, 10));
@@ -2272,9 +2308,6 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__light_shadow_budget_fov", &ps_r__light_shadow_budget_fov, 0, 360);
 	CMD4(CCC_Float, "r__light_shadow_budget_behind", &ps_r__light_shadow_budget_behind, 1.f, 100.f);
 	CMD4(CCC_Integer, "r__light_shadow_budget_hold", &ps_r__light_shadow_budget_hold, 0, 5000);
-	CMD4(CCC_Integer, "r__light_shadow_cache", &ps_r__light_shadow_cache, 0, 1024);
-	CMD4(CCC_Integer, "r__light_shadow_cache_mb", &ps_r__light_shadow_cache_mb, -1, 8192);
-	CMD4(CCC_Integer, "r__light_shadow_cache_vram_pct", &ps_r__light_shadow_cache_vram_pct, 0, 100);
 	CMD4(CCC_Integer, "r__spike_log", &ps_r__spike_log, 0, 1);
 	CMD4(CCC_Integer, "r__sun_cache_mid", &ps_r__sun_cache_mid, 0, 3);
 	CMD4(CCC_Integer, "r__sun_cache_far", &ps_r__sun_cache_far, 0, 3);
@@ -2378,6 +2411,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__tex_vram_log",         &ps_r__tex_vram_log,         0,   3600 );
 	CMD4(CCC_Integer, "r__tex_stream_vram_pct",  &ps_r__tex_stream_vram_pct,  0,   100  );
 	CMD4(CCC_Integer, "r__tex_stream",           &ps_r__tex_stream,           0,   1    );
+	CMD4(CCC_Integer, "r__tex_stream_priority",  &ps_r__tex_stream_priority,  0,   1    );
 #if defined(USE_DX11)
 	CMD4(CCC_SupportedToken, "r__tex_stream_budget", &ps_r__tex_stream_budget, tex_stream_budget_token, &TexStreamBudgetSupported);
 #else

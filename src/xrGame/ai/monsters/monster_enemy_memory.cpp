@@ -35,13 +35,6 @@ void CMonsterEnemyMemory::update()
 	VERIFY(monster->g_Alive());
 
 	CMonsterHitMemory& monster_hit_memory = monster->HitMemory;
-	const Fvector monster_position = monster->Position();
-	const float feel_recent_hit_distance = monster->get_feel_enemy_who_just_hit_max_distance();
-	const float feel_sound_distance = monster->get_feel_enemy_who_made_sound_max_distance();
-	const float feel_enemy_distance = monster->get_feel_enemy_max_distance();
-	const float feel_recent_hit_distance_sqr = _sqr(feel_recent_hit_distance);
-	const float feel_sound_distance_sqr = _sqr(feel_sound_distance);
-	const float feel_enemy_distance_sqr = _sqr(feel_enemy_distance);
 
 	typedef CObjectManager<const CEntityAlive>::OBJECTS objects_list;
 
@@ -52,8 +45,9 @@ void CMonsterEnemyMemory::update()
 		if (CEntityAlive* enemy = smart_cast<CEntityAlive*>(monster->HitMemory.get_last_hit_object()))
 		{
 			if (monster->CCustomMonster::useful(&monster->memory().enemy(), enemy) &&
-				feel_recent_hit_distance > 0.f &&
-				monster_position.distance_to_sqr(enemy->Position()) < feel_recent_hit_distance_sqr)
+				monster->Position().distance_to(enemy->Position())
+				<
+				monster->get_feel_enemy_who_just_hit_max_distance())
 			{
 				add_enemy(enemy);
 
@@ -77,14 +71,12 @@ void CMonsterEnemyMemory::update()
 		{
 			if (CEntityAlive const* enemy = smart_cast<CEntityAlive const*>(sound.who))
 			{
-				const Fvector enemy_position = enemy->Position();
-				const float xz_dist_sqr = monster_position.distance_to_xz_sqr(enemy_position);
-				const float y_dist = _abs(monster_position.y - enemy_position.y);
+				float const xz_dist = monster->Position().distance_to_xz(enemy->Position());
+				float const y_dist = _abs(monster->Position().y - enemy->Position().y);
 
 				if (monster->CCustomMonster::useful(&monster->memory().enemy(), enemy) &&
 					y_dist < 10 &&
-					feel_sound_distance > 0.f &&
-					xz_dist_sqr < feel_sound_distance_sqr)
+					xz_dist < monster->get_feel_enemy_who_made_sound_max_distance())
 				{
 					add_enemy(enemy);
 
@@ -104,21 +96,21 @@ void CMonsterEnemyMemory::update()
 	     ++I)
 	{
 		const CEntityAlive* enemy = *I;
-		const bool feel_enemy = feel_enemy_distance > 0.f &&
-			monster_position.distance_to_sqr(enemy->Position()) < feel_enemy_distance_sqr;
+		const bool feel_enemy = monster->Position().distance_to(enemy->Position())
+			<
+			monster->get_feel_enemy_max_distance();
 
 		if (feel_enemy || monster->memory().visual().visible_now(*I))
 			add_enemy(*I);
 	}
 
+	float const feel_enemy_max_distance = monster->get_feel_enemy_max_distance();
 	if (g_actor)
 	{
-		const Fvector actor_position = g_actor->Position();
-		const float xz_dist_sqr = monster_position.distance_to_xz_sqr(actor_position);
-		const float y_dist = _abs(monster_position.y - actor_position.y);
+		float const xz_dist = monster->Position().distance_to_xz(g_actor->Position());
+		float const y_dist = _abs(monster->Position().y - g_actor->Position().y);
 
-		if (feel_enemy_distance > 0.f &&
-			xz_dist_sqr < feel_enemy_distance_sqr &&
+		if (xz_dist < feel_enemy_max_distance &&
 			y_dist < 10 &&
 			monster->memory().enemy().is_useful(g_actor) &&
 			g_actor->memory().visual().visible_now(monster))
@@ -134,7 +126,7 @@ void CMonsterEnemyMemory::update()
 	for (ENEMIES_MAP_IT it = m_objects.begin(); it != m_objects.end(); it++)
 	{
 		u8 relation_value = u8(monster->tfGetRelationType(it->first));
-		float dist = monster_position.distance_to(it->second.position);
+		float dist = monster->Position().distance_to(it->second.position);
 		it->second.danger = (1 + relation_value * relation_value * relation_value) / (1 + dist);
 	}
 }
@@ -212,20 +204,6 @@ const CEntityAlive* CMonsterEnemyMemory::get_enemy()
 	return (0);
 }
 
-const CEntityAlive* CMonsterEnemyMemory::get_enemy(SMonsterEnemy& enemy_info)
-{
-	enemy_info.time = 0;
-
-	ENEMIES_MAP_IT it = find_best_enemy();
-	if (it != m_objects.end())
-	{
-		enemy_info = it->second;
-		return it->first;
-	}
-
-	return (0);
-}
-
 SMonsterEnemy CMonsterEnemyMemory::get_enemy_info()
 {
 	SMonsterEnemy ret_val;
@@ -239,39 +217,51 @@ SMonsterEnemy CMonsterEnemyMemory::get_enemy_info()
 
 ENEMIES_MAP_IT CMonsterEnemyMemory::find_best_enemy()
 {
-	ENEMIES_MAP_IT best_at_home = m_objects.end();
-	ENEMIES_MAP_IT best_anywhere = m_objects.end();
-	float max_home_value = 0.f;
-	float max_any_value = 0.f;
+	ENEMIES_MAP_IT it = m_objects.end();
+	float max_value = 0.f;
 
+	// find best at home first
 	for (ENEMIES_MAP_IT I = m_objects.begin(); I != m_objects.end(); I++)
 	{
-		if (I->second.danger > max_any_value)
+		if (!monster->Home->at_home(I->second.position)) continue;
+		if (I->second.danger > max_value)
 		{
-			max_any_value = I->second.danger;
-			best_anywhere = I;
-		}
-
-		if (monster->Home->at_home(I->second.position) && I->second.danger > max_home_value)
-		{
-			max_home_value = I->second.danger;
-			best_at_home = I;
+			max_value = I->second.danger;
+			it = I;
 		}
 	}
 
-	return best_at_home != m_objects.end() ? best_at_home : best_anywhere;
+	// there is no best enemies at home
+	if (it == m_objects.end())
+	{
+		// find any
+		max_value = 0.f;
+		for (ENEMIES_MAP_IT I = m_objects.begin(); I != m_objects.end(); I++)
+		{
+			if (I->second.danger > max_value)
+			{
+				max_value = I->second.danger;
+				it = I;
+			}
+		}
+	}
+
+	return it;
 }
 
-bool CMonsterEnemyMemory::remove_links(CObject* O)
+void CMonsterEnemyMemory::remove_links(CObject* O)
 {
+	if (monster)
+	{
+		monster->EnemyMan.remove_links(O);
+	}
+
 	for (ENEMIES_MAP_IT I = m_objects.begin(); I != m_objects.end(); ++I)
 	{
 		if ((*I).first == O)
 		{
 			m_objects.erase(I);
-			return true;
+			break;
 		}
 	}
-
-	return false;
 }

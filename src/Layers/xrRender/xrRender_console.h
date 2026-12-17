@@ -25,6 +25,17 @@ enum
 };
 extern ECORE_API u32 ps_r_upscaler_sunshafts;
 extern ECORE_API int ps_r_dlss_hdr_input;
+extern ECORE_API int trees_branches_cullmode;
+extern ECORE_API int trees_trunk_alphamask;
+extern ECORE_API Fvector3 ps_ssfx_sun_resolution;
+extern ECORE_API Fvector3 ps_ssfx_sun_delay;
+extern ECORE_API Fvector4 ps_ssfx_flowmap_setup;
+extern ECORE_API Fvector4 ps_ssfx_ice;
+extern ECORE_API Fvector4 ps_ssfx_ice_color_close;
+extern ECORE_API Fvector3 ps_ssfx_ice_color_far;
+extern ECORE_API Fvector4 ps_ssfx_dev_1;
+extern ECORE_API Fvector4 ps_ssfx_dev_2;
+extern ECORE_API Fvector4 ps_ssfx_dev_3;
 extern ECORE_API float ps_ssfx_fog_scattering;
 extern ECORE_API Fvector4 ps_ssfx_motionblur;
 extern ECORE_API Fvector4 ps_ssfx_taa;
@@ -217,18 +228,13 @@ extern ECORE_API int ps_r__light_shadow_budget;
 extern ECORE_API int ps_r__light_shadow_budget_fov;
 extern ECORE_API float ps_r__light_shadow_budget_behind;
 extern ECORE_API int ps_r__light_shadow_budget_hold;
-extern ECORE_API int ps_r__light_shadow_cache;
-extern ECORE_API int ps_r__light_shadow_cache_mb;
-extern ECORE_API int ps_r__light_shadow_cache_vram_pct;
-// true when the static shadow cache can keep lights (lights_render.cpp)
-bool light_shadow_cache_active();
 extern ECORE_API int ps_r__spike_log;
 // Main-thread render times of the current frame, for the r__spike_log line (r4_R_render.cpp)
 struct FrameSpikeTimes
 {
 	u32 frame = 0;
 	float render_ms = 0.f, traverse_ms = 0.f, sun_ms = 0.f, lights_ms = 0.f, turn_deg = 0.f;
-	u32 smaps = 0, cache_builds = 0, cache_misses = 0;
+	u32 smaps = 0;
 };
 extern FrameSpikeTimes g_spike;
 extern ECORE_API int ps_r__sun_cache_mid;
@@ -462,6 +468,7 @@ extern ECORE_API int ps_r__tex_evict_interval;
 extern ECORE_API int ps_r__tex_nowait;
 extern ECORE_API int ps_r__tex_stream_vram_pct;
 extern ECORE_API int ps_r__tex_stream;
+extern ECORE_API int ps_r__tex_stream_priority;
 extern ECORE_API u32 ps_r__tex_stream_budget;
 extern ECORE_API int ps_r__tex_wait_log;
 extern ECORE_API int ps_r__tex_vram_log;
@@ -481,7 +488,7 @@ extern ECORE_API int ps_r__tex_res_demotes_inflight;
 
 // dxgi swapchain depth, needs vid_restart to apply, flip-discard requires >= 2
 extern ECORE_API int ps_r__swapchain_buffers;
-// IDXGIDevice1::SetMaximumFrameLatency cap, 0 leaves the driver default
+// IDXGIDevice1::SetMaximumFrameLatency cap, 0 = 3 (also gives flip-discard 3 buffers)
 extern ECORE_API int ps_r__max_frame_latency;
 // 0 generates the sun minmax shadow map on every cascade like today, 1 skips the cascades no consumer reads
 extern ECORE_API int ps_r__sun_minmax_lean;
@@ -502,6 +509,7 @@ extern ECORE_API int ps_r__light_lean;
 extern ECORE_API int ps_r__device_state_interval;
 // 0 scans every constant buffer slot on every draw like today, 1 walks only the bound slots, 2 also runs the full scan and reports misses
 extern ECORE_API int ps_r__cb_dirty_list;
+
 
 extern void xrRender_initconsole();
 extern BOOL xrRender_test_hw();

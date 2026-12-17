@@ -506,25 +506,47 @@ void CRender::create()
 	// Check if SSS shaders exist
 	string_path fn;
 	o.ssfx_core = FS.exist(fn, "$game_shaders$", "r3\\screenspace_common", ".h") ? 1 : 0;
-	o.ssfx_rain = FS.exist(fn, "$game_shaders$", "r3\\effects_rain_splash", ".ps") ? 1 : 0;
-	o.ssfx_blood = FS.exist(fn, "$game_shaders$", "r3\\effects_wallmark_blood", ".ps") ? 1 : 0;
-	o.ssfx_branches = FS.exist(fn, "$game_shaders$", "r3\\deffer_tree_branch_aref_bump-hq", ".ps") ? 1 : 0;
-	o.ssfx_hud_raindrops = FS.exist(fn, "$game_shaders$", "r3\\deffer_base_hud_bump", ".ps") ? 1 : 0;
-	o.ssfx_ssr = FS.exist(fn, "$game_shaders$", "r3\\ssfx_ssr", ".ps") ? 1 : 0;
-	o.ssfx_terrain = FS.exist(fn, "$game_shaders$", "r3\\deffer_terrain_high_flat_d", ".ps") ? 1 : 0;
-	o.ssfx_volumetric = FS.exist(fn, "$game_shaders$", "r3\\ssfx_volumetric_blur", ".ps") ? 1 : 0;
-	o.ssfx_water = FS.exist(fn, "$game_shaders$", "r3\\ssfx_water", ".ps") ? 1 : 0;
-	o.ssfx_ao = FS.exist(fn, "$game_shaders$", "r3\\ssfx_ao", ".ps") ? 1 : 0;
-	o.ssfx_il = FS.exist(fn, "$game_shaders$", "r3\\ssfx_il", ".ps") ? 1 : 0;
-	o.ssfx_sss = FS.exist(fn, "$game_shaders$", "r3\\ssfx_sss", ".ps") ? 1 : 0;
-	o.ssfx_bloom = FS.exist(fn, "$game_shaders$", "r3\\ssfx_bloom", ".ps") ? 1 : 0;
-	o.ssfx_taa = FS.exist(fn, "$game_shaders$", "r3\\ssfx_taa", ".ps") ? 1 : 0;
-	o.ssfx_fog = FS.exist(fn, "$game_shaders$", "r3\\ssfx_fog_scattering", ".ps") ? 1 : 0;
-	o.ssfx_motionblur = FS.exist(fn, "$game_shaders$", "r3\\ssfx_motion_blur", ".ps") ? 1 : 0;
-	o.ssfx_motionvectors = FS.exist(fn, "$game_shaders$", "r3\\screenspace_mvectors", ".h") ? 1 : 0;
-	o.ssfx_glass = FS.exist(fn, "$game_shaders$", "r3\\ssfx_glass", ".ps") ? 1 : 0; 
+	o.ssfx_rain = 0;
+	o.ssfx_blood = 0;
+	o.ssfx_branches = 0;
+	o.ssfx_hud_raindrops = 0;
+	o.ssfx_ssr = 0;
+	o.ssfx_terrain = 0;
+	o.ssfx_volumetric = 0;
+	o.ssfx_water = 0;
+	o.ssfx_ice = 0;
+	o.ssfx_ao = 0;
+	o.ssfx_il = 0;
+	o.ssfx_sss = 0;
+	o.ssfx_bloom = 0;
+	o.ssfx_taa = 0;
+	o.ssfx_fog = 0;
+	o.ssfx_motionblur = 0;
+	o.ssfx_motionvectors = 0;
+	o.ssfx_glass = 0;
+	if (o.ssfx_core)
+	{
+		o.ssfx_rain = FS.exist(fn, "$game_shaders$", "r3\\effects_rain_splash", ".ps") ? 1 : 0;
+		o.ssfx_blood = FS.exist(fn, "$game_shaders$", "r3\\effects_wallmark_blood", ".ps") ? 1 : 0;
+		o.ssfx_branches = FS.exist(fn, "$game_shaders$", "r3\\deffer_tree_branch_aref_bump-hq", ".ps") ? 1 : 0;
+		o.ssfx_hud_raindrops = FS.exist(fn, "$game_shaders$", "r3\\deffer_base_hud_bump", ".ps") ? 1 : 0;
+		o.ssfx_ssr = FS.exist(fn, "$game_shaders$", "r3\\ssfx_ssr", ".ps") ? 1 : 0;
+		o.ssfx_terrain = FS.exist(fn, "$game_shaders$", "r3\\deffer_terrain_high_flat_d", ".ps") ? 1 : 0;
+		o.ssfx_volumetric = FS.exist(fn, "$game_shaders$", "r3\\ssfx_volumetric_blur", ".ps") ? 1 : 0;
+		o.ssfx_water = FS.exist(fn, "$game_shaders$", "r3\\ssfx_water", ".ps") ? 1 : 0;
+		o.ssfx_ice = FS.exist(fn, "$game_shaders$", "r3\\ssfx_ice", ".ps") ? 1 : 0;
+		o.ssfx_ao = FS.exist(fn, "$game_shaders$", "r3\\ssfx_ao", ".ps") ? 1 : 0;
+		o.ssfx_il = FS.exist(fn, "$game_shaders$", "r3\\ssfx_il", ".ps") ? 1 : 0;
+		o.ssfx_sss = FS.exist(fn, "$game_shaders$", "r3\\ssfx_sss", ".ps") ? 1 : 0;
+		o.ssfx_bloom = FS.exist(fn, "$game_shaders$", "r3\\ssfx_bloom", ".ps") ? 1 : 0;
+		o.ssfx_taa = FS.exist(fn, "$game_shaders$", "r3\\ssfx_taa", ".ps") ? 1 : 0;
+		o.ssfx_fog = FS.exist(fn, "$game_shaders$", "r3\\ssfx_fog_scattering", ".ps") ? 1 : 0;
+		o.ssfx_motionblur = FS.exist(fn, "$game_shaders$", "r3\\ssfx_motion_blur", ".ps") ? 1 : 0;
+		o.ssfx_motionvectors = FS.exist(fn, "$game_shaders$", "r3\\screenspace_mvectors", ".h") ? 1 : 0;
+		o.ssfx_glass = FS.exist(fn, "$game_shaders$", "r3\\ssfx_glass", ".ps") ? 1 : 0;
+	}
 
-	Msg("- Supports SSS UPDATE 23");
+	Msg("- Supports SSS UPDATE 24 [ SlopRay 0.77, ported from Trohm sss24DLSS ]");
 	Msg("- SSS CORE INSTALLED %i", o.ssfx_core);
 	Msg("- SSS HUD SHADER INSTALLED %i", o.ssfx_hud_raindrops);
 	Msg("- SSS MOTION VECTORS SHADER INSTALLED %i", o.ssfx_motionvectors);
@@ -535,6 +557,7 @@ void CRender::create()
 	Msg("- SSS TERRAIN SHADER INSTALLED %i", o.ssfx_terrain);
 	Msg("- SSS VOLUMETRIC SHADER INSTALLED %i", o.ssfx_volumetric);
 	Msg("- SSS WATER SHADER INSTALLED %i", o.ssfx_water);
+	Msg("- SSS ICE SHADER INSTALLED %i", o.ssfx_ice);
 	Msg("- SSS AO SHADER INSTALLED %i", o.ssfx_ao);
 	Msg("- SSS IL SHADER INSTALLED %i", o.ssfx_il);
 	Msg("- SSS SSS SHADER INSTALLED %i", o.ssfx_sss);
@@ -575,6 +598,17 @@ void CRender::create()
 	GMBase.initialize();
 	FluidManager.Initialize(70, 70, 70);
 	//	FluidManager.Initialize( 100, 100, 100 );
+	// Re-Create Water & Terrain Shader ( vid_restart ) ( Only if level_Load is done )
+	if (b_loaded)
+	{
+		if (RImplementation.o.ssfx_water)
+		{
+			if (TargetMain) TargetMain->s_ssfx_water.create("ssfx_water");
+			if (TargetSVP)  TargetSVP->s_ssfx_water.create("ssfx_water");
+		}
+		if (RImplementation.o.ssfx_terrain && TargetMain)
+			TargetMain->s_ssfx_terrain.create(TargetMain->b_ssfx_terrain, "ssfx_terrain_build");
+	}
 	FluidManager.SetScreenSize(dlss::RenderWidth(), dlss::RenderHeight());
 
 	Device.ModelDefferClear = xr_make_delegate(Models, &CModelPool::DeleteQueuedDeffer);
@@ -593,8 +627,6 @@ void CRender::destroy()
 	shader_compile_screen_close();
 	extern void sun_cascade_cache_release();
 	sun_cascade_cache_release(); // cached sun cascade shadow maps (R_sun.cpp)
-	extern void light_shadow_cache_release();
-	light_shadow_cache_release(); // static shadow cache atlases (lights_render.cpp)
 	xr_delete(Models);
 	xr_delete(TargetMain); // pip delete by owner, Target may still point at the SVP after an aborted pass
 	Target = nullptr;
@@ -615,6 +647,18 @@ void CRender::reset_begin()
 		xr_delete(Details);
 	}
 	//-AVO
+
+	// Destroy Water & Terrain Shader ( vid_restart ) ( Only if level_Load is done )
+	if (b_loaded)
+	{
+		if (RImplementation.o.ssfx_water)
+		{
+			if (TargetMain) TargetMain->s_ssfx_water.destroy();
+			if (TargetSVP)  TargetSVP->s_ssfx_water.destroy();
+		}
+		if (RImplementation.o.ssfx_terrain && TargetMain)
+			TargetMain->s_ssfx_terrain.destroy();
+	}
 
 	xr_delete(TargetMain); // pip delete by owner, as in destroy()
 	Target = nullptr;
@@ -639,6 +683,17 @@ void CRender::reset_end()
 	}
 	//-AVO
 
+	// Re-Create Water & Terrain Shader ( vid_restart ) ( Only if level_Load is done )
+	if (b_loaded)
+	{
+		if (RImplementation.o.ssfx_water)
+		{
+			if (TargetMain) TargetMain->s_ssfx_water.create("ssfx_water");
+			if (TargetSVP)  TargetSVP->s_ssfx_water.create("ssfx_water");
+		}
+		if (RImplementation.o.ssfx_terrain && TargetMain)
+			TargetMain->s_ssfx_terrain.create(TargetMain->b_ssfx_terrain, "ssfx_terrain_build");
+	}
 	FluidManager.SetScreenSize(dlss::RenderWidth(), dlss::RenderHeight());
 
 	// Set this flag true to skip the first render frame,
@@ -668,6 +723,8 @@ void CRender::OnFrame()
 
 	if (Details)
 		g_pGamePersistent->GrassBendersUpdateAnimations();
+
+	g_pGamePersistent->ssfx_rain = RImplementation.o.ssfx_rain;
 }
 
 // Particles

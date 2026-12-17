@@ -21,6 +21,7 @@
 // OR OTHER DEALINGS IN THE SOFTWARE.
 
 #pragma once
+
 #include <luabind/lua_include.hpp>
 #include <luabind/wrapper_base.hpp>
 
@@ -28,8 +29,7 @@
 #include <cstdint>
 #include <type_traits>
 
-namespace luabind
-{
+namespace luabind {
     template<class T>
     T* get_pointer(T& ref)
     {
@@ -44,16 +44,16 @@ namespace luabind
     template<class T>
     struct cache_wrap_base_cast : std::false_type {};
 
-        template<class T>
-        struct extract_wrap_base
-        {     
-           static wrap_base const* extract(T const* ptr)
-            {
+    template<class T>
+    struct extract_wrap_base
+    {
+       static wrap_base const* extract(T const* ptr)
+        {
             return extract(const_cast<T*>(ptr));
-            }
+        }
 
-            static wrap_base* extract(T* ptr)
-            {
+        static wrap_base* extract(T* ptr)
+        {
             if constexpr (!cache_wrap_base_cast<T>::value)
                 return dynamic_cast<wrap_base*>(get_pointer(*ptr));
             else
@@ -73,64 +73,66 @@ namespace luabind
                 }
                 return s.offset == not_wrapped ? nullptr : reinterpret_cast<wrap_base*>(reinterpret_cast<char*>(ptr) + s.offset);
             }
-            }
-        };
+        }
+    };
 
-        struct default_back_reference {};
+    struct default_back_reference {};
 
-        template<class T>
-        struct back_reference_impl : default_back_reference
+    template<class T>
+    struct back_reference_impl : default_back_reference
+    {
+        static bool extract(lua_State* L, T const* ptr)
         {
-            static bool extract(lua_State* L, T const* ptr)
+            if (!has_wrapper) return false;
+
+            if (wrap_base const* p = extract_wrap_base<T>::extract(ptr))
             {
-                if (!has_wrapper) return false;
-
-                if (wrap_base const* p = extract_wrap_base<T>::extract(ptr))
-                {
-                    wrap_access::ref(*p).get(L);
-                    return true;
-                }
-
-                return false;
+                wrap_access::ref(*p).get(L);
+                return true;
             }
 
-            static bool move(lua_State* L, T* ptr)
-            {
-                if (!has_wrapper) return false;
+            return false;
+        }
 
-                if (wrap_base* p = extract_wrap_base<T>::extract(ptr))
-                {
-                    assert(wrap_access::ref(*p).m_strong_ref.is_valid());
-                    wrap_access::ref(*p).get(L);
-                    wrap_access::ref(*p).m_strong_ref.reset();
-                    return true;
-                }
-
-                return false;
-            }
-
-            static bool has_wrapper;
-        };
-
-        template<class T>
-        bool back_reference_impl<T>::has_wrapper = false;
-
-        template<class T>
-        struct back_reference_do_nothing
+        static bool move(lua_State* L, T* ptr)
         {
-            static bool extract(lua_State*, T const*)
+            if (!has_wrapper) return false;
+
+            if (wrap_base* p = extract_wrap_base<T>::extract(ptr))
             {
-                return false;
+                assert(wrap_access::ref(*p).m_strong_ref.is_valid());
+                wrap_access::ref(*p).get(L);
+                wrap_access::ref(*p).m_strong_ref.reset();
+                return true;
             }
 
-            static bool move(lua_State*, T*)
-            {
-                return false;
-            }
-        };
-    }
+            return false;
+        }
+
+        static bool has_wrapper;
+    };
+
+    template<class T>
+    bool back_reference_impl<T>::has_wrapper = false;
+
+    template<class T>
+    struct back_reference_do_nothing
+    {
+        static bool extract(lua_State*, T const*)
+        {
+            return false;
+        }
+
+        static bool move(lua_State*, T*)
+        {
+            return false;
+        }
+    };
+
+    } // namespace detail
 
 #ifndef LUABIND_NO_RTTI
+
     template<class T>
     struct back_reference
         : std::conditional_t<std::is_polymorphic_v<T>,
@@ -141,11 +143,13 @@ namespace luabind
     };
 
 #else
+
     template<class T>
     struct back_reference
         : detail::back_reference_do_nothing<T>
     {
     };
+
 #endif
 
-}
+} // namespace luabind

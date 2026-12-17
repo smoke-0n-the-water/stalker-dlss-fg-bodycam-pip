@@ -7,6 +7,7 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "stdafx.h"
+#include "../xrCore/perf_slow_event.h"
 #include "alife_update_manager.h"
 #include "alife_simulator_header.h"
 #include "alife_time_manager.h"
@@ -22,6 +23,7 @@
 #include "restriction_space.h"
 #include "profiler.h"
 #include "mt_config.h"
+#include "specific_character.h"
 
 using namespace ALife;
 #ifdef	ENGINE_LUA_ALIFE_UPDAGE_MANAGER_CALLBACKS
@@ -29,6 +31,11 @@ using namespace ALife;
 #endif
 
 extern string_path g_last_saved_game;
+
+// 1: the online/offline switch scan stops after its share of process_time and resumes there on the next update.
+// 0: the stock scan of every level object per update (the stock formula gave the budget in microseconds where
+// elapsed seconds are compared, so it never ran out).
+int psAlifeSwitchBudget = 1;
 
 class CSwitchPredicate
 {
@@ -69,6 +76,7 @@ CALifeUpdateManager::CALifeUpdateManager(xrServer* server, LPCSTR section) :
 	m_max_process_time = pSettings->r_s32(section, "process_time");
 	m_update_monster_factor = pSettings->r_float(section, "update_monster_factor");
 	m_objects_per_update = pSettings->r_u32(section, "objects_per_update");
+	m_switch_process_time = float(m_max_process_time) * (1.f - m_update_monster_factor) / 1000000.f;
 	m_scheduled_time_limit = READ_IF_EXISTS(pSettings, r_u32, section, "scheduled_time_limit", 0);
 	m_changing_level = false;
 	m_first_time = true;
@@ -94,6 +102,7 @@ float CALifeUpdateManager::shedule_Scale()
 void CALifeUpdateManager::update_switch()
 {
 	init_ef_storage();
+	graph().level().set_process_time(psAlifeSwitchBudget ? m_switch_process_time : flt_max);
 
 	START_PROFILE("ALife/switch", PROF_CAT(AI))
 		;
@@ -120,9 +129,13 @@ void CALifeUpdateManager::update()
 	if (switch_needed)
 	{
 		m_switch_time = Device.dwTimeGlobal;
+		PERF_SCOPE("alife_switch", "update_switch");
 		update_switch();
 	}
-	update_scheduled(!switch_needed);
+	{
+		PERF_SCOPE("alife_scheduled", "update_scheduled");
+		update_scheduled(!switch_needed);
+	}
 }
 
 void CALifeUpdateManager::shedule_Update(u32 dt)
@@ -152,10 +165,9 @@ void CALifeUpdateManager::shedule_Update(u32 dt)
 
 void CALifeUpdateManager::set_process_time(int microseconds)
 {
-	// graph() compares this with CTimer::GetElapsed_sec(), so it must be seconds.
-	// The old expression divided only the monster-reserve term by 1,000,000, leaving
-	// the main value in microseconds (4320 us became ~4320 s: no budget at all).
-	graph().set_process_time((float(microseconds) - float(microseconds) * update_monster_factor()) / 1000000.f);
+	// the switch scan gets (1 - update_monster_factor) of process_time, in seconds
+	m_switch_process_time = float(microseconds) * (1.f - update_monster_factor()) / 1000000.f;
+	graph().set_process_time(m_switch_process_time);
 }
 
 void CALifeUpdateManager::objects_per_update(const u32& objects_per_update)
@@ -216,7 +228,7 @@ bool CALifeUpdateManager::change_level(NET_Packet& net_packet)
 		const GameGraph::_LEVEL_ID destination_level =
 			ai().game_graph().vertex(graph().actor()->m_tGraphID)->level_id();
 		pApp->LoadScreenSetLevelLogo(*ai().game_graph().header().level(destination_level).name());
-		if (!strstr(Core.Params, "-no_texture_transition_reuse"))
+		if ((!strstr(Core.Params, "-no_texture_transition_reuse")))
 			Render->PrepareLevelTransition(*ai().game_graph().header().level(destination_level).name());
 	}
 
@@ -302,6 +314,21 @@ void CALifeUpdateManager::new_game(LPCSTR save_name)
 
 extern xr_task_group level_load;
 
+// Profile data is cached per process, and the first template squad spawn would otherwise load every
+// profile in mid-game (a ~0.2 s ALife hitch). The profile Lua hooks are pure functions of the profile
+// id, so loading here gives the same data. It runs while the level loads on its own thread.
+static void preload_specific_characters()
+{
+	if (strstr(Core.Params, "-no_character_preload"))
+		return;
+	PERF_SCOPE("load_tail_level", "character profile preload");
+	for (int i = 0; i <= CSpecificCharacter::GetMaxIndex(); ++i)
+	{
+		CSpecificCharacter profile;
+		profile.Load(CSpecificCharacter::IndexToId(i));
+	}
+}
+
 void CALifeUpdateManager::load(LPCSTR game_name, bool no_assert, bool new_only)
 {
 	PROF_EVENT("Load Alife Simulator", PROF_CAT(Scene));
@@ -329,6 +356,7 @@ void CALifeUpdateManager::load(LPCSTR game_name, bool no_assert, bool new_only)
 #endif
 	//	g_pGamePersistent->LoadTitle		("st_server_connecting");
 	g_pGamePersistent->LoadTitle(true, g_pGameLevel->name());
+	preload_specific_characters();
 	PROF_EVENT("CALifeUpdateManager::load level_load wait", PROF_CAT(Wait));
 	level_load.wait();
 }

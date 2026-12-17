@@ -1172,6 +1172,16 @@ void CDSGraphManager::r_dsgraph_extract_dlss_effects()
 	}), world.end());
 }
 
+// The scope (SVP) view and its Reference particle replay: the world effects the main view holds for after
+// the upscaler (translucent particles, laser beams), drawn with the scope camera and its culling. The scope
+// is never upscaled and has no pass after it; without this, blood and muzzle flash particles were missing
+// from the scope once the post chain ran after reconstruction. The main view draws and clears the list later.
+void CDSGraphManager::r_dsgraph_render_dlss_effects_scope()
+{
+	PROF_EVENT("r_dsgraph_render_dlss_effects_scope");
+	r_dsgraph_render_graph_sorted(RGraph.mapDlssEffects, false);
+}
+
 void CDSGraphManager::r_dsgraph_render_dlss_effects()
 {
 	PROF_EVENT("r_dsgraph_render_dlss_effects");
@@ -1364,6 +1374,8 @@ void CDSGraphManager::r_dsgraph_render_water_ssr()
 void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 {
 	PROF_EVENT("r_dsgraph_render_water_ssr", PROF_CAT(Rendering));
+	if (RGraph.mapWater.empty())
+		return;
     std::sort(RGraph.mapWater.begin(), RGraph.mapWater.end());
 	// docked once, and the wind is frame constant so the whole setup is loop invariant
 	static shared_str c_wind_setup = "wind_setup";
@@ -1375,9 +1387,12 @@ void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 		VERIFY(V);
 
 #ifdef USE_DX11
-		if (RImplementation.o.ssfx_water)
+		if (RImplementation.o.ssfx_water || RImplementation.o.ssfx_ice)
 		{
-			RCache.set_Shader(RImplementation.Target->s_ssfx_water);
+			if (!RImplementation.o.ssfx_ice)
+				RCache.set_Shader(RImplementation.Target->s_ssfx_water);
+			else
+				RCache.set_Shader(RImplementation.Target->s_ssfx_ice);
 		}
 #endif
 

@@ -479,6 +479,13 @@ void CHW::CreateDevice(HWND hwnd, bool move_window)
     sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 #endif
     sd.BufferCount = clampr(ps_r__swapchain_buffers, 2, 3); // flip-discard requires >= 2
+#if defined(USE_DX11)
+    // Flip-discard with VRR / Smooth Motion / Reflex leaves the GPU idle for ms between frames with 2 buffers.
+    // A frame latency of 0 (auto) or >= 3 therefore gets 3 buffers, also for an old user.ltx with buffers 2;
+    // an explicit latency of 1 or 2 keeps the buffer count asked for.
+    if (ps_r__max_frame_latency == 0 || ps_r__max_frame_latency >= 3)
+        sd.BufferCount = _max(sd.BufferCount, 3u);
+#endif
 
     // Multisample
 	sd.SampleDesc.Count = 1;
@@ -600,10 +607,13 @@ void CHW::CreateDevice(HWND hwnd, bool move_window)
     _RELEASE(device);
     _RELEASE(context);
 
-    if (ps_r__max_frame_latency > 0) {
+    // Always set the frame latency, 0 meaning 3: left to the driver, Low Latency Ultra or Smooth Motion can
+    // starve the GPU into multi-ms stalls between frames.
+    {
+        const UINT max_latency = ps_r__max_frame_latency > 0 ? (UINT)ps_r__max_frame_latency : 3u;
         IDXGIDevice1* dxgi_device1 = nullptr;
         if (SUCCEEDED(pDevice->QueryInterface(&dxgi_device1)) && dxgi_device1) {
-            dxgi_device1->SetMaximumFrameLatency((UINT)ps_r__max_frame_latency);
+            dxgi_device1->SetMaximumFrameLatency(max_latency);
             _RELEASE(dxgi_device1);
         }
     }

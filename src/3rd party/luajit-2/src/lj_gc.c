@@ -28,6 +28,7 @@
 #include "lj_vm.h"
 #if LJ_HASPROFILE
 #include "lj_allocprof.h"
+#include "lj_profile.h"
 #endif
 
 #if LJ_TARGET_WINDOWS
@@ -1347,9 +1348,12 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
   ** When enabled, automatic allocation steps may perform bounded marking and
   ** sweeping on the calling thread, but atomic and finalizer callbacks are left
   ** to the serialized host point. Public lua_gc() entry points below retain
-  ** their original semantics. */
-  return gc_step(L, GCSTEPSIZE, g->gc.stepheadroom,
-		 g->gc.hostmanaged ? 2 : 0);
+  ** their original semantics. Past hostlimit the host may not reach its next
+  ** point in time (one long script call allocating gigabytes), so the steps are
+  ** stock: no headroom, atomic and finalizers inline. */
+  if (g->gc.hostmanaged && (!g->gc.hostlimit || g->gc.total < g->gc.hostlimit))
+    return gc_step(L, GCSTEPSIZE, g->gc.stepheadroom, 2);
+  return gc_step(L, GCSTEPSIZE, 0, 0);
 }
 
 /* Preserve the Lua 5.1 collectgarbage("step", n) contract even when the host
@@ -1488,6 +1492,8 @@ void *lj_mem_realloc(lua_State *L, void *p, MSize osz, MSize nsz)
 #if LJ_HASPROFILE
   if (lj_allocprof_active && nsz > osz)
     lj_allocprof_pending += (uint64_t)(nsz - osz);
+  if (lj_hostprof_alloc_on && nsz > osz)
+    lj_hostprof_alloc(g, (uint64_t)(nsz - osz));
 #endif
   return p;
 }
@@ -1507,6 +1513,8 @@ void * LJ_FASTCALL lj_mem_newgco(lua_State *L, MSize size)
 #if LJ_HASPROFILE
   if (lj_allocprof_active)
     lj_allocprof_pending += (uint64_t)size;
+  if (lj_hostprof_alloc_on)
+    lj_hostprof_alloc(g, (uint64_t)size);
 #endif
   return o;
 }

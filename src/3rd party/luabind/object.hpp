@@ -35,8 +35,6 @@
 
 namespace luabind
 {
-	LUABIND_API string_class DebugPrintStack(lua_State* L);
-
 	class LUABIND_API object
 	{
     	template<typename T>
@@ -705,6 +703,7 @@ private:
 		{
 			m_called = true;
 			lua_State* L = m_obj->lua_state();
+			prepare_lua_call(L);
 			m_obj->pushvalue();
 			detail::push_args_from_tuple<1>::apply(L, m_args, p);
 			if (pcall(L, sizeof...(Ts), 1))
@@ -818,6 +817,7 @@ private:
 
 			m_called = true;
 			lua_State* L = m_obj->lua_state();
+			prepare_lua_call(L);
 			m_obj->pushvalue();
 
 			push_args_from_tuple<1>::apply(L, m_args);
@@ -844,6 +844,7 @@ private:
 		{
 			m_called = true;
 			lua_State* L = m_obj->lua_state();
+			prepare_lua_call(L);
 			m_obj->pushvalue();
 
 			push_args_from_tuple<1>::apply(L, m_args);

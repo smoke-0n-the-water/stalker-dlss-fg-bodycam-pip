@@ -24,10 +24,9 @@ class CTraderAnimation
 	bool m_external_sound;
 
 public:
-	CTraderAnimation(CAI_Trader* trader) : m_trader(trader), m_sound(nullptr)
+	CTraderAnimation(CAI_Trader* trader) : m_trader(trader)
 	{
 	}
-	~CTraderAnimation();
 
 	void reinit();
 
@@ -46,4 +45,5 @@ public:
 
 private:
 	void remove_sound();
+	Fvector mouth_position() const;
 };

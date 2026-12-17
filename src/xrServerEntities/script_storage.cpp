@@ -225,7 +225,6 @@ u32 game_lua_memory_usage()
 #endif //!USE_DL_ALLOCATOR
 
 static void* __cdecl luabind_allocator(
-	luabind::memory_allocation_function_parameter const,
 	const void* pointer,
 	size_t const size
 )
@@ -256,8 +255,7 @@ static void* __cdecl luabind_allocator(
 
 void setup_luabind_allocator()
 {
-	::luabind::allocator = &luabind_allocator;
-	::luabind::allocator_parameter = 0;
+	::luabind::set_allocator(&luabind_allocator);
 }
 
 #ifdef USE_LUAJIT_ONE //  [1/14/2015 Andrey]
@@ -611,6 +609,9 @@ void CScriptStorage::reinit()
 	}
 	g_logged_vm = m_virtual_machine;
 	EngineErrorLogger::SetLuaStackWriter(&write_lua_stack);
+	// Quark 1.5.4: a loading VM only grows, so GC cycles there re-mark the same live tables; hold the first cycle
+	// (up to 512 MB) until CGamePersistent::game_loaded
+	lua_gc(m_virtual_machine, LUA_GCDEFER, 1);
 
 	// Grow the main VM stack once during initialization instead of paying for a
 	// relocation/copy in the middle of a deep C++ -> Lua callback chain.

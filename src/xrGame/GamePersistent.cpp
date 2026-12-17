@@ -617,6 +617,8 @@ void CGamePersistent::game_loaded()
 		}
 
 		m_intro_event = 0;
+		// Quark 1.5.4: the loading screen is up, end the load-time GC hold (script_storage.cpp)
+		lua_gc(ai().script_engine().lua(), LUA_GCDEFER, 0);
 	}
 }
 

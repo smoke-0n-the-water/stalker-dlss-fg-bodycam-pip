@@ -352,9 +352,37 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 		}
 	}
 
+	// SSS 24 (ssfx_core): the first three cascades keep their own shadow map (rt_sun_smap_depth) and redraw it
+	// every ps_ssfx_sun_delay frames with the matrix it was drawn with; on the other frames only the lighting pass
+	// runs. Our SunCascadeCache below stays off for them: their maps already persist.
+	bool ssfx_smap_skip = false;
+#if defined(USE_DX11)
+	const bool ssfx_cascade = o.ssfx_core && cascade_ind < 3;
+	if (ssfx_cascade)
+	{
+		const bool render = Device.dwFrame > m_sun_frame[cascade_ind];
+		if (render)
+		{
+			m_sun_frame[cascade_ind] = Device.dwFrame + u32(ps_ssfx_sun_delay[cascade_ind]);
+			m_sun_savematrix[cascade_ind] = cull_xform;
+		}
+		m_sun_render_smap[cascade_ind] = render;
+		cascade.cull_xform = m_sun_savematrix[cascade_ind];
+		cascade.xform = m_sun_savematrix[cascade_ind];
+		fuckingsun->X.D.combine = m_sun_savematrix[cascade_ind];
+		ssfx_smap_skip = !render;
+	}
+	else if (cascade_ind < 3)
+		m_sun_render_smap[cascade_ind] = true;
+	const u32 ssfx_smap_phase = ssfx_cascade ? cascade_ind : SE_SUN_FAR;
+#else
+	const bool ssfx_cascade = false;
+	const u32 ssfx_smap_phase = SE_SUN_FAR;
+#endif
+
 #if RENDER == R_R4
 	// Reuse this cascade's last shadow map on its off frames (see SunCascadeCache above)
-	const u32 cache_delay = Target == TargetMain ? sun_cache_delay(cascade_ind, (u32)m_sun_cascades.size()) : 0;
+	const u32 cache_delay = (Target == TargetMain && !ssfx_cascade) ? sun_cache_delay(cascade_ind, (u32)m_sun_cascades.size()) : 0;
 	ID3DTexture2D* smap_surface = Target->rt_smap_depth ? (ID3DTexture2D*)Target->rt_smap_depth->pSurface : nullptr;
 	SunCascadeCache* cache = cascade_ind < 8 ? &s_sun_cache[cascade_ind] : nullptr;
 	if (cache && cache->source != smap_surface)
@@ -371,7 +399,11 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 			Device.vCameraPosition.distance_to_sqr(cache->cam_pos) < 1.f &&
 			fuckingsun->direction.dotproduct(cache->sun_dir) > 0.99996f;
 	}
-	if (reuse)
+	if (ssfx_smap_skip)
+	{
+		PROF_EVENT("Render Cascade: SSS kept shadow map");
+	}
+	else if (reuse)
 	{
 		PROF_EVENT("Render Cascade: reuse cached");
 		cascade.xform = cache->xform;
@@ -401,7 +433,7 @@ void CRender::render_sun_cascade(u32 cascade_ind)
     {
         PROF_EVENT("Render Cascade: SMAP Finalize");
 
-        fuckingsun->X.D.combine = cull_xform;
+        fuckingsun->X.D.combine = ssfx_cascade ? cascade.xform : cull_xform;
 
         // Render shadow-map
         //. !!! We should clip based on shrinked frustum (again)
@@ -411,7 +443,7 @@ void CRender::render_sun_cascade(u32 cascade_ind)
             if (bDeffered_Shadows || bForward_Shadows)
             {
                 sun_sub_begin(SUN_SUB_SMAP);
-                Target->phase_smap_direct(fuckingsun, SE_SUN_FAR);
+                Target->phase_smap_direct(fuckingsun, ssfx_smap_phase);
                 RCache.set_xform_world(Fidentity);
                 RCache.set_xform_view(Fidentity);
                 RCache.set_xform_project(fuckingsun->X.D.combine);

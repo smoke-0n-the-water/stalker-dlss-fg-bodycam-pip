@@ -207,6 +207,7 @@ void CRenderTarget::phase_ssfx_ao()
 	//Set pass
 	RCache.set_Element(s_ssfx_ao->E[0]);
 	RCache.set_c("ao_setup", ao_setup);
+	RCache.set_c("m_prev_to_curr", Matrix_Prev_to_Cur); // SSS 24
 
 	RCache.set_c("m_current", Matrix_current);
 	RCache.set_c("m_previous", Matrix_previous);
@@ -355,6 +356,7 @@ void CRenderTarget::phase_ssfx_il()
 	//Set pass
 	RCache.set_Element(s_ssfx_ao->E[3]);
 	RCache.set_c("ao_setup", il_setup);
+	RCache.set_c("m_prev_to_curr", Matrix_Prev_to_Cur); // SSS 24
 	RCache.set_c("m_current", Matrix_current);
 	RCache.set_c("m_previous", Matrix_previous);
 	RCache.set_Geometry(g_combine);

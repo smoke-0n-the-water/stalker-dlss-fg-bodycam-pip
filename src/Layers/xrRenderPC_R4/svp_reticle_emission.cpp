@@ -36,9 +36,12 @@ void CRenderTarget::draw_reticle_emission(const ref_shader& shader, ID3DDepthSte
 	const float capture = separate && S && S->reticle_capture_frame == Device.dwFrame && !S->reticle_capture_light_current() ? 1.f : 0.f;
 	// the lens shaders take their screen derivatives in main view pixels (output_res), which the stock image pass
 	// sets only for its own shader; without it the capture coordinate and the reticle angle are not defined
-	// these targets are scene-sized here (render size under DLSS), like the reference glyph pass
-	const float w = float(dlss::RenderWidth());
-	const float h = float(dlss::RenderHeight());
+	// these targets have the size of the frame the lenses are drawn into (reticle_glow_size): scene size,
+	// render size under DLSS, or display size with the Post-Upscale Lens
+	u32 gw, gh;
+	reticle_glow_size(gw, gh);
+	const float w = float(gw);
+	const float h = float(gh);
 	draw_scope(shader,
 		[capture, w, h]
 		{

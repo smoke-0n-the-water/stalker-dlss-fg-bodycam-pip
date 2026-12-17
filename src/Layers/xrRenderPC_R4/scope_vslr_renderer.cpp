@@ -495,7 +495,8 @@ void ScopeVslr::light_surfaces(CRenderTarget& target, bool sun_shadow)
 	Fmatrix shadow;
 	shadow.mul(sun_shadow_world_, Device.mInvView);
 	RCache.set_c("vslr_shadow", shadow);
-	RCache.set_c("vslr_shadow_params", shadowed ? 1.f : 0.f, shadowed ? 1.f / float(RImplementation.o.smapsize) : 0.f, 0.f, 0.f);
+	const float smap_w = sun_shadow_ ? float(sun_shadow_->dwWidth) : float(RImplementation.o.smapsize);
+	RCache.set_c("vslr_shadow_params", shadowed ? 1.f : 0.f, shadowed ? 1.f / smap_w : 0.f, 0.f, 0.f);
 	// The kept lamps in the face's view space.
 	const bool lamps = capture_lamps_frame == Device.dwFrame;
 	for (u32 i = 0; i < capture_lamp_count; ++i)
@@ -560,14 +561,19 @@ void ScopeVslr::capture_mirror(CRenderTarget& target, IRenderable& viewer, const
 void ScopeVslr::keep_sun_shadow(float bias)
 {
 	const auto* main = RImplementation.TargetMain;
-	if (!main || !main->rt_smap_depth)
+	if (!main)
 		return;
-	if (!sun_shadow_)
+	const ref_rt& src_smap = (RImplementation.o.ssfx_core && main->rt_sun_smap_depth[2])
+		? main->rt_sun_smap_depth[2]
+		: main->rt_smap_depth;
+	if (!src_smap || !src_smap->pSurface)
+		return;
+	if (!sun_shadow_ || sun_shadow_->dwWidth != src_smap->dwWidth || sun_shadow_->dwHeight != src_smap->dwHeight)
 		sun_shadow_.create(
-			sun_shadow_texture, RImplementation.o.smapsize, RImplementation.o.smapsize, (D3DFORMAT)RImplementation.o.HW_smap_FORMAT);
+			sun_shadow_texture, src_smap->dwWidth, src_smap->dwHeight, (D3DFORMAT)RImplementation.o.HW_smap_FORMAT);
 	if (!sun_shadow_->pSurface)
 		return;
-	HW.pContext->CopyResource(sun_shadow_->pSurface, main->rt_smap_depth->pSurface);
+	HW.pContext->CopyResource(sun_shadow_->pSurface, src_smap->pSurface);
 	// As the installed far-cascade accumulation builds m_shadow (accum_direct_cascade), in world space.
 	const light* sun = (light*)RImplementation.Lights.sun_adapted._get();
 	const Fmatrix adjust = { .5f, 0.f, 0.f, 0.f, 0.f, -.5f, 0.f, 0.f, 0.f, 0.f, ps_r2_sun_depth_far_scale, 0.f, .5f, .5f, bias, 1.f };

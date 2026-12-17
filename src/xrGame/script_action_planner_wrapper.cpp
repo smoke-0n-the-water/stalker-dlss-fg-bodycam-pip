@@ -31,7 +31,7 @@ void CScriptActionPlannerWrapper::update()
 		set_use_log							(!!psAI_Flags.test(aiGOAPScript));
 #endif
 
-	call_void_noargs("update");
+	::luabind::call_member<void>(this, "update");
 }
 
 void CScriptActionPlannerWrapper::update_static(CScriptActionPlanner* planner)

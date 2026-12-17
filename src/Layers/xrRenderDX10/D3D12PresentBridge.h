@@ -78,6 +78,9 @@ public:
     bool FrameGenerationReady() const;
     // The last presented frame was submitted with generation enabled.
     bool GenerationActive() const { return m_lastGenerated; }
+    // frames DLSS-G actually presented since startup, and the rendered frames they came from
+    UINT64 TotalPresented() const { return m_totalPresented; }
+    UINT64 EnabledPresents() const { return m_enabledPresents; }
     // Displayed frames per rendered frame while generating (2 for FSR, 2-4 for DLSS-G).
     UINT GenerationMultiplier() const
     { return m_runtimeKind == PresentRuntime::Streamline ? m_streamline.FramesToGenerate() + 1 : 2; }
