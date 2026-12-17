@@ -893,6 +893,22 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			rt_Generic = createUnique(r2_RT_generic, w, h, D3DFMT_A8R8G8B8, 1);
 		}
 
+		// Screen Space Shaders 24 is written for upstream SSS24-MT, whose shaders sample two targets we
+		// don't have: $user$scene_final (the combined scene, read by its postprocess.s) and $user$scene_aa
+		// (the menu's scene, read by its distort.s). Ours hold the same images in rt_Color and
+		// rt_Generic_0, so those names refer to them; without them the native (no upscaler) frame and
+		// the in-game menu sampled empty textures and showed black. Remap entries, so SetActive points
+		// them at the active viewport's targets like the stock names.
+		auto shaderAlias = [this](LPCSTR alias, const ref_rt& rt)
+		{
+			ref_texture t;
+			t.create(alias);
+			t->surface_set(rt->pSurface);
+			RenderTargetRemaps.push_back({ t, rt });
+		};
+		shaderAlias(r2_RT_sceneFinal, rt_Color);
+		shaderAlias(r2_RT_sceneAA, rt_Generic_0);
+
 		if (isMain) // the fakescope and night vision passes that read it never run in the scope pass
 			rt_fakescope = createUnique(r2_RT_scopert, w, h, D3DFMT_A8R8G8B8, 1); //crookr fakescope
 

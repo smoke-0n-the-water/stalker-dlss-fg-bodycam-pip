@@ -7,6 +7,8 @@
 #define		r2_RT_P				"$user$position"		      // MRT
 #define		r2_RT_N				"$user$normal"			      // MRT
 #define		r2_RT_albedo		"$user$albedo"			      // MRT
+#define		r2_RT_sceneFinal	"$user$scene_final"	// SSS 24 shaders' name for the combined scene (rt_Color)
+#define		r2_RT_sceneAA		"$user$scene_aa"		// SSS 24 shaders' name for the menu scene (rt_Generic_0)
 
 // other
 #define		r2_RT_accum			"$user$accum"			// ---	16 bit fp or 16 bit fx
