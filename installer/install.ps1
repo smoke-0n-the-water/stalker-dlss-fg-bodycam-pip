@@ -1,5 +1,5 @@
 # ===========================================================================
-#  1-click installer: GAMMA v0.7.7-dev (DX12 + frame gen + bodycam + PiP
+#  1-click installer: GAMMA v0.7.8-dev (DX12 + frame gen + bodycam + PiP
 #  scopes + DLSS/FSR)
 #
 #  PLAIN TEXT SCRIPT. Read it in Notepad first if you like. It:
@@ -49,7 +49,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $pack = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module "$pack\SlopRay.psm1" -Force -DisableNameChecking
-$PackVersion = 'v0.7.7-dev'
+$PackVersion = 'v0.7.8-dev'
 $OptiDefault = '0.1.35'      # the F5 version in STEP 6 itself; others are "STEP 6\F5 <version>"
 $fail = 0
 $todo = New-Object System.Collections.Generic.List[string]
@@ -440,6 +440,106 @@ function Install-GlossyAddon ($name) {
     $script:installed.Add($name)
 }
 
+# --- 5b. Shader setup: which SSS, Atmospherics and Glossy MO2 uses (v0.7.8) ----------------------
+# Two setups are supported (installer/CONTEXT.md "Shader setup"):
+#   A = Screen Space Shaders 24 + Atmospherics RC8.3 (or none): what G.A.M.M.A. ships since 2026-12
+#   B = Screen Space Shaders 23.5 + Atmospherics none / stock / RC7 / RC8.0 (HF4) / RC8.1-8.2: older G.A.M.M.A.
+# Everything is found by the files of the mod MO2 actually uses, never by folder name (players name folders
+# anything), except Atmospherics RC7.6, which ships none of the marker files. A mix of A and B, or Glossy
+# Puddles 3.x on SSS 23.5, does not compile (Tools\shader_compat\shader_compat_v078.py): stop and say what to
+# change. A version Slop-Ray was not tested with is treated as its family, with a note naming it.
+$shaderMarkers = @{   # SHA-256 of one marker file per tested build
+    'd175339ed0503e2aa140732665a154d414fa6cc4f616480d47cbde2b708d9b8d' = 'Atmospherics 2.69 RC8.3 (SSS24)'
+    'eff9bba2f53047bc753965d8db7d7a6f463dfff893283616bd99ad6f7ebe9c52' = 'Atmospherics 2.69 RC8.2'
+    '03b5140ffb55824839d5131e8d5cd7f9d9f65856eb2a3536f7476105938da00c' = 'Atmospherics 2.69 RC8 Hotfix 4'
+    '4e9e610c2fd0dfe84d8c79ce8afc89b45f0de4465d510a9e73e5ad04de4a5aff' = 'Screen Space Shaders 24 Hotfix 1'
+    '5a0732bd2277256f20ccbd799b7e1ecaca97afd6d711411fff619821763e704c' = 'Screen Space Shaders 23.5'
+}
+$ssr235 = 'float4 gloss, inout float4 color, float HudMask, inout float2 noise'   # how 23.5 declares SSR
+$ssrOld = 'float gloss, inout float3 color'                                        # before 23.5
+$sss23Name = '190- Screen Space Shaders 23 - Ascii1457'
+$sss24Name = '190- Screen Space Shaders 24 - Ascii1457'
+$atmosLatest = '290- Atmospherics Shaders Weathers and Reshade Latest - Hippobot'
+function Get-TickedOthers {
+    if ($modlist) { return @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } | Where-Object { -not (Is-PackMod $_) }) }
+    return @(Get-ChildItem -LiteralPath $modsDir -Directory -ErrorAction SilentlyContinue | ForEach-Object Name | Where-Object { -not (Is-PackMod $_) })
+}
+function Get-MarkerName ($path) {
+    $h = Get-Sha $path
+    if ($shaderMarkers.ContainsKey($h)) { return $shaderMarkers[$h] }
+    return $null
+}
+$shaderNotes = New-Object System.Collections.Generic.List[string]
+$ticked = Get-TickedOthers
+# SSS: 24 ships screenspace_materials.h (only SSS 24 does); 23.5 declares SSR its own way
+$sss24Mods = @($ticked | Where-Object { Test-Path -LiteralPath "$modsDir\$_\gamedata\shaders\r3\screenspace_materials.h" })
+$sss23Mods = @(); $sssOldMods = @()
+foreach ($n in $ticked) {
+    $h = "$modsDir\$n\gamedata\shaders\r3\screenspace_reflections.h"
+    if ($sss24Mods -contains $n -or -not (Test-Path -LiteralPath $h)) { continue }
+    if (Select-String -LiteralPath $h -Pattern $ssr235 -SimpleMatch -Quiet) { $sss23Mods += $n }
+    elseif (Select-String -LiteralPath $h -Pattern $ssrOld -SimpleMatch -Quiet) { $sssOldMods += $n }
+}
+$sssFamily = if ($sss24Mods.Count) { '24' } elseif ($sss23Mods.Count) { '23' } else { $null }
+# Atmospherics: the mod that wins pbr_brdf_character.h (RC7.7 and later ship it) is the one MO2 uses
+$atmosMod = Get-WinningMod 'gamedata\shaders\r3\pbr_brdf_character.h'
+$atmosFamily = 'none'
+if ($atmosMod) {
+    $ar3 = "$modsDir\$atmosMod\gamedata\shaders\r3"
+    # RC8.3: atmos_rain_ripples.h. RC8.1 / RC8.2: a HUD header with ATMOS_HUD_MS_PBR, or (no HUD header in this
+    # mod) atmos_pbr_code.h, which RC8.0 / HF4 do not ship. RC8.0: a HUD header without the define.
+    $atmosFamily = if (Test-Path -LiteralPath "$ar3\atmos_rain_ripples.h") { 'rc83' }
+                   elseif (Test-Path -LiteralPath "$ar3\atmos_hud_mtl.h") {
+                       if (Select-String -LiteralPath "$ar3\atmos_hud_mtl.h" -Pattern 'ATMOS_HUD_MS_PBR' -SimpleMatch -Quiet) { 'rc82' } else { 'rc8' } }
+                   elseif (Test-Path -LiteralPath "$ar3\atmos_pbr_code.h") { 'rc82' }
+                   else { 'rc7' }
+    $known = Get-MarkerName "$ar3\pbr_brdf_character.h"
+    $famName = @{ rc83 = 'RC8.3'; rc82 = 'RC8.1 / RC8.2'; rc8 = 'RC8.0'; rc7 = 'RC7' }[$atmosFamily]
+    if ($known) { Good "Atmospherics: $known ('$atmosMod')" }
+    else { $shaderNotes.Add("Atmospherics in '$atmosMod' is a build Slop-Ray was not tested with. Treated as $famName by its files; if a shader error shows up, tell us the version.") }
+} elseif (@($ticked | Where-Object { $_ -like '*Atmospherics*RC7*' }).Count) {
+    $atmosMod = @($ticked | Where-Object { $_ -like '*Atmospherics*RC7*' })[0]; $atmosFamily = 'rc7'   # RC7.6
+} elseif (@($ticked | Where-Object { $_ -like '*Atmospherics*' }).Count) {
+    $atmosMod = @($ticked | Where-Object { $_ -like '*Atmospherics*' })[0]; $atmosFamily = 'stock'
+}
+# Glossy Puddles: 3.x ships the gp_debris shaders, 2.7 its afterglow MCM; 3.x is built for SSS 24 only
+$glossyMod = Get-WinningMod 'gamedata\scripts\monkey_gloss.script'
+$glossyFamily = if (-not $glossyMod) { 'none' }
+                elseif (Test-Path -LiteralPath "$modsDir\$glossyMod\gamedata\shaders\r3\gp_debris_common.h") { '3' }
+                elseif (Test-Path -LiteralPath "$modsDir\$glossyMod\gamedata\scripts\glossy_puddles_afterglow_mcm.script") { '2.7' }
+                else { 'old' }
+$setup = $null
+if ($modlist) {
+    Head "Shader setup"
+    if ($sss24Mods.Count -and $sss23Mods.Count) {
+        Bad "two Screen Space Shaders versions are ticked: SSS 24 ($($sss24Mods -join ', ')) and SSS 23.5 ($($sss23Mods -join ', ')). They overwrite each other's shaders. In MO2 keep only one (G.A.M.M.A. now uses '$sss24Name'), then run again."
+    } elseif (-not $sssFamily) {
+        Bad "no Screen Space Shaders 23.5 or 24 is ticked in MO2. This engine needs one: tick '$sss24Name' (current G.A.M.M.A.) or '$sss23Name', or reinstall it with the GAMMA launcher, then run again."
+    } elseif ($sssOldMods.Count -and $sssFamily -eq '23' -and ($ticked.IndexOf($sssOldMods[0]) -lt $ticked.IndexOf($sss23Mods[0]))) {
+        Bad "an older Screen Space Shaders wins over SSS 23.5 and fails to compile: $($sssOldMods -join ', '). Untick it, then run again."
+    } else {
+        $sssMod = if ($sssFamily -eq '24') { $sss24Mods[0] } else { $sss23Mods[0] }
+        $sssFile = if ($sssFamily -eq '24') { 'screenspace_materials.h' } else { 'screenspace_reflections.h' }
+        $known = Get-MarkerName "$modsDir\$sssMod\gamedata\shaders\r3\$sssFile"
+        if ($known) { Good "Screen Space Shaders: $known ('$sssMod')" }
+        else { $shaderNotes.Add("Screen Space Shaders $sssFamily in '$sssMod' is a build Slop-Ray was not tested with. If a shader error shows up, tell us the version.") }
+        if ($sssFamily -eq '24' -and $atmosFamily -in 'rc7', 'rc8', 'rc82', 'stock') {
+            Bad "'$atmosMod' is an Atmospherics built for Screen Space Shaders 23.5; it does not compile with SSS 24. Tick G.A.M.M.A.'s '$atmosLatest' (Atmospherics RC8.3) instead, or untick it, then run again."
+        } elseif ($sssFamily -eq '23' -and $atmosFamily -eq 'rc83') {
+            Bad "'$atmosMod' is Atmospherics RC8.3, built for Screen Space Shaders 24; it does not compile with SSS 23.5. Tick '$sss24Name' instead of '$($sss23Mods[0])' (current G.A.M.M.A.), or use an older Atmospherics, then run again."
+        } elseif ($sssFamily -eq '23' -and $glossyFamily -eq '3') {
+            Bad "'$glossyMod' is Glossy Puddles 3.x, built for Screen Space Shaders 24; it does not compile with SSS 23.5. Use Glossy Puddles 2.7 with SSS 23.5, or switch to SSS 24, then run again."
+        } elseif ($atmosFamily -eq 'rc83' -and $glossyFamily -in '2.7', 'old') {
+            Bad "'$glossyMod' is a Glossy Puddles older than 3.0; it does not compile with Atmospherics RC8.3 (about 100 shader errors). Install Glossy Puddles Overhaul 3.1 or untick '$glossyMod', then run again."
+        } else {
+            $setup = if ($sssFamily -eq '24') { 'A' } else { 'B' }
+            $atmosText = if ($atmosMod) { "Atmospherics $(@{ rc83 = 'RC8.3'; rc82 = 'RC8.1 / RC8.2'; rc8 = 'RC8.0'; rc7 = 'RC7'; stock = '(stock)' }[$atmosFamily])" } else { 'no Atmospherics' }
+            Good "setup $setup`: SSS $sssFamily, $atmosText$(if ($glossyMod) { ", Glossy Puddles $glossyFamily" })"
+        }
+    }
+    foreach ($n in $shaderNotes) { Warn $n; $todo.Add($n) }
+}
+
 # --- 6. unpack mods ------------------------------------------------------
 # modlist edits collected below: tick = force "+", drop = remove line (true) or untick (false)
 $tickNames = @{}; $dropNames = @{}
@@ -482,22 +582,14 @@ else {
     # add-ons only for mods you actually have ticked. Order here = lowest
     # priority first; Glossy Puddles must beat the Atmospherics one.
     Head "Add-ons for mods in your list"
-    # Atmospherics 2.69 RC7.x or RC8 ticked? (by name, or by a file RC7.7+ and RC8 ship;
-    # RC7.6 lacks that file but has RC7 in its name). RC8 takes the same add-ons as RC7:
-    # its deffer_impl_flat.ps is identical (brodrigz 0.721), and it ships its own ssfx_*.
-    $rc7 = (Is-Enabled "*Atmospherics*RC7*") -or (Is-Enabled "*Atmospherics*RC8*") -or
-           (Is-EnabledByFile 'gamedata\shaders\r3\pbr_brdf_character.h')
-    # RC8.1 / RC8.2 (a file only they ship, or the name) take their own add-on instead of the
-    # RC7/RC8 one: their own headers with the per-frame noise held still under the upscaler.
-    $rc82 = (Is-Enabled "*Atmospherics*RC8.[12]*") -or (Is-EnabledByFile 'gamedata\shaders\r3\atmos_pbr_code.h')
-    # v0.7.7: what counts is the Atmospherics MO2 actually uses. With RC8.2 ticked but RC8 Hotfix 4 above
-    # it, the RC8.1+ add-ons put RC8.2's HUD header and calls on HF4's shaders: crash at load (Wearable
-    # Devices) or on drawing a weapon (Silencer Overheat) (player reports 2026-12-11). The winning
-    # atmos_hud_mtl.h decides when there is one: only RC8.1+'s defines ATMOS_HUD_MS_PBR.
-    $atmosHud = Get-WinningMod 'gamedata\shaders\r3\atmos_hud_mtl.h'
-    if ($atmosHud) {
-        $rc82 = [bool](Select-String -LiteralPath "$modsDir\$atmosHud\gamedata\shaders\r3\atmos_hud_mtl.h" -Pattern 'ATMOS_HUD_MS_PBR' -SimpleMatch -Quiet)
-    }
+    # v0.7.8: the Atmospherics family comes from section 5b (the mod MO2 actually uses; v0.7.7 learned that
+    # the hard way: RC8.2 ticked under RC8 Hotfix 4 got RC8.1+ add-ons and crashed, player reports 2026-12-11).
+    # RC7 and RC8.0 take the RC7 add-on (deffer_impl_flat.ps identical, brodrigz 0.721); RC8.1 / RC8.2 their
+    # own (headers with the per-frame noise held still under the upscaler). Setup A (SSS 24 + RC8.3 or none)
+    # takes none of them: RC8.3's and SSS 24's own shaders already carry what the engine needs, and the
+    # SSS 23-era copies would replace them (shader_compat_v078: A compiles clean with no Atmospherics add-on).
+    $rc7  = $setup -ne 'A' -and $atmosFamily -in 'rc7', 'rc8', 'rc82'
+    $rc82 = $setup -ne 'A' -and $atmosFamily -eq 'rc82'
     if ($rc82) {
         # Mods made for RC8.0 that break RC8.1 / RC8.2 shaders (found by Tools\shader_compat, 2026-11-26).
         # Only warnings: what to install is the player's call.
@@ -518,26 +610,19 @@ else {
     # and lamps lit them as world surfaces (a dark patch sliding over the bracer). The add-on's copy calls
     # atmos_hud_hs_tag, which only RC8.1+ ship: ticked only for WD + RC8.1 / RC8.2 (v0.7.4).
     $wearable = Is-EnabledByFile 'gamedata\shaders\r3\wd_deffer_hud.h'
-    # RC7 and RC8 together fight over the same shaders. Only a warning: both stay ticked, which
-    # one to keep is the player's call (the same add-on serves either).
-    $rc7Names = @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } |
-                  Where-Object { $_ -like '*Atmospherics*RC7*' -and -not (Is-PackMod $_) })
-    $rc8Names = @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } |
-                  Where-Object { $_ -like '*Atmospherics*RC8*' -and -not (Is-PackMod $_) })
-    if ($rc7Names.Count -and $rc8Names.Count) {
-        $bothMsg = "Atmospherics is ticked in both RC7 and RC8 versions: '$($rc7Names -join "', '")' and '$($rc8Names -join "', '")'. They overwrite each other's shaders. Nothing was unticked; in MO2 keep only the one you want."
+    # Two Atmospherics ticked fight over the same shaders (any versions, RC8.3 included). Only a warning:
+    # both stay ticked, the one MO2 uses (section 5b) decides the add-ons, which to keep is the player's call.
+    $atmosNames = @(Get-TickedOthers | Where-Object { (Test-Path -LiteralPath "$modsDir\$_\gamedata\shaders\r3\pbr_brdf_character.h") -or $_ -like '*Atmospherics*RC7*' })
+    if ($atmosNames.Count -gt 1) {
+        $bothMsg = "more than one Atmospherics is ticked: '$($atmosNames -join "', '")'. They overwrite each other's shaders; '$atmosMod' is the one MO2 uses, so the add-ons follow it. Nothing was unticked; in MO2 keep only the one you want."
         Warn $bothMsg
         $todo.Add($bothMsg)
     }
-    # an Atmospherics mod that is neither RC7 nor RC8 (by name or file) gets the stock add-on
-    if (-not $rc7) {
-        $oddAtmos = @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } |
-                      Where-Object { $_ -like '*Atmospherics*' -and -not (Is-PackMod $_) })
-        if ($oddAtmos.Count) {
-            $oddMsg = "'$($oddAtmos -join "', '")' is not recognised as RC7 or RC8, so the stock Atmospherics add-on will be used. If you use RC7 or RC8, check that this is the right version. Nothing was unticked."
-            Warn $oddMsg
-            $todo.Add($oddMsg)
-        }
+    # an Atmospherics mod with none of the marker files and no RC7 in its name gets the stock add-on
+    if ($setup -eq 'B' -and $atmosFamily -eq 'stock') {
+        $oddMsg = "'$atmosMod' is not recognised as Atmospherics RC7 or later, so the stock Atmospherics add-on will be used. If it is RC7 or later, check that this is the right version. Nothing was unticked."
+        Warn $oddMsg
+        $todo.Add($oddMsg)
     }
     # Bodycam GAMMA Patch 2.1.1 options (v0.7.7): the patch's FOMOD says "tick every mod you have enabled":
     # each option is that mod's file patched for the Bodycam engine, and installing it without the mod brings
@@ -623,7 +708,7 @@ else {
         # the Glossy add-on is built from the player's own Glossy files, not shipped
         if ($k -ne $glossyKey -and (-not $zip -or -not (Test-Path -LiteralPath $zip))) { Warn "$k missing from pack"; continue }
         $use = if ($addons[$k]) { Is-Enabled $addons[$k] } else { $false }
-        if ($k -eq "Add-on - stock Atmospherics (no RC7)") { $use = -not $rc7 }
+        if ($k -eq "Add-on - stock Atmospherics (no RC7)") { $use = $setup -ne 'A' -and -not $rc7 }
         # by content too: players name mod folders anything ("BetterBeefsNVGs_indiesunpraiser.19")
         if (-not $use -and $k -eq "Add-on - Atmospherics RC7 users") { $use = $rc7 }
         if ($k -eq "Add-on - Atmospherics RC7 users" -and $rc82) { $use = $false }
@@ -643,7 +728,8 @@ else {
         if (-not $use -and $k -eq "Add-on - Glossy Puddles Overhaul users") { $use = Is-EnabledByFile 'gamedata\scripts\monkey_gloss.script' }
         if ($use) { if ($k -eq $glossyKey) { Install-GlossyAddon $k } else { Install-Mod $zip } }
         else {
-            $why = if ($k -like '*stock Atmospherics*') { '(Atmospherics RC7 in use)' }
+            $why = if ($setup -eq 'A' -and ($k -like '*Atmospherics*' -or $k -like '*RC8.1+*')) { '(Screen Space Shaders 24 setup: its own shaders are used)' }
+                   elseif ($k -like '*stock Atmospherics*') { '(Atmospherics RC7 in use)' }
                    elseif ($k -like '*Silencer Overheat*' -and $silencer) { '(only for Atmospherics RC8.1 / RC8.2)' }
                    elseif ($k -like '*Wearable Devices*' -and $wearable) { '(only for Atmospherics RC8.1 / RC8.2)' }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix' -and $tdss5) { '(3DSS 5.x does not use it)' }
@@ -701,55 +787,18 @@ $legacy3dss = (Test-Path -LiteralPath "$gamma\3DSS_backup" -PathType Container) 
               -not ($sr.Record -and $sr.Record.legacy3dss)
 if ($legacy3dss) { Warn "found GAMMA\3DSS_backup (from v0.5.0-dev): the uninstaller can put it back" }
 
-# --- 6c. SSS24 setup -> SSS 23.5 (SSS revert) ------------------------------
-# The engine runs SSS 23.5, not Screen Space Shaders 24 (its shaders need SSS24's
-# own exe). A player who followed the SSS24 install is switched back: SSS24 and
-# demonized's modded-exes gamedata mod unticked, SSS 23 ticked, GAMMA's patch files
-# that the SSS24 guide deleted from Anomaly\gamedata put back, SSS24's loose
-# Streamline DLLs moved into the backup. The uninstaller undoes all of it.
-# SSS24 is found by content (folder names are whatever the player typed):
-# screenspace_materials.h is SSS24-only, its ImGui menu script marks the SSS24 mod itself.
-$sss23Name   = '190- Screen Space Shaders 23 - Ascii1457'
-# how SSS declares SSFX_ScreenSpaceReflections: 23.5 itself, and before 23.5. Atmospherics
-# and Glossy Puddles add "float hemi" (built for 23.5) and match neither.
-$ssr235      = 'float4 gloss, inout float4 color, float HudMask, inout float2 noise'
-$ssrOld      = 'float gloss, inout float3 color'
-$patchSrc    = "$gamma\.Grok's Modpack Installer\G.A.M.M.A\modpack_patches\gamedata"
-$sssRevert   = $null
-if ($modlist) {
-    $tickedMods = @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } | Where-Object { -not (Is-PackMod $_) })
-    $sss24Mods  = @($tickedMods | Where-Object { Test-Path -LiteralPath "$modsDir\$_\gamedata\shaders\r3\screenspace_materials.h" })
-    if ($sss24Mods.Count) {
-        Head "Screen Space Shaders 24 (switching back to SSS 23.5)"
-        $main   = @($sss24Mods | Where-Object { Test-Path -LiteralPath "$modsDir\$_\gamedata\scripts\demonized_sss_imgui.script" })
-        $others = @($sss24Mods | Where-Object { $main -notcontains $_ })
-        $ssr    = "$modsDir\$sss23Name\gamedata\shaders\r3\screenspace_reflections.h"
-        if ($others.Count) {
-            Bad "these mods use SSS24 shaders and break on SSS 23.5: $($others -join ', '). Untick them (or install their SSS 23.5 version), then run again."
-        }
-        if (-not (Test-Path -LiteralPath "$modsDir\$sss23Name" -PathType Container)) {
-            Bad "SSS24 found, but GAMMA's '$sss23Name' mod is missing. It is needed: reinstall it with the GAMMA launcher, then run again."
-        } elseif (-not ((Test-Path -LiteralPath $ssr) -and (Select-String -LiteralPath $ssr -Pattern $ssr235 -SimpleMatch -Quiet))) {
-            Bad "'$sss23Name' is not 23.5 (the version this engine needs). Update it with the GAMMA launcher, then run again."
-        }
-        if (-not (Test-Path -LiteralPath $patchSrc -PathType Container)) {
-            Bad "SSS24 found, but GAMMA's own patch files are missing ($patchSrc). Run the GAMMA launcher's update, then run again."
-        }
-        if ($main.Count -and $fail -eq 0) {
-            # only files that are missing, or that are ours from an earlier run; never a file of yours
-            $restore = @(Get-ChildItem -LiteralPath $patchSrc -Recurse -File | ForEach-Object {
-                $rel = 'Anomaly\gamedata\' + $_.FullName.Substring($patchSrc.Length + 1)
-                $e = $(if ($sr.Record) { $sr.Record.files[$rel] } else { $null })
-                if (-not (Test-Path -LiteralPath (Get-PlanPath $rel)) -or ($e -and $e.baseline -eq 'absent')) { @{ Rel = $rel; Src = $_.FullName } }
-            })
-            $slDlls = @(Get-ChildItem -LiteralPath "$anomaly\bin" -Filter 'sl.*.dll' -File -ErrorAction SilentlyContinue | ForEach-Object { "Anomaly\bin\$($_.Name)" })
-            foreach ($n in $main) { $dropNames[$n] = $false }
-            $tickNames[$sss23Name] = $true
-            $sssRevert = @{ Mods = $main; Restore = $restore; Dlls = $slDlls }
-            Good "SSS24 found: $($main -join ', ')"
-            Say  "  will untick it, tick '$sss23Name', restore $($restore.Count) GAMMA patch files, move $($slDlls.Count) loose Streamline DLLs to the backup"
-        }
-    }
+# --- 6c. Foreign SSS24 setup: its loose Streamline DLLs ---------------------------------------------
+# v0.7.8: SSS 24 is supported (setup A), so there is no SSS revert any more: the SSS 24 mod stays ticked.
+# A player who followed the Screen Space Shaders 24 guide also has SSS24's own exe and its Streamline DLLs
+# loose in Anomaly\bin (sl.*.dll). The exe is replaced by ours like any engine file; the loose DLLs are a
+# different Streamline than ours (Anomaly\bin\streamline) and are moved to the backup, so nothing can load
+# them. The uninstaller puts them back. demonized's MT-TEST gamedata mod from that guide is section 6d.
+# Players an older Slop-Ray switched from SSS24 to SSS 23.5 keep SSS 23.5 (setup B works); the uninstaller
+# still undoes that switch from the record.
+$foreignSl = @(Get-ChildItem -LiteralPath "$anomaly\bin" -Filter 'sl.*.dll' -File -ErrorAction SilentlyContinue | ForEach-Object { "Anomaly\bin\$($_.Name)" })
+if ($foreignSl.Count) {
+    Head "Screen Space Shaders 24 guide leftovers"
+    Say "  will move $($foreignSl.Count) loose Streamline DLLs from Anomaly\bin to the backup (this engine brings its own)"
 }
 
 # --- 6d. other modded-exes gamedata: only ours may be active ----------------
@@ -765,27 +814,6 @@ if ($modlist) {
         Head "Other modded exes gamedata (must not override this engine's)"
         foreach ($n in $foreignDb0) { Warn "unticking '$n': its 00_modded_exes_gamedata.db0 is for a different exe" }
     }
-}
-
-# --- 6e. SSS 23.5 must be ticked, and no older SSS above it -----------------
-# Without SSS 23.5 the shaders miss the motion vectors DLSS needs; an older SSS
-# that wins over it fails to compile (ssfx_ssr.ps X3017). Found by content.
-# An SSS24 setup was handled in 6c (SSS 23 gets ticked there).
-if ($modlist -and -not $sss24Mods.Count) {
-    Head "Screen Space Shaders 23.5"
-    $order = @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } | Where-Object { -not (Is-PackMod $_) })
-    $first235 = -1; $oldAbove = @()
-    for ($i = 0; $i -lt $order.Count; $i++) {       # first line = highest priority
-        $h = "$modsDir\$($order[$i])\gamedata\shaders\r3\screenspace_reflections.h"
-        if (-not (Test-Path -LiteralPath $h)) { continue }
-        if (Select-String -LiteralPath $h -Pattern $ssr235 -SimpleMatch -Quiet) { $first235 = $i; break }
-        if (Select-String -LiteralPath $h -Pattern $ssrOld -SimpleMatch -Quiet) { $oldAbove += $order[$i] }
-    }
-    if ($first235 -lt 0) {
-        Bad "no SSS 23.5 ticked in MO2. This engine needs it: tick '$sss23Name' (or reinstall it with the GAMMA launcher), then run again."
-    } elseif ($oldAbove.Count) {
-        Bad "an older Screen Space Shaders wins over SSS 23.5 and fails to compile: $($oldAbove -join ', '). Untick it, then run again."
-    } else { Good "SSS 23.5: ok ('$($order[$first235])')" }
 }
 
 # --- 6f. things that break the pack but are yours to decide (warnings only) --
@@ -1040,11 +1068,8 @@ if ($modlist) {
     Say "  MO2 profile : $(Split-Path (Split-Path $modlist -Parent) -Leaf) - ticks the mods above at the bottom"
     if ($unticked.Count) { Say "                unticks: $($unticked -join ', ')" }
 }
-if ($sssRevert) {
-    Say "  SSS24 found : switching back to SSS 23.5 (uninstall brings SSS24 back)"
-    Say "                untick $(($sssRevert.Mods | ForEach-Object { "'$_'" }) -join ', '), tick '$sss23Name'"
-    Say "                restore $($sssRevert.Restore.Count) GAMMA patch files, move $($sssRevert.Dlls.Count) loose Streamline DLLs to the backup"
-}
+if ($setup) { Say "  shaders     : setup $setup (SSS $sssFamily$(if ($atmosMod) { ", '$atmosMod'" }))" }
+if ($foreignSl.Count) { Say "  Streamline  : moves $($foreignSl.Count) loose sl.*.dll from Anomaly\bin to the backup (SSS24 guide leftovers)" }
 if ($foreignDb0.Count) { Say "  modded exes : unticks $(($foreignDb0 | ForEach-Object { "'$_'" }) -join ', ') (db0 for a different exe)" }
 if ($iniNew) { Say "  MO2 launch  : adds '$exeTitle'" }
 if ($ltxSet.Count) { Say "  user.ltx    : $(($ltxSet.Keys | ForEach-Object { "$_ $($ltxSet[$_])" }) -join ', ')" }
@@ -1099,17 +1124,14 @@ try {
         Put 'Anomaly\bin\OptiScaler.ini' $stIni
         Good "DLSS 5 switched on in OptiScaler.ini"
     }
-    if ($sssRevert) {
-        Head "Switching SSS24 back to SSS 23.5"
+    if ($foreignSl.Count) {
+        Head "Moving the SSS24 guide's Streamline DLLs to the backup"
         $moved = 0
-        foreach ($d in $sssRevert.Dlls) {
+        foreach ($d in $foreignSl) {
             $a = Remove-ForeignFile $sr $d
             if ($a -eq 'moved') { $moved++ } elseif ($a -eq 'kept') { Warn "left in place (a different copy is already in the backup): $d" }
         }
         Good "$moved loose Streamline DLLs moved to $($sr.Dir)\backup\Anomaly\bin"
-        $script:counts = @{}
-        foreach ($p in $sssRevert.Restore) { Put $p.Rel $p.Src }
-        Good "$($sssRevert.Restore.Count) GAMMA patch files put back in Anomaly\gamedata"
     }
     if ($doOpti -and (Test-Path -LiteralPath "$anomaly\bin\OptiScaler\nvfp4")) {
         # left behind by the 0.7.x packs; F5 no longer uses it (F5 DOES use nvngx.dll_dlssnr.dll)
@@ -1305,7 +1327,7 @@ if ($optiNote) { Say "  $optiNote" }
 $addOns = @($installed | Where-Object { $_ -like 'Add-on - *' })
 Say "  add-ons: $(if ($addOns.Count) { $addOns -join ', ' } else { 'none needed' })"
 Say "  MO2 mods ticked by installer: $(if ($modlist) { 'yes' } else { 'NO (tick them by hand, see below)' })"
-if ($sssRevert) { Say "  SSS24 found: switched back to SSS 23.5 ($($sssRevert.Mods -join ', ') unticked). The uninstaller brings SSS24 back." }
+if ($foreignSl.Count) { Say "  SSS24 guide: $($foreignSl.Count) loose Streamline DLLs moved to the backup. The uninstaller puts them back." }
 foreach ($t in $texNote) { Say "  $t" }
 if ($steamCacheOff.Count) { Say "  Steam Audio is off by default: unticked '$($steamCacheOff -join "', '")' (it switches Steam Audio on, costs FPS in big levels). Tick it again in MO2 to use it." }
 Say "  your replaced files: $($sr.Dir)\backup (kept until you remove them)"
