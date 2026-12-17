@@ -11,8 +11,10 @@ Only files under a "STEP ..." folder are counted (that is what got installed),
 plus every file inside the STEP 2 / STEP 3 mod zips.
 
 Append-only: it starts from the existing <out catalogue.json> and only adds.
-Old share_pack folders can be deleted afterwards without losing their hashes;
-a zip already listed in "releases" is not read again.
+Old share_pack folders can be deleted afterwards without losing their hashes.
+A zip is identified by its SHA-256 ("releaseShas"), not its name: a pack rebuilt under the same name (v0.7.7
+was re-uploaded five times, some after players had downloaded it) is read too, and listed as
+"<name> [rebuild <sha>]" when it adds hashes.
 """
 import hashlib
 import io
@@ -53,7 +55,7 @@ def main():
             old = json.load(fh)
         hashes, mods, releases = dict(old["hashes"]), set(old["modNames"]), list(old["releases"])
     before = (len(releases), len(mods), len(hashes))
-    seen = set()
+    shas = set(old.get("releaseShas", [])) if os.path.exists(out) else set()
     listed = set(releases)
     for d in sorted(os.listdir(top)):
         if not d.lower().startswith("share_pack"):
@@ -63,17 +65,26 @@ def main():
                 if not f.lower().endswith(".zip") or not ("full pack" in f.lower() or "update" in f.lower()):
                     continue
                 p = os.path.join(base, f)
-                key = (f, os.path.getsize(p))
-                if key in seen or f in listed:
+                h = hashlib.sha256()
+                with open(p, "rb") as fh:
+                    for chunk in iter(lambda: fh.read(1 << 20), b""):
+                        h.update(chunk)
+                digest = h.hexdigest().upper()
+                if digest in shas:
                     continue
-                seen.add(key)
-                listed.add(f)
+                shas.add(digest)
                 print("reading", p, flush=True)
+                n0 = len(hashes)
                 with zipfile.ZipFile(p) as zf:
                     walk(zf, f, hashes, mods)
-                releases.append(f)
+                if f not in listed:
+                    releases.append(f)
+                    listed.add(f)
+                elif len(hashes) > n0:        # a same-name rebuild that installed other files
+                    releases.append("%s [rebuild %s]" % (f, digest[:12]))
     with open(out, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump({"releases": releases, "modNames": sorted(mods), "hashes": hashes}, fh, indent=0, sort_keys=True)
+        json.dump({"releases": releases, "releaseShas": sorted(shas), "modNames": sorted(mods), "hashes": hashes},
+                  fh, indent=0, sort_keys=True)
     print(len(releases), "zips,", len(mods), "mod names,", len(hashes), "hashes ->", out,
           "(was %d / %d / %d)" % before)
 

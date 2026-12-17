@@ -57,12 +57,19 @@ Where a drifted file is moved instead of being deleted or overwritten, kept unti
 
 ### Foreign shader setups
 
-**SSS24 setup**:
-A GAMMA root where the player followed the Screen Space Shaders Update 24 install: the SSS24 mod ticked, SSS 23 unticked, SSS24's own exe and Streamline DLLs in `Anomaly\bin`, and demonized's MT-TEST gamedata mod ticked. Identified by file contents, never by mod folder name.
-_Avoid_: SSS24 install, SSS RC
+**Shader setup**:
+The combination of Screen Space Shaders, Atmospherics and Glossy Puddles that MO2 actually uses, found from the files of the winning mods, never from folder names. Two are supported. **Setup A**: SSS 24 with Atmospherics RC8.3 or none (and Glossy Puddles 3.x), what G.A.M.M.A. ships since December 2026. **Setup B**: SSS 23.5 with no Atmospherics, stock, RC7, RC8.0 or RC8.1 / RC8.2 (and Glossy Puddles up to 2.7). A mix of the two does not compile, so the installer stops and says what to change.
+_Avoid_: stack, preset, profile
 
-**SSS revert**:
-The install step that turns an SSS24 setup back into the SSS 23.5 setup Slop-Ray supports. Every change it makes is an Owned key or a Replaced file, so Uninstall restores the SSS24 setup.
+**Atmospherics family**:
+Which Atmospherics build the Shader setup has, read from the mod that wins `pbr_brdf_character.h`: RC8.3, RC8.1 / RC8.2, RC8.0, RC7 or stock. A build with no known marker hash is treated as its family and named in a note.
+
+**SSS24 guide leftovers**:
+What a player who followed the Screen Space Shaders Update 24 install guide has besides the SSS 24 mod: SSS24's own exe and loose Streamline DLLs in `Anomaly\bin`, and demonized's MT-TEST gamedata mod. The exe is replaced like any engine file, the DLLs are moved to the backup and the MT-TEST mod is unticked; the SSS 24 mod stays ticked (Setup A).
+_Avoid_: SSS24 setup
+
+**SSS revert** (retired in v0.7.8):
+The step older installers (up to v0.7.7) ran to turn an SSS 24 install back into SSS 23.5. Players it switched stay on Setup B; Uninstall still undoes it from the Install record.
 _Avoid_: downgrade, SSS rollback
 
 ### Settings edits

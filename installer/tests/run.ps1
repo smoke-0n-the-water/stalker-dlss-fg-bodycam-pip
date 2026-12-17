@@ -754,9 +754,36 @@ $scenarios['S17_game_on_drive_root'] = {
     }
 }
 
-# --- SSS revert (tests\SSS_REVERT_TEST_PLAN.md) --------------------------------
-$scenarios['S19_sss24_install'] = {
-    $s = New-Scenario 'S19_sss24_install'
+# --- Shader setups A and B, no SSS revert (v0.7.8, installer/CONTEXT.md "Shader setup") ----------
+# Setup A = SSS 24 + Atmospherics RC8.3 or none (current G.A.M.M.A.), B = SSS 23.5 + older Atmospherics.
+# The SSS24 guide's leftovers: its loose Streamline DLLs go to the backup, demonized's MT-TEST db0 mod is
+# unticked (6d); the SSS24 mod itself stays ticked.
+$atmos83 = 'Atmospherics 2.69 SSS24 (renamed by player)'
+$atmos82 = 'Atmospherics RC8.2 my copy'
+function Add-Atmos ($s, $name, $family, [switch]$Unticked) {
+    $m = "$($s.Root)\GAMMA\mods\$name\gamedata\shaders\r3"
+    W "$m\pbr_brdf_character.h" "atmos $family pbr character"
+    if ($family -eq 'rc83') { W "$m\atmos_rain_ripples.h" 'rc83 ripples'; W "$m\atmos_hud_mtl.h" '#define ATMOS_HUD_MS_PBR' }
+    if ($family -eq 'rc82') { W "$m\atmos_hud_mtl.h" '#define ATMOS_HUD_MS_PBR'; W "$m\atmos_pbr_code.h" 'rc82' }
+    if ($family -eq 'rc8') { W "$m\atmos_hud_mtl.h" 'hf4 hud' }
+    Add-ModLine $s ($(if ($Unticked) { '-' } else { '+' }) + $name)
+}
+function Add-Glossy ($s, $name, $family) {
+    $m = "$($s.Root)\GAMMA\mods\$name\gamedata"
+    W "$m\scripts\monkey_gloss.script" 'glossy'
+    if ($family -eq '3') { W "$m\shaders\r3\gp_debris_common.h" 'glossy 3 debris' }
+    if ($family -in '3', '2.7') { W "$m\scripts\glossy_puddles_afterglow_mcm.script" 'afterglow' }
+    Add-ModLine $s "+$name"
+}
+function Add-StockAddons ($s) {
+    New-Zip "$($s.Pack)\STEP 3 - Optional\Add-on - Atmospherics RC7 users.zip" @{ 'gamedata\shaders\r3\deffer_impl_flat.ps' = 'rc7 flat' }
+    New-Zip "$($s.Pack)\STEP 3 - Optional\Add-on - Atmospherics RC8.2 users.zip" @{ 'gamedata\shaders\r3\atmos_hud_mtl.h' = 'rc82 hud' }
+    New-Zip "$($s.Pack)\STEP 3 - Optional\Add-on - Silencer Overheat RC8.1+ users.zip" @{ 'gamedata\shaders\r3\bc_sh_hud_flat.ps' = 'sil' }
+    New-Zip "$($s.Pack)\STEP 3 - Optional\Add-on - Wearable Devices RC8.1+ users.zip" @{ 'gamedata\shaders\r3\wd_deffer_hud.h' = 'wd' }
+}
+
+$scenarios['S19_sss24_setup_kept'] = {
+    $s = New-Scenario 'S19_sss24_setup_kept'
     New-Sss24Setup $s
     $r = $s.Root
     $pre = Snap $r
@@ -764,30 +791,22 @@ $scenarios['S19_sss24_install'] = {
     $c = Install $s
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     $ml = ML $s
-    Check ($ml -contains "-$sss24") "SSS24 mod unticked"
+    Check ($ml -contains "+$sss24") "SSS24 mod stays ticked"
+    Check ($ml -contains "-$sss23") "SSS 23 stays unticked"
     Check ($ml -contains "-$mt") "MT-TEST db0 mod unticked"
-    Check ($ml -contains "+$sss23") "SSS 23 ticked"
     Check ($ml -contains '+My Own Mod' -and $ml -contains '-Disabled Mod') "own mods untouched"
-    Check ([array]::IndexOf($ml, '+My Own Mod') -lt [array]::IndexOf($ml, "-$mt") -and
-           [array]::IndexOf($ml, "-$mt") -lt [array]::IndexOf($ml, "-$sss24") -and
-           [array]::IndexOf($ml, "-$sss24") -lt [array]::IndexOf($ml, "+$sss23")) "player's order kept"
     Check ((T "$r\GAMMA\profiles\Other\modlist.txt") -eq $otherBefore) "other profile untouched"
     foreach ($d in $sl) {
         Check (-not (Test-Path -LiteralPath "$r\Anomaly\bin\$d")) "$d out of bin"
         Check ((T "$r\.slopray\backup\Anomaly\bin\$d") -eq "sss24 sl 2.11.1 $d") "$d in backup"
     }
     Check ((T "$r\Anomaly\bin\streamline\sl.common.dll") -eq 'sl common') "STEP 7 streamline installed"
-    Check ((T "$r\Anomaly\gamedata\shaders\r3\combine_2_naa.ps") -eq 'gamma combine') "missing GAMMA shader restored"
-    Check ((T "$r\Anomaly\gamedata\scripts\gamma_patch.script") -eq 'gamma script') "missing GAMMA script restored"
-    Check ((T "$r\Anomaly\gamedata\configs\x.ltx") -eq 'player config') "existing gamedata file not overwritten"
-    Check (-not (Test-Path -LiteralPath "$r\Anomaly\bin\AnomalyDX11.exe")) "modpack_patches\bin not copied"
+    Check (-not (Test-Path -LiteralPath "$r\Anomaly\gamedata\shaders\r3\combine_2_naa.ps")) "no GAMMA patch files copied (no revert)"
+    Check ((T "$r\Anomaly\gamedata\configs\x.ltx") -eq 'player config') "player gamedata untouched"
+    Check ($script:lastOut -match 'setup A' -and $script:lastOut -match 'loose Streamline DLLs') "summary names setup A and the DLL move"
+    Check ($script:lastOut -notmatch 'switching back to SSS 23\.5') "no SSS revert"
     $rec = Rec $s
-    Check ($rec.files.'Anomaly\gamedata\scripts\gamma_patch.script'.baseline -eq 'absent') "restored file recorded as Introduced"
     Check ($rec.files.'Anomaly\bin\sl.interposer.dll'.installedHash -eq 'absent') "DLL move recorded"
-    $mr = $rec.modlist.$mlRel
-    Check ($mr.$sss24.baseline -eq '+' -and $mr.$mt.baseline -eq '+' -and $mr.$sss23.baseline -eq '-') "modlist baselines are the SSS24 values"
-    Check ($script:lastOut -match 'SSS24 found' -and $script:lastOut -match [regex]::Escape($sss24) -and
-           $script:lastOut -match [regex]::Escape($mt) -and $script:lastOut -match 'uninstall brings SSS24 back') "summary block"
     $owned = @{}; foreach ($p in $rec.files.PSObject.Properties) { $owned[$p.Name] = $true }
     $d = @((Compare-Snap $pre (Snap $r)) | Where-Object {
         $k = $_.Substring(1)
@@ -808,12 +827,10 @@ $scenarios['S20_sss24_dry_run'] = {
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     Check ((Compare-Snap $pre (Snap $s.Root)).Count -eq 0) "changed nothing"
     Check (-not (Test-Path -LiteralPath "$($s.Root)\.slopray")) "no .slopray folder"
-    Check ($script:lastOut -match [regex]::Escape($sss24) -and $script:lastOut -match [regex]::Escape($mt) -and
-           $script:lastOut -match [regex]::Escape($sss23)) "names the mods"
-    Check ($script:lastOut -match 'restore 2 GAMMA patch files' -and $script:lastOut -match 'move 5 loose Streamline DLLs') "names the file counts"
+    Check ($script:lastOut -match 'moves 5 loose sl\.\*\.dll' -and $script:lastOut -match [regex]::Escape($mt)) "names the DLLs and the MT-TEST mod"
 }
 
-# the SSS revert must not start at all: exit 1, nothing changed
+# refused: exit 1, nothing changed, says why
 function Assert-Refused ($s, $pattern, $what) {
     $pre = Snap $s.Root
     $c = Install $s
@@ -823,38 +840,43 @@ function Assert-Refused ($s, $pattern, $what) {
     Check ($script:lastOut -match $pattern) "$what : says why"
 }
 
-$scenarios['S21_sss23_missing'] = {
-    $s = New-Scenario 'S21_sss23_missing'
-    New-Sss24Setup $s -NoSss23
-    Assert-Refused $s ([regex]::Escape($sss23)) 'SSS 23 missing'
-    $script:scenario = 'S21b_sss23_not_23_5'
-    $s = New-Scenario 'S21b_sss23_not_23_5'
-    New-Sss24Setup $s -OldSss23
-    Assert-Refused $s 'not 23\.5' 'SSS 23 too old'
+$scenarios['S21_both_sss_ticked'] = {
+    $s = New-Scenario 'S21_both_sss_ticked'
+    New-Sss24Setup $s
+    W "$($s.Root)\$mlRel" ((((ML $s) -replace "^-$([regex]::Escape($sss23))$", "+$sss23") -join "`r`n") + "`r`n")
+    Assert-Refused $s 'two Screen Space Shaders versions' 'SSS 23.5 and 24 both ticked'
 }
 
-$scenarios['S22_other_sss24_mod'] = {
-    $s = New-Scenario 'S22_other_sss24_mod'
+$scenarios['S22_two_sss24_mods'] = {
+    $s = New-Scenario 'S22_two_sss24_mods'
     New-Sss24Setup $s
     W "$($s.Root)\GAMMA\mods\Atmos SSS24 variant\gamedata\shaders\r3\screenspace_materials.h" 'atmos sss24'
     Add-ModLine $s '+Atmos SSS24 variant'
-    Assert-Refused $s 'Atmos SSS24 variant' 'other SSS24 shader mod'
-    $script:scenario = 'S22b_unticked_other_sss24_mod'
-    $s = New-Scenario 'S22b_unticked_other_sss24_mod'
-    New-Sss24Setup $s
-    W "$($s.Root)\GAMMA\mods\Atmos SSS24 variant\gamedata\shaders\r3\screenspace_materials.h" 'atmos sss24'
-    Add-ModLine $s '-Atmos SSS24 variant'
     $c = Install $s
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     $ml = ML $s
-    Check ($ml -contains "-$sss24" -and $ml -contains "+$sss23") "revert ran"
-    Check ($ml -contains '-Atmos SSS24 variant') "unticked mod left as is"
+    Check ($ml -contains "+$sss24" -and $ml -contains '+Atmos SSS24 variant') "both SSS 24 mods stay ticked"
 }
 
-$scenarios['S23_patch_source_missing'] = {
-    $s = New-Scenario 'S23_patch_source_missing'
-    New-Sss24Setup $s -NoPatches
-    Assert-Refused $s 'modpack_patches' 'GAMMA patch source missing'
+$scenarios['S23_mixed_setups_refused'] = {
+    $s = New-Scenario 'S23_mixed_setups_refused'
+    New-Sss24Setup $s
+    Add-Atmos $s $atmos82 'rc82'
+    Assert-Refused $s 'built for Screen Space Shaders 23\.5' 'SSS 24 + Atmospherics RC8.2'
+    $script:scenario = 'S23b_sss23_with_rc83'
+    $s = New-Scenario 'S23b_sss23_with_rc83'
+    Add-Atmos $s $atmos83 'rc83'
+    Assert-Refused $s 'RC8\.3, built for Screen Space Shaders 24' 'SSS 23.5 + Atmospherics RC8.3'
+    $script:scenario = 'S23c_glossy3_on_sss23'
+    $s = New-Scenario 'S23c_glossy3_on_sss23'
+    Add-Glossy $s 'Glossy Puddles Overhaul' '3'
+    Assert-Refused $s 'Glossy Puddles 3\.x, built for Screen Space Shaders 24' 'Glossy 3 + SSS 23.5'
+    $script:scenario = 'S23d_old_glossy_on_rc83'
+    $s = New-Scenario 'S23d_old_glossy_on_rc83'
+    New-Sss24Setup $s
+    Add-Atmos $s $atmos83 'rc83'
+    Add-Glossy $s 'xx-Glossy Puddles 2.7' '2.7'
+    Assert-Refused $s 'older than 3\.0' 'Glossy 2.7 + RC8.3'
 }
 
 $scenarios['S24_plain_gamma_no_revert'] = {
@@ -863,7 +885,8 @@ $scenarios['S24_plain_gamma_no_revert'] = {
     W "$r\$patches\gamedata\scripts\gamma_patch.script" 'gamma script'
     $c = Install $s
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ($script:lastOut -notmatch 'SSS24') "no SSS revert block"
+    Check ($script:lastOut -match 'setup B') "SSS 23.5 = setup B"
+    Check ($script:lastOut -notmatch 'Streamline DLLs') "no DLL move"
     Check (-not (Test-Path -LiteralPath "$r\Anomaly\gamedata")) "no GAMMA patch file copied"
     $ml = ML $s
     Check ($ml[1] -eq '+Add-on - Anti-Lag for GAMMA users' -and $ml[4] -eq '+1 - Test Patch' -and
@@ -882,7 +905,6 @@ $scenarios['S25_foreign_db0_mod'] = {
     $ml = ML $s
     Check ($ml -contains '-Old modded exes') "foreign db0 mod unticked"
     Check ($ml -contains '+Repack of ours') "mod with our own db0 kept"
-    Check ($script:lastOut -notmatch 'SSS24') "no SSS revert without SSS24"
     [void](Uninstall $s)
     Check ((ML $s) -contains '+Old modded exes') "uninstall ticks it again"
 }
@@ -894,34 +916,35 @@ $scenarios['S26_sss24_install_twice'] = {
     [void](Install $s)
     $c = Install $s
     Check ($c -eq 0) "second run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ($script:lastOut -notmatch 'SSS24 found') "nothing left to revert"
-    Check ((Rec $s).modlist.$mlRel.$sss24.baseline -eq '+') "baseline still the SSS24 value"
+    Check ($script:lastOut -notmatch 'Streamline DLLs') "nothing left to move"
+    Check ((ML $s) -contains "+$sss24") "SSS24 still ticked"
     $c = Uninstall $s
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     Assert-BackToOriginal $pre $s.Root "SSS24 setup back after two installs"
 }
 
-$scenarios['S27_player_reticks_sss24'] = {
-    $s = New-Scenario 'S27_player_reticks_sss24'
+# A player an older Slop-Ray (v0.7.7) switched from SSS24 to SSS 23.5 updates to this one: setup B is kept
+# (SSS 23.5 works), nothing of the old switch is redone or lost, and this uninstaller still brings the
+# SSS24 setup back from the old record. The v0.7.7 scripts come from git (tests\old_v077\).
+$scenarios['S27_upgrade_after_old_revert'] = {
+    $old = "$src\tests\old_v077"
+    if (-not (Test-Path -LiteralPath "$old\install.ps1")) { Check $false "old v0.7.7 scripts in tests\old_v077 (run tests\get_old_v077.ps1)"; return }
+    $s = New-Scenario 'S27_upgrade_after_old_revert'
     New-Sss24Setup $s
-    $r = $s.Root
-    [void](Install $s)
-    W "$r\$mlRel" ((((ML $s) -join "`r`n") -replace [regex]::Escape("-$sss24"), "+$sss24") + "`r`n")
-    $c = Uninstall $s
-    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    $ml = ML $s
-    Check ($ml -contains "+$sss24") "player's own SSS24 tick kept"
-    Check ($ml -contains "+$mt" -and $ml -contains "-$sss23") "the other reverted lines put back"
-    Check ((T "$r\Anomaly\bin\sl.interposer.dll") -eq 'sss24 sl 2.11.1 sl.interposer.dll') "DLLs back"
-    $script:scenario = 'S27b_reinstall_after_retick'
-    $s = New-Scenario 'S27b_reinstall_after_retick'
-    New-Sss24Setup $s
-    [void](Install $s)
-    W "$($s.Root)\$mlRel" ((((ML $s) -join "`r`n") -replace [regex]::Escape("-$sss24"), "+$sss24") + "`r`n")
+    $pre = Snap $s.Root
+    $oldPack = "$($s.Pack).v077"
+    Copy-Item -LiteralPath $s.Pack $oldPack -Recurse
+    foreach ($f in 'install.ps1', 'uninstall.ps1', 'SlopRay.psm1', 'cleanup_backups.ps1') { Copy-Item -LiteralPath "$old\$f" "$oldPack\$f" -Force }
+    $c = Run "$oldPack\install.ps1" $s.Root $gpu
+    Check ($c -eq 0) "v0.7.7 install (with its SSS revert) exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "-$sss24" -and (ML $s) -contains "+$sss23") "v0.7.7 switched to SSS 23.5"
     $c = Install $s
-    Check ($c -eq 0) "reinstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ($script:lastOut -match 'SSS24 found') "SSS24 found again"
-    Check ((ML $s) -contains "-$sss24") "unticked again"
+    Check ($c -eq 0) "v0.7.8 install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ($script:lastOut -match 'setup B') "kept on SSS 23.5 (setup B)"
+    Check ((ML $s) -contains "-$sss24" -and (ML $s) -contains "+$sss23") "the old switch is not redone or undone"
+    $c = Uninstall $s
+    Check ($c -eq 0) "v0.7.8 uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Assert-BackToOriginal $pre $s.Root "SSS24 setup back after old revert + upgrade + uninstall"
 }
 
 $scenarios['S28_sss24_killed_halfway'] = {
@@ -934,18 +957,17 @@ $scenarios['S28_sss24_killed_halfway'] = {
     Remove-Item Env:\SLOPRAY_TEST_KILL_AFTER
     Check ($c -eq 3) "killed (got $c)"
     $j = Get-ChildItem -LiteralPath "$($s.Root)\.slopray\runs" -Recurse -Filter journal.jsonl | Get-Content -Raw
-    Check ($j -match 'sl\.[a-z]+\.dll' -and $j -notmatch '"op":\s*"text"') "killed inside the revert, before the modlist write"
+    Check ($j -match 'sl\.[a-z]+\.dll' -and $j -notmatch '"op":\s*"text"') "killed inside the DLL moves, before the modlist write"
     $c = Install $s
     Check ($c -eq 0) "next run undid it (got $c)"; Show-OnFail ($c -eq 0)
     $d = Compare-Snap $pre (Snap $s.Root)
     Check ($d.Count -eq 0) "back exactly as before ($($d -join ', '))"
 }
 
-# --- SSS 23.5 required (any install, with or without SSS24) --------------------
-$scenarios['S29_no_sss235_ticked'] = {
-    $s = New-Scenario 'S29_no_sss235_ticked'
+$scenarios['S29_no_sss_ticked'] = {
+    $s = New-Scenario 'S29_no_sss_ticked'
     W "$($s.Root)\$mlRel" ((((ML $s) -replace "^\+$([regex]::Escape($sss23))$", "-$sss23") -join "`r`n") + "`r`n")
-    Assert-Refused $s 'SSS 23\.5' 'SSS 23 unticked'
+    Assert-Refused $s 'no Screen Space Shaders 23\.5 or 24' 'no SSS ticked'
 }
 
 $scenarios['S29b_old_sss_above_235'] = {
@@ -964,9 +986,63 @@ $scenarios['S29c_old_sss_below_235_and_atmos'] = {
     Add-ModLine $s '+Atmos RC8'                                          # wins over 23.5, built for it
     $c = Install $s
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ($script:lastOut -match 'SSS 23\.5: ok') "says SSS 23.5 is fine"
+    Check ($script:lastOut -match 'setup B') "SSS 23.5 is fine (setup B)"
 }
 
+$scenarios['S68_setup_a_rc83_addons'] = {
+    $s = New-Scenario 'S68_setup_a_rc83_addons'
+    Add-StockAddons $s
+    New-Sss24Setup $s
+    Add-Atmos $s $atmos83 'rc83'
+    W "$($s.Root)\GAMMA\mods\xx-Silencer Overheat\gamedata\shaders\r3\bc_sh_hud_flat.ps" 'silencer'
+    W "$($s.Root)\GAMMA\mods\xx-Wearable Devices\gamedata\shaders\r3\wd_deffer_hud.h" 'wd'
+    Add-ModLine $s '+xx-Silencer Overheat'
+    Add-ModLine $s '+xx-Wearable Devices'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $ml = ML $s
+    foreach ($a in 'Add-on - stock Atmospherics (no RC7)', 'Add-on - Atmospherics RC7 users', 'Add-on - Atmospherics RC8.2 users',
+                   'Add-on - Silencer Overheat RC8.1+ users', 'Add-on - Wearable Devices RC8.1+ users') {
+        Check (-not ($ml -contains "+$a")) "$a not ticked on setup A"
+    }
+    Check ($script:lastOut -match 'setup A: SSS 24, Atmospherics RC8\.3') "names setup A with RC8.3"
+    Check ($script:lastOut -match 'not tested with') "unknown RC8.3 build named (fake file has no known hash)"
+    Check ($ml -contains "+$atmos83") "Atmospherics stays ticked"
+    $script:scenario = 'S68b_setup_a_no_atmos'
+    $s = New-Scenario 'S68b_setup_a_no_atmos'
+    Add-StockAddons $s
+    New-Sss24Setup $s
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check (-not ((ML $s) -contains '+Add-on - stock Atmospherics (no RC7)')) "SSS 23 stock add-on not on SSS 24"
+}
+
+$scenarios['S69_setup_b_rc82_unchanged'] = {
+    $s = New-Scenario 'S69_setup_b_rc82_unchanged'
+    Add-StockAddons $s
+    Add-Atmos $s $atmos82 'rc82'
+    W "$($s.Root)\GAMMA\mods\xx-Silencer Overheat\gamedata\shaders\r3\bc_sh_hud_flat.ps" 'silencer'
+    Add-ModLine $s '+xx-Silencer Overheat'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $ml = ML $s
+    Check ($ml -contains '+Add-on - Atmospherics RC8.2 users') "RC8.2 add-on on setup B"
+    Check ($ml -contains '+Add-on - Silencer Overheat RC8.1+ users') "Silencer RC8.1+ add-on on RC8.2"
+    Check (-not ($ml -contains '+Add-on - stock Atmospherics (no RC7)')) "no stock add-on with RC8.2"
+    Check ($script:lastOut -match 'setup B: SSS 23, Atmospherics RC8\.1 / RC8\.2') "names setup B"
+}
+
+$scenarios['S70_two_atmospherics_warns'] = {
+    $s = New-Scenario 'S70_two_atmospherics_warns'
+    Add-StockAddons $s
+    New-Sss24Setup $s
+    Add-Atmos $s 'Atmos old RC8.2 left ticked' 'rc82'
+    Add-Atmos $s $atmos83 'rc83'                 # added last = top = wins
+    $c = Install $s
+    Check ($c -eq 0) "RC8.3 wins: exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ($script:lastOut -match 'more than one Atmospherics is ticked') "warns about two Atmospherics"
+    Check ($script:lastOut -match 'setup A') "the winner decides"
+}
 
 # --- Texture Residency retired (v0.7.7) ---------------------------------------------
 # Texture Streaming replaced it. Pack mod 7 is still shipped (its MCM page loads) but installed
@@ -1078,8 +1154,8 @@ $scenarios['S42_atmos_rc7_and_rc8_both_ticked'] = {
     $c = Install $s
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     $o = $script:lastOut
-    Check ($o -match 'both RC7 and RC8' -and $o.Contains($atmosRc7) -and $o.Contains($atmosRc8)) "warns and names both mods"
-    Check ($o -match "(?s)LEFT TO DO.*both RC7 and RC8") "warning repeated in LEFT TO DO"
+    Check ($o -match 'more than one Atmospherics is ticked' -and $o.Contains($atmosRc7) -and $o.Contains($atmosRc8)) "warns and names both mods"
+    Check ($o -match "(?s)LEFT TO DO.*more than one Atmospherics") "warning repeated in LEFT TO DO"
     Assert-AtmosKept $s @($atmosRc7, $atmosRc8)
     Check ((ML $s) -contains "+$atmosAddon") "RC7 add-on ticked"
     Check ($o -notmatch [string][char]0x2014) "no em dash in the output"
@@ -1273,8 +1349,8 @@ $scenarios['S46_atmos_unrecognised_build'] = {
     $c = Install $s
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     $o = $script:lastOut
-    Check ($o -match "'$odd' is not recognised as RC7 or RC8" -and $o -match 'stock Atmospherics add-on') "warns, names the mod, says the stock add-on is used"
-    Check ($o -match "(?s)LEFT TO DO.*not recognised as RC7 or RC8") "warning repeated in LEFT TO DO"
+    Check ($o -match "'$odd' is not recognised as Atmospherics RC7 or later" -and $o -match 'stock Atmospherics add-on') "warns, names the mod, says the stock add-on is used"
+    Check ($o -match "(?s)LEFT TO DO.*not recognised as Atmospherics RC7") "warning repeated in LEFT TO DO"
     Assert-AtmosKept $s @($odd)
     Check ($o -notmatch [string][char]0x2014) "no em dash in the output"
     $c = Uninstall $s
