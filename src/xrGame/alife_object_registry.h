@@ -27,15 +27,17 @@ protected:
 
 private:
 	void save(IWriter& memory_stream, CSE_ALifeDynamicObject* object, u32& object_count);
+	u32 drop_orphans();
 
 public:
-	static CSE_ALifeDynamicObject* get_object(IReader& file_stream);
+	static CSE_ALifeDynamicObject* get_object(IReader& file_stream, bool* corrupted = nullptr, bool* damaged = nullptr);
 
 public:
 	CALifeObjectRegistry(LPCSTR section);
 	virtual ~CALifeObjectRegistry();
 	virtual void save(IWriter& memory_stream);
-	void load(IReader& file_stream);
+	// false: the object data is damaged as a whole; single bad objects are skipped and logged
+	bool load(IReader& file_stream);
 	IC void add(CSE_ALifeDynamicObject* object);
 	IC void remove(const ALife::_OBJECT_ID& id, bool no_assert = false);
 	IC CSE_ALifeDynamicObject* object(const ALife::_OBJECT_ID& id, bool no_assert = false) const;

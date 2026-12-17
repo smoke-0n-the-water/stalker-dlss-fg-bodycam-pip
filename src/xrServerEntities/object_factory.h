@@ -89,6 +89,8 @@ public:
 
     IC int script_clsid(LPCSTR classname);
 	IC int script_clsid(const CLASS_ID& clsid) const;
+	// true when clsid has a registered class; no assert, for data that may name a removed class
+	IC bool registered(const CLASS_ID& clsid) const;
 	IC void prewarm_script_clsid_index() const { actualize(); }
 	void register_script() const;
 	void register_script_class(LPCSTR client_class, LPCSTR server_class, LPCSTR clsid, LPCSTR script_clsid);
