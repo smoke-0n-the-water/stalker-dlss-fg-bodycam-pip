@@ -8,6 +8,8 @@ function normal(shader, t_base, t_second, t_detail)
     shader:dx10texture("scope_reference_t6", "$user$svp_reference_translucent")
     shader:dx10texture("scope_reference_t7", "$user$svp_reference_opaque")
     shader:dx10texture("scope_reference_inside", "$user$svp_reference_inside")
+    shader:dx10texture("scope_reference_rain", "fx\\svp_rain")
     shader:dx10sampler("smp_rtlinear")
     shader:dx10sampler("smp_linear")
+    shader:dx10sampler("smp_base")
 end
