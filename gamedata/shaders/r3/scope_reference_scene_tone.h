@@ -5,20 +5,9 @@
 // combine passes to the installed tonemap() and gamma is the packet's toneMapInputGamma. Display
 // values convert to and from it through that installed tonemap() under the main view's exposure,
 // whatever its curve. Include after common.h, which declares tonemap().
-//
-// Contract with the installed tonemap(low, high, rgb, scale): low.rgb is the displayed colour, and each
-// channel does not decrease as the same channel of rgb grows. Channels may be coupled, as in hue-preserving
-// curves (Atmospherics 2.69 RC7.6's PBR Neutral).
 
-// The main view's exposure texture under its own name: the capture renders in the PiP target,
-// whose s_tonemap is the PiP view's own.
-Texture2D scope_reference_main_meter;
-
-// The floor keeps the exposure positive.
-float scope_reference_meter()
-{
-    return max(scope_reference_main_meter.Load(int3(0, 0, 0)).x, 1e-4);
-}
+#include "scope_reference_meter.h"
+#include "scope_reference_flare_bus.h"
 
 // Display value of a tone map input under the installed tone map.
 float3 scope_reference_tone_display(float3 toneInput, float meter)
@@ -49,13 +38,17 @@ bool scope_reference_tone_coupled(float meter)
     return any(abs(scope_reference_tone_display(probe, meter) - scope_reference_tone_display_grey(probe, meter)) > 1e-4);
 }
 
-// Raw radiance whose display value is display. The installed curve has no closed-form inverse here, so
-// the tone map input is found per channel by bisection on its base-2 logarithm, between 2^-24 and 2^12
-// (display white of any exposure the meter floor allows); values outside clamp to the ends. A coupled curve
-// is searched with grey probes and the estimate then refined against the whole colour by damped
-// Gauss-Newton steps on the logarithm.
+// Raw radiance whose display value is display.
+// Safeguard for Atmospherics 2.69 SSS24 (PBR Neutral + sky2.ps TPDF dither + additive RenderSun in RGBA16F):
+// - Invert display safely within [0, 0.994] so bisection never diverges to exp2(12) -> FP16 +INF or red-only spikes.
+// - Smoothly recover additive sun HDR radiance above 0.994 (drawn by RenderSun into RGBA16F) in exposure-normalized
+//   radiance space so sun lens flares & optical ghosts remain vivid, round, and natural without blowing out.
 float3 scope_reference_scene_tone_inverse(float3 display, float gamma, float meter)
 {
+    const float3 rawDisplay = max(display, 0.0);
+    const float3 excess = max(rawDisplay - 0.988, 0.0);
+    const float peakDisp = max(rawDisplay.r, max(rawDisplay.g, rawDisplay.b));
+    display = clamp(rawDisplay, 0.0, 0.994);
     const bool coupled = scope_reference_tone_coupled(meter);
     float3 low = -24, high = 12;
     [loop] for (int step = 0; step < 24; ++step)
@@ -70,10 +63,7 @@ float3 scope_reference_scene_tone_inverse(float3 display, float gamma, float met
     float3 logInput = 0.5 * (low + high);
     if (coupled)
     {
-        // A clipped display channel no longer constrains its original energy.
-        // Do not let refinement invent extreme chroma above the neutral white
-        // clipping point found by the grey search (e.g. almost white -> blue HDR).
-        const bool clipped = any(display >= 1.0)
+        const bool clipped = any(display >= 0.994)
             && all(scope_reference_tone_display(exp2(12), meter) <= 1.0);
         const float refineUpper = clipped ? max(logInput.x, max(logInput.y, logInput.z)) : 12.0;
         float3 miss = scope_reference_tone_display(exp2(logInput), meter) - display;
@@ -86,9 +76,8 @@ float3 scope_reference_scene_tone_inverse(float3 display, float gamma, float met
             {
                 float3 probe = logInput;
                 probe[k] += h;
-                jacobian[k] = (scope_reference_tone_display(exp2(probe), meter) - display - miss) / h; // row k: d/dlog[k]
+                jacobian[k] = (scope_reference_tone_display(exp2(probe), meter) - display - miss) / h;
             }
-            // jacobian holds the transposed Jacobian: J^T J and J^T miss.
             const float3x3 normal = mul(jacobian, transpose(jacobian));
             const float3 gradient = mul(jacobian, miss);
             const float scale = max((normal[0][0] + normal[1][1] + normal[2][2]) / 3, 1e-8);
@@ -120,7 +109,20 @@ float3 scope_reference_scene_tone_inverse(float3 display, float gamma, float met
         }
     }
     const float3 toneInput = display <= scope_reference_tone_display(exp2(-24), meter) ? 0 : exp2(logInput);
-    return pow(toneInput, gamma);
+    const float safeMeter = max(meter, 0.1);
+    float3 raw = min(pow(toneInput, gamma), 10.0 / safeMeter);
+    const float peakExcess = max(excess.r, max(excess.g, excess.b));
+    const float discCore = smoothstep(0.975, 1.0, peakDisp) * 0.25;
+    const float sunEnergy = peakExcess + discCore;
+    if (sunEnergy > 0.0)
+    {
+        // Keep natural warm-white sun tint without letting a single channel diverge into a neon-red blob.
+        const float3 tintNorm = peakExcess > 1e-4 ? (excess / peakExcess) : float3(1.0, 1.0, 1.0);
+        const float3 sunTint = lerp(float3(1.0, 1.0, 1.0), tintNorm, 0.35);
+        const float sunBoost = pip_flare_sun_boost();
+        raw += (sunTint * sunEnergy * (sunBoost / (1.0 + sunEnergy * 0.35))) / safeMeter;
+    }
+    return raw;
 }
 
 #endif

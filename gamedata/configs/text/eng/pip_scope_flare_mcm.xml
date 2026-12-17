@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+    <string id="ui_mcm_menu_pip_scope_flare">
+        <text>PiP Scope Lens Flare</text>
+    </string>
+    <string id="ui_mcm_pip_scope_flare_title">
+        <text>PiP Scope Lens Flare Tweaker (Slop-Ray)</text>
+    </string>
+
+    <string id="ui_mcm_pip_scope_flare_ghost_mult">
+        <text>Ghost Strength (Lens Flare)</text>
+    </string>
+    <string id="ui_mcm_pip_scope_flare_ghost_mult_desc">
+        <text>Direct multiplier on the 4 chromatic AR-coating lens ghosts inside the scope (0..15). Bypasses the 1.0 cap of r__svp_reference_ghosts.</text>
+    </string>
+
+    <string id="ui_mcm_pip_scope_flare_halation_mult">
+        <text>Sun Halation / Veiling Glare</text>
+    </string>
+    <string id="ui_mcm_pip_scope_flare_halation_mult_desc">
+        <text>Strength of the soft optical glow / veiling glare around the sun and bright lights (0..10).</text>
+    </string>
+
+    <string id="ui_mcm_pip_scope_flare_intensity">
+        <text>Flare Pre-Blur Gain</text>
+    </string>
+    <string id="ui_mcm_pip_scope_flare_intensity_desc">
+        <text>Highlight energy gain before the Gaussian blur pass (0..50). Raise for stronger flare on hazy morning sun.</text>
+    </string>
+
+    <string id="ui_mcm_pip_scope_flare_cap">
+        <text>HDR Soft Ceiling (Cap)</text>
+    </string>
+    <string id="ui_mcm_pip_scope_flare_cap_desc">
+        <text>Soft HDR shoulder ceiling for lens flare highlights (10..600). Prevents clipping to solid white/red blobs while allowing very bright flares.</text>
+    </string>
+
+    <string id="ui_mcm_pip_scope_flare_sun_boost">
+        <text>Sun HDR Recovery Boost</text>
+    </string>
+    <string id="ui_mcm_pip_scope_flare_sun_boost_desc">
+        <text>Extra HDR radiance recovered for the sun disc and corona (0..120).</text>
+    </string>
+
+    <string id="ui_mcm_pip_scope_flare_threshold">
+        <text>Brightness Threshold</text>
+    </string>
+    <string id="ui_mcm_pip_scope_flare_threshold_desc">
+        <text>Exposed luminance required to trigger flare (0.05..4.0). Lower includes bright clouds; higher isolates only the sun and bright lights.</text>
+    </string>
+
+    <string id="ui_mcm_pip_scope_flare_knee">
+        <text>Threshold Soft Knee</text>
+    </string>
+    <string id="ui_mcm_pip_scope_flare_knee_desc">
+        <text>Smoothness of the flare onset transition (0.05..4.0).</text>
+    </string>
+
+    <string id="ui_mcm_pip_scope_flare_blur_spread">
+        <text>Ghost / Glare Blur Spread</text>
+    </string>
+    <string id="ui_mcm_pip_scope_flare_blur_spread_desc">
+        <text>Gaussian blur spread (0.25..2.5). Lower = sharper, brighter lens discs; higher = softer, wider glow.</text>
+    </string>
+</string_table>
