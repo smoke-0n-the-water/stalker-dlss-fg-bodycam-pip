@@ -999,6 +999,7 @@ $want = [ordered]@{
     'r__svp_skip_ssr'         = '0'
     'r__svp_skip_volumetric'  = '1'
     'r__svp_twilight'         = '0.'
+    'r__svp_lens_after_upscale' = '0'        # Post-Upscale Lens off: post chain at display size every frame costs FPS (v0.7.9, Trohm)
 }
 $ltx = "$anomaly\appdata\user.ltx"
 $ltxRel = 'Anomaly\appdata\user.ltx'

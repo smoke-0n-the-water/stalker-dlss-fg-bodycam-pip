@@ -48,6 +48,10 @@
     <string id="ui_mm_lst_svp_res_native"><text>Native (100%)</text></string>
     <string id="ui_mm_video_basic_svp_sharpen"><text>Scope sharpening, scoped (PiP)</text></string>
     <string id="ui_mm_video_basic_svp_sharpen_desc"><text>Contrast Adaptive Sharpening on the picture-in-picture scope image only; the rest of the frame is unchanged. 0 disables it; 1 is maximum. Values above about 0.6 can draw halos around reticle lines. Takes effect immediately, no restart.</text></string>
+    <string id="ui_mm_video_basic_svp_lens_after_upscale"><text>Sharp scope lens, scoped (PiP)</text></string>
+    <string id="ui_mm_video_basic_svp_lens_after_upscale_desc"><text>On: the picture-in-picture scope is drawn again at full display size after DLSS / FSR, so it stays sharp and does not flicker. It costs FPS on every frame, aimed or not, because the post effects then run at display size. Off (default): the upscaler rebuilds the scope with the rest of the frame. Takes effect immediately, no restart.</text></string>
+    <string id="ui_mm_lst_svp_lens_after_upscale_off"><text>Off (faster)</text></string>
+    <string id="ui_mm_lst_svp_lens_after_upscale_on"><text>On (sharper, slower)</text></string>
     <string id="ui_mm_lst_fg_dlss_2x"><text>DLSS 2x</text></string>
     <string id="ui_mm_lst_fg_dlss_2x_restart"><text>DLSS 2x (restart the game)</text></string>
     <string id="ui_mm_lst_fg_dlss_3x"><text>DLSS 3x</text></string>
