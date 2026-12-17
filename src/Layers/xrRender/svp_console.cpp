@@ -146,7 +146,7 @@ int ps_r__svp_skip_hud_distort = 1;
 // note the distort guard always keeps the lens footprint unwarped in the main view, this only covers the scope pass
 int ps_r__svp_wpn_dof = 1; // svp pass the sss weapon dof constants through while scoped (0 = zeroed)
 int ps_r__svp_emissive = 1; // svp replay self-illum geometry into the scope image so lamps glow through the scope (0 = main-only emissive)
-int ps_r__svp_skip_ssr = 1; // svp scope reflections, 0 reflective water + SSR, 1 flat water + SSR (default), 2 flat water + no SSR
+int ps_r__svp_skip_ssr = 0; // svp scope reflections, 0 reflective water + sky reflection + SSR (default, parity with the main view), 1 flat water + SSR, 2 flat water + no SSR
 int ps_r__svp_skip_volumetric = 0; // svp skip volumetric lights on the scope pass, subtle at magnification (0 = keep)
 int ps_r__svp_skip_grass = 0; // svp skip grass/details on the scope pass, near grass is mostly off a zoomed cone (0 = keep)
 int ps_r__svp_grass_cull = 1; // svp draw only the grass slot spans the scope view keeps (0 = draw every main-view span)
