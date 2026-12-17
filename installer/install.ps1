@@ -436,7 +436,9 @@ function Install-GlossyAddon ($name) {
     $script:glossyText = $patched
     $script:glossyMeta = "[General]`r`ngameName=stalkeranomaly`r`nmodid=0`r`nversion=1.0.0`r`ncomments=built by the installer from '$($src.Mod)' + DLSS motion vectors`r`n"
     $script:modPlan.Add(@{ Name = $name; Zip = $null })
-    Good "$name (built from your '$($src.Mod)'$(if ($src.V25) { ', Glossy 2.5' }))"
+    # the version label from section 5b's family (Glossy 3.x also ships erandis_puddle_ripples.h, 2.5's marker)
+    $glLabel = switch ($glossyFamily) { '3' { ', Glossy 3.x' } '2.7' { ', Glossy 2.7' } default { if ($src.V25) { ', Glossy 2.5' } } }
+    Good "$name (built from your '$($src.Mod)'$glLabel)"
     $script:installed.Add($name)
 }
 
