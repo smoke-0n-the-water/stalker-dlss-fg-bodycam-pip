@@ -19,6 +19,6 @@ void Reset();
 // limiter must not wait as well. While frames are generated the cap is interpreted
 // as displayed frames, so rendered frames are limited to half of it.
 bool ReflexLimitsFrames();
-float RefreshCapFps(); // r_fg_refresh_cap's output cap while generating, 0 = none
+float SmartFrameCapFps(); // r_smart_frame_cap's presented-frame cap (OptiScaler's VRR calculator), 0 = none
 float FrameLimitScale();
 }

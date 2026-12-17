@@ -179,11 +179,14 @@ int ps_r_fg_dlss_frames_max = 0;
 // While frame generation runs: the most rendered frames in flight to the DX12 bridge, the one being built
 // included. Reflex cannot see the DX11 queue, which otherwise filled every bridge slot (0 = no cap).
 int ps_r_fg_queue_frames = 2;
-// With frame generation on and r__framelimit 0, hold its output under the monitor's refresh rate through
-// Reflex (refresh - refresh^2/3600). Off by default: on a composed (DWM) swapchain at a fixed refresh,
-// 224 fps into 240 Hz repeats a frame every ~15 and looked less smooth than the uncapped output
-// (Walter, 2026-12-17). For G-SYNC/VRR setups (1 = cap).
-int ps_r_fg_refresh_cap = 0;
+// Smart Frame Cap (Video > Basic, DX12 only): holds the presented frame rate, generated frames
+// included, under the refresh rate of the monitor holding the window, at OptiScaler's VRR Frame Cap
+// Calculator value 1000 / (1000/Hz + 0.3 ms) (223.9 at 240 Hz), through Reflex. Off by default: it is
+// for G-SYNC/FreeSync displays; on a fixed-refresh composed swapchain a cap just under the refresh
+// repeats a frame every ~15 and looked less smooth than uncapped (Walter, 2026-12-17).
+u32 ps_r_smart_frame_cap = 0;
+// a token, so the menu can tell an engine that has it (an integer has no token list)
+static xr_token smart_frame_cap_token[] = {{"off", 0}, {"on", 1}, {nullptr, 0}};
 // DX12-only: AMD FSR through the bridge (FSR 4 on supported Radeon GPUs).
 static xr_token upscaler_token_dx12[] = {{"off", 0}, {"dlss", 1}, {"fsr3", 2}, {"fsr4", 3}, {nullptr, 0}};
 #endif
@@ -2090,7 +2093,7 @@ void xrRender_initconsole()
     CMD4(CCC_UnsavedInteger, "r_fg_laser_fill_view", &ps_r_fg_laser_fill_view, 0, 1);
     CMD4(CCC_Integer, "r_fg_dlss_frames_max", &ps_r_fg_dlss_frames_max, 0, 5);
     CMD4(CCC_Integer, "r_fg_queue_frames", &ps_r_fg_queue_frames, 0, 3);
-    CMD4(CCC_Integer, "r_fg_refresh_cap", &ps_r_fg_refresh_cap, 0, 1);
+    CMD3(CCC_Token, "r_smart_frame_cap", &ps_r_smart_frame_cap, smart_frame_cap_token);
 #endif
 	CMD3(CCC_Token, "r_fsr3_quality", &ps_r_fsr3_quality, fsr3_quality_token);
 	CMD3(CCC_Token, "r_dlss_preset", &ps_r_dlss_preset, dlss_preset_token);
