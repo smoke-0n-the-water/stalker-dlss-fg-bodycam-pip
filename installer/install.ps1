@@ -404,15 +404,21 @@ function Add-GlossyDlss ($text) {
     return ($ls -join $eol)
 }
 # Glossy 3.x floating debris (duckweed mat, scum, leaves) in PiP scopes (v0.7.9, found by Trohm): the engine
-# replays into the scope's Reference capture only shaders that declare scope_reference_particle_transfer, and
-# clamps their colour there through scope_reference_particle() (engine gamedata, in the db0). Each debris
-# pixel shader's "O.color = gpd_*_main(I);" is wrapped in it; null when the file has no such line.
+# replays into the scope's Reference capture only shaders that declare scope_reference_particle_transfer
+# (engine gamedata, in the db0), whose x is 1 there: the colour is clamped to >= 0. Each debris pixel shader's
+# "O.color = gpd_*_main(I);" gets that clamp; null when the file has no such single line. Branchless on
+# purpose: scope_reference_particle()'s if makes fxc fail on these shaders ("internal error: argument pulled
+# into unrelated predicate"), and Trohm's patch used the same lerp/step.
 function Add-GlossyPipDebris ($text) {
     if ($text -match 'scope_reference_particle_transfer') { return $text }   # already patched
     $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $rx = [regex]'(?m)^(\s*O\.color\s*=\s*)(gpd_\w+_main\s*\(\s*I\s*\))(\s*;)'
+    $rx = [regex]'(?m)^([ \t]*)O\.color[ \t]*=[ \t]*(gpd_\w+_main[ \t]*\([ \t]*I[ \t]*\))[ \t]*;'
     if ($rx.Matches($text).Count -ne 1) { return $null }
-    $text = $rx.Replace($text, '$1scope_reference_particle($2)$3')
+    $text = $rx.Replace($text, [Text.RegularExpressions.MatchEvaluator]{ param($m)
+        $i = $m.Groups[1].Value
+        "${i}float4 gp_pip_color = $($m.Groups[2].Value);$eol" +
+        "${i}gp_pip_color.rgb = lerp(gp_pip_color.rgb, max(gp_pip_color.rgb, 0), step(0.5, scope_reference_particle_transfer.x));$eol" +
+        "${i}O.color = gp_pip_color;" })
     return "#include `"scope_reference_particle_transfer.h`"$eol" + $text
 }
 # highest-priority ticked mod that is Glossy Puddles (monkey_gloss.script) and ships the shader

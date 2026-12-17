@@ -1768,8 +1768,8 @@ $scenarios['S71_glossy_debris_pip'] = {
     $a = "$($s.Root)\GAMMA\mods\Add-on - Glossy Puddles Overhaul users\gamedata\shaders\r3"
     $t = T "$a\gp_debris_mat.ps"
     Check ($t -match '^#include "scope_reference_particle_transfer\.h"') "debris mat shader includes the transfer header first"
-    Check ($t -match 'O\.color = scope_reference_particle\(gpd_mat_main\(I\)\);') "debris mat colour wrapped"
-    Check ((T "$a\gp_debris.h") -match 'O\.color = scope_reference_particle\(gpd_leaf_main\(I\)\);') "leaf header wrapped"
+    Check ($t -match "(?m)^\tfloat4 gp_pip_color = gpd_mat_main\(I\);\r\n\tgp_pip_color\.rgb = lerp\(gp_pip_color\.rgb, max\(gp_pip_color\.rgb, 0\), step\(0\.5, scope_reference_particle_transfer\.x\)\);\r\n\tO\.color = gp_pip_color;") "debris mat colour clamped in the scope, branchless, indent kept"
+    Check ((T "$a\gp_debris.h") -match 'float4 gp_pip_color = gpd_leaf_main\(I\);') "leaf header patched"
     Check (-not (Test-Path -LiteralPath "$a\gp_debris_common.h")) "debris files without a colour line are not copied"
     Check (-not (Test-Path -LiteralPath "$a\gp_debris_odd.ps")) "two colour lines: left alone"
     Check ($script:lastOut -match "unknown debris shader layout in 'gp_debris_odd\.ps'") "and says so"
@@ -1779,7 +1779,7 @@ $scenarios['S71_glossy_debris_pip'] = {
     $c = Install $s
     Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     $t = T "$a\gp_debris_mat.ps"
-    Check (([regex]::Matches($t, 'scope_reference_particle_transfer\.h')).Count -eq 1 -and ([regex]::Matches($t, 'scope_reference_particle\(')).Count -eq 1) "re-run: patched once"
+    Check (([regex]::Matches($t, 'scope_reference_particle_transfer\.h')).Count -eq 1 -and ([regex]::Matches($t, 'float4 gp_pip_color')).Count -eq 1) "re-run: patched once"
     Check ($script:lastOut -notmatch [string][char]0x2014) "no em dash in the output"
     $c = Uninstall $s
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
