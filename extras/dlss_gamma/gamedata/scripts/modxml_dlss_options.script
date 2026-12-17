@@ -48,36 +48,6 @@ local function support()
     return caps
 end
 
--- Plain 0/1 console commands: stock or older binaries do not have them.
-local function has_switch(command)
-    local value = get_console_cmd(0, command)
-    return value == "0" or value == "1"
-end
-
-local function switch_row(id, command, fields)
-    -- A checkbox writes on/off unless told otherwise, which these commands reject.
-    local row = {id = id, type = "check", val = 1, cmd = command, bool_to_num = true}
-    for key, value in pairs(fields) do row[key] = value end
-    return row
-end
-
--- Pending, so that a change on the Advanced page shows here before Apply.
-local function sunshaft_type(menu)
-    local row = menu:GetOption("video/advanced/sunshafts_mode")
-    if type(row) == "table" and row.cmd then
-        return menu:GetCurrentValue("video/advanced", row.id, row)
-    end
-    return get_console_cmd(0, "r2_sunshafts_mode")
-end
-
--- Smoothed covers both screen-space and volumetric sunshafts.
-local function sunshaft_handling_choices()
-    return content_for("r_upscaler_sunshafts", {
-        {"upscaled", "upscaler_sunshafts_upscaled"}, {"smoothed", "upscaler_sunshafts_smoothed"},
-        {"raw", "upscaler_sunshafts_raw"},
-    })
-end
-
 local function major(version)
     return tonumber(string.match(version or "", "^(%d+)%.")) or 0
 end
@@ -93,13 +63,47 @@ end
 
 local function generation_choices()
     local caps = support()
-    local restart = caps.fg_dlss == "restart" and "_restart" or ""
+    local restart = caps.fg_dlss == "restart"
+    -- dlss3x / dlss4x: RTX 50 natively; RTX 20/30/40 through the bundled OptiScaler
+    -- MFG unlock. The engine lists them only when the runtime allows that many frames.
     return content_for("r_frame_generation", {
         {"off", "dlss_off"},
-        {"dlss", "fg_dlss_2x" .. restart},
-        {"dlss3x", "fg_dlss_3x" .. restart},
-        {"dlss4x", "fg_dlss_4x" .. restart},
+        {"dlss", restart and "fg_dlss_2x_restart" or "fg_dlss_2x"},
+        {"dlss3x", restart and "fg_dlss_3x_restart" or "fg_dlss_3x"},
+        {"dlss4x", restart and "fg_dlss_4x_restart" or "fg_dlss_4x"},
         {"fsr", major(caps.fg_fsr) >= 4 and "fg_fsr4_2x" or "fg_fsr_2x"},
+    })
+end
+
+-- Frame generation while a true-PiP scope is up (r_frame_generation_pip). Same list shape
+-- as above, but a live setting: no renderer restart, and FSR frame generation (a fixed
+-- 2x) can only be paused while scoped. Empty with engines that lack the command.
+local function pip_generation_choices()
+    return content_for("r_frame_generation_pip", {
+        {"same", "fg_pip_same"},
+        {"off", "fg_pip_off"},
+        {"dlss", "fg_pip_2x"},
+        {"dlss3x", "fg_pip_3x"},
+        {"dlss4x", "fg_pip_4x"},
+    })
+end
+
+-- Texture streaming (r__tex_stream 1/0). The budget has no row: it stays Auto (from the
+-- card), see force_fixed_settings(). Only engines with the streaming budget get the row.
+local function has_texture_streaming()
+    return #get_console():get_token_list("r__tex_stream_budget") > 0
+end
+
+-- Scope Resolution (r__svp_scope_res): how detailed the true-PiP scope image is, as a
+-- share of the lens's size on screen. The upscaler reconstructs the lens with the rest
+-- of the frame, so this is the scope's own quality knob. Live, no restart.
+local function scope_resolution_choices()
+    return content_for("r__svp_scope_res", {
+        {"same", "svp_res_same"},
+        {"performance", "svp_res_performance"},
+        {"balanced", "svp_res_balanced"},
+        {"quality", "svp_res_quality"},
+        {"native", "svp_res_native"},
     })
 end
 
@@ -110,26 +114,21 @@ local function install_dynamic_options()
     class.Reset_opt = function(self, tree, path, flags)
         self._upscaler_refresh = nil
         local selector = path == "video/basic" and find_row(tree, "upscaler")
-        local post_after = path == "video/basic" and find_row(tree, "upscaler_post_after")
-        if not selector and not post_after then return reset(self, tree, path, flags) end
-        local method
-        if selector then
-            -- Support can change in a session (e.g. Streamline needs a restart after
-            -- FSR frame generation was used): rebuild these choices on every show.
-            selector.content = upscaler_choices()
-            local generation = find_row(tree, "frame_generation")
-            if generation then generation.content = generation_choices() end
-            -- Ask the options framework for its PENDING value, not the live console.
-            method = self:GetCurrentValue(path, selector.id, selector)
-        end
-        local post_on = post_after and self:GetCurrentValue(path, post_after.id, post_after)
-        local sunshafts = path == "video/basic" and find_row(tree, "upscaler_sunshafts") and sunshaft_type(self)
+        if not selector then return reset(self, tree, path, flags) end
+        -- Support can change in a session (e.g. Streamline needs a restart after
+        -- FSR frame generation was used): rebuild these choices on every show.
+        selector.content = upscaler_choices()
+        local generation = find_row(tree, "frame_generation")
+        if generation then generation.content = generation_choices() end
+        local pip = find_row(tree, "frame_generation_pip")
+        if pip then pip.content = pip_generation_choices() end
+        -- Ask the options framework for its PENDING value, not the live console.
+        local method = self:GetCurrentValue(path, selector.id, selector)
         local visible = {}
         for key, value in pairs(tree) do visible[key] = value end
         visible.gr = {}
         for _, row in ipairs(tree.gr) do
-            if method_matches(row.upscaler_method, method) and (post_on or not row.needs_post_after) and
-                (sunshafts ~= "off" or not row.needs_sunshafts) then
+            if method_matches(row.upscaler_method, method) then
                 visible.gr[#visible.gr + 1] = row
             end
         end
@@ -149,8 +148,6 @@ local function install_dynamic_options()
                 end
             end
             -- Never destroy a combo box while its selection callback is running.
-            self._upscaler_refresh = true
-        elseif path == "video/basic" and opt == "upscaler_post_after" then
             self._upscaler_refresh = true
         end
     end
@@ -184,6 +181,8 @@ end
 
 local function add_options()
     local generation = generation_choices()
+    local pip_generation = pip_generation_choices()
+    local scope_resolution = scope_resolution_choices()
     local methods = upscaler_choices()
     local fsr_modes = content_for("r_fsr3_quality", {
         {"native_aa", "fsr3_native_aa"}, {"ultra_quality", "dlss_ultra_quality"}, {"quality", "dlss_quality"},
@@ -227,6 +226,24 @@ local function add_options()
                         id = "title", type = "title", text = "ui_mm_header_upscaling",
                         align = "l", clr = {255, 200, 200, 200},
                     })
+                    -- Texture streaming On/Off first, shown whatever the upscaler.
+                    if has_texture_streaming() then
+                        add({
+                            id = "tex_stream", type = "list", val = 0, cmd = "r__tex_stream",
+                            content = {{"1", "tex_stream_on"}, {"0", "tex_stream_off"}},
+                        })
+                    end
+                    -- Smart Frame Cap (r_smart_frame_cap): only the DX12 executable has it, so the
+                    -- engine's token list is the guard. Live, no restart.
+                    local smart_cap = content_for("r_smart_frame_cap", {
+                        {"off", "smart_frame_cap_off"}, {"on", "smart_frame_cap_on"},
+                    })
+                    if #smart_cap > 0 then
+                        add({
+                            id = "smart_frame_cap", type = "list", val = 0, cmd = "r_smart_frame_cap",
+                            content = smart_cap,
+                        })
+                    end
                     -- Standard pending-value/Apply/Cancel handling. vid requests
                     -- ONE vid_restart after both console values have been applied.
                     if dual then
@@ -234,6 +251,40 @@ local function add_options()
                             id = "upscaler", type = "list", val = 0,
                             cmd = "r_upscaler", content = methods, vid = true,
                             curr = {current_method},
+                        })
+                    end
+                    if #generation > 0 then
+                        -- Right under the upscaler, not last on the page: as the last row its
+                        -- 5-entry list opened past the bottom of the screen and hid FSR 2x.
+                        -- Switching between DLSS and FSR rebuilds the DX12 swapchain.
+                        -- Frame generation needs an upscaler, so it is shown only with one.
+                        add({
+                            id = "frame_generation", type = "list", val = 0,
+                            cmd = "r_frame_generation", content = generation, vid = true,
+                            upscaler_method = dual and "either" or nil,
+                        })
+                    end
+                    if #pip_generation > 0 then
+                        -- Applies at once (no vid): only the multiplier or an on/off
+                        -- change while a PiP scope is aimed, never the runtime.
+                        add({
+                            id = "frame_generation_pip", type = "list", val = 0,
+                            cmd = "r_frame_generation_pip", content = pip_generation,
+                            upscaler_method = dual and "either" or nil,
+                        })
+                    end
+                    if #scope_resolution > 0 then
+                        -- The scoped (PiP) image settings, next to scoped frame generation.
+                        -- Both apply at once; the engine resizes the scope image itself.
+                        add({
+                            id = "svp_scope_res", type = "list", val = 0,
+                            cmd = "r__svp_scope_res", content = scope_resolution,
+                            upscaler_method = dual and "either" or nil,
+                        })
+                        add({
+                            id = "svp_sharpen", type = "track", val = 2,
+                            cmd = "r__svp_sharpen", min = 0, max = 2, step = 0.05,
+                            upscaler_method = dual and "either" or nil,
                         })
                     end
                     add({
@@ -253,44 +304,16 @@ local function add_options()
                         cmd = "r_dlss_preset", content = presets, vid = true,
                         upscaler_method = dual and "dlss" or nil,
                     })
-                    if has_switch("r_dlss_hdr_input") then
-                        add(switch_row("dlss_linear_input", "r_dlss_hdr_input", {
-                            vid = true, upscaler_method = dual and "dlss" or nil,
-                        }))
-                    end
+                    -- DLSS Linear Input (r_dlss_hdr_input) has no row: it is always on,
+                    -- see force_fixed_settings().
                     add({
                         id = "dlss_sharpness", type = "track", val = 2,
                         cmd = "r_dlss_sharpness", min = 0, max = 1, step = 0.05,
                         upscaler_method = dual and "either" or nil,
                     })
-                    if #generation > 0 then
-                        -- Switching between DLSS and FSR rebuilds the DX12 swapchain.
-                        -- Frame generation needs an upscaler, so it is shown only with one.
-                        add({
-                            id = "frame_generation", type = "list", val = 0,
-                            cmd = "r_frame_generation", content = generation, vid = true,
-                            upscaler_method = dual and "either" or nil,
-                        })
-                    end
-                    if has_switch("r_upscaler_post_after") then
-                        add(switch_row("upscaler_post_after", "r_upscaler_post_after", {
-                            vid = true, upscaler_method = dual and "either" or nil,
-                        }))
-                        local handling = sunshaft_handling_choices()
-                        if #handling > 0 then
-                            add({
-                                id = "upscaler_sunshafts", type = "list", val = 0,
-                                cmd = "r_upscaler_sunshafts", content = handling,
-                                needs_post_after = true, needs_sunshafts = true,
-                                upscaler_method = dual and "either" or nil,
-                            })
-                        end
-                        if has_switch("r_upscaler_particles_after") then
-                            add(switch_row("upscaler_particles_after", "r_upscaler_particles_after", {
-                                needs_post_after = true, upscaler_method = dual and "either" or nil,
-                            }))
-                        end
-                    end
+                    -- Laser Fix (r_upscaler_post_after) has no row: it is always off,
+                    -- see force_fixed_settings(). Its Effects quality row (sunshafts and
+                    -- particles after the upscaler) only works with it on, so it is gone too.
                     return
                 end
             end
@@ -317,15 +340,79 @@ local function label_dx12_renderer()
     end
 end
 
+-- Video > Advanced "Frame limit" slider: GAMMA caps it at 500. With frame generation
+-- the cap counts displayed frames (DLSS 4x at 500 = 125 rendered), so the DX12 exe,
+-- whose r__framelimit goes to 2000, gets a 2000 slider. DX11 keeps GAMMA's 500.
+local function raise_framelimit_max()
+    if #get_console():get_token_list("r_frame_generation") == 0 then return end
+    for _, top in ipairs(ui_options.options) do
+        if top.id == "video" and top.gr then
+            for _, group in ipairs(top.gr) do
+                if group.id == "advanced" then
+                    local row = find_row(group, "framelimit")
+                    if row and (row.max or 0) < 2000 then row.max = 2000 end
+                    return
+                end
+            end
+        end
+    end
+end
+
+-- Video > Advanced "Shadowed lights" slider, under Actor shadow: r__light_shadow_budget, the
+-- shadow maps drawn per frame (24 = the old default, 512 = the engine's maximum). Only with
+-- engines that have the texture streaming budget (v0.7.7 and later), which all have it.
+local function add_shadow_budget()
+    if not has_texture_streaming() then return end
+    for _, top in ipairs(ui_options.options) do
+        if top.id == "video" and top.gr then
+            for _, group in ipairs(top.gr) do
+                if group.id == "advanced" and group.gr then
+                    if find_row(group, "light_shadow_budget") then return end
+                    local at = #group.gr + 1
+                    for i, row in ipairs(group.gr) do
+                        if row.id == "actor_shadow" then at = i + 1 break end
+                    end
+                    table.insert(group.gr, at, {
+                        id = "light_shadow_budget", type = "track", val = 2,
+                        cmd = "r__light_shadow_budget", min = 24, max = 512, step = 8,
+                    })
+                    return
+                end
+            end
+        end
+    end
+end
+
+-- Settings without a menu row, held at fixed values: Linear Input on, Laser Fix
+-- off (it flips the post order on PiP weapon frames and jumps the brightness).
+-- A config carrying the other value is corrected here; both need a renderer
+-- restart, so they apply from the next launch and user.ltx keeps them after.
+local function force_fixed_settings()
+    if get_console_cmd(0, "r_dlss_hdr_input") == "0" then
+        exec_console_cmd("r_dlss_hdr_input 1")
+    end
+    if get_console_cmd(0, "r_upscaler_post_after") == "1" then
+        exec_console_cmd("r_upscaler_post_after 0")
+    end
+    -- The streaming budget has no row any more: an old fixed budget, or its Off choice
+    -- (which overrode Texture streaming On), goes back to Auto.
+    if has_texture_streaming() and get_console_cmd(0, "r__tex_stream_budget") ~= "auto" then
+        exec_console_cmd("r__tex_stream_budget auto")
+    end
+end
+
 function on_xml_read()
     if installed then return end
     installed = true
+    force_fixed_settings()
     install_dynamic_options()
     -- Insert before indexing, rather than invoking the indexer a second time:
     -- GAMMA's indexer also appends radio playlist controls.
     local original = ui_options.init_opt_coder
     ui_options.init_opt_coder = function(...)
         label_dx12_renderer()
+        raise_framelimit_max()
+        add_shadow_budget()
         add_options()
         return original(...)
     end
