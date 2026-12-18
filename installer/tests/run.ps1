@@ -1511,7 +1511,7 @@ $pipWant = [ordered]@{
     'r__svpscope' = '2'; 'r__svp_supersample' = '1.51'; 'r__svp_scope_res' = 'performance'; 'r__svp_sharpen' = '0.5'
     'r__svp_bloom' = '0'; 'r__svp_cull_ssa' = '0.'; 'r__svp_lens_shooter' = '0'; 'r__svp_lod' = '0.'
     'r__svp_near_blur' = '0.'; 'r__svp_roll_stabilize' = '1'; 'r__svp_skip_motionblur' = '1'; 'r__svp_skip_ssr' = '0'
-    'r__svp_skip_volumetric' = '1'; 'r__svp_twilight' = '0.'; 'r__svp_lens_after_upscale' = '0'
+    'r__svp_skip_volumetric' = '1'; 'r__svp_twilight' = '0.'; 'r__svp_lens_after_upscale' = '0'; 'r__svp_wpn_dof' = '0'
 }
 $scenarios['S60_pip_defaults_once'] = {
     $s = New-Scenario 'S60_pip_defaults_once'

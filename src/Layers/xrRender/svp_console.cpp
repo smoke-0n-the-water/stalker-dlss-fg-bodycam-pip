@@ -144,7 +144,7 @@ int ps_r__svp_skip_motionblur = 0; // svp skip motion blur on the scope pass, ma
 // svp skip hud-layer distortion on the scope pass, the muzzle heat billboard sits on the entrance pupil and warps the image (1 = skip)
 int ps_r__svp_skip_hud_distort = 1;
 // note the distort guard always keeps the lens footprint unwarped in the main view, this only covers the scope pass
-int ps_r__svp_wpn_dof = 1; // svp pass the sss weapon dof constants through while scoped (0 = zeroed)
+int ps_r__svp_wpn_dof = 0; // DOF while a PiP scope is aimed: 0 = none at all (v0.7.9 default; it blurred the scope), 1 = SSS weapon DOF on the main view with the lens held out
 int ps_r__svp_emissive = 1; // svp replay self-illum geometry into the scope image so lamps glow through the scope (0 = main-only emissive)
 int ps_r__svp_skip_ssr = 0; // svp scope reflections, 0 reflective water + sky reflection + SSR (default, parity with the main view), 1 flat water + SSR, 2 flat water + no SSR
 int ps_r__svp_skip_volumetric = 0; // svp skip volumetric lights on the scope pass, subtle at magnification (0 = keep)

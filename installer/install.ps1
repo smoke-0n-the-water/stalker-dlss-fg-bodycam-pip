@@ -1028,6 +1028,7 @@ $want = [ordered]@{
     'r__svp_skip_volumetric'  = '1'
     'r__svp_twilight'         = '0.'
     'r__svp_lens_after_upscale' = '0'        # Post-Upscale Lens off: post chain at display size every frame costs FPS (v0.7.9, Trohm)
+    'r__svp_wpn_dof'          = '0'            # no DOF while a PiP scope is aimed: SSS weapon DOF blurred the scope (v0.7.9)
 }
 $ltx = "$anomaly\appdata\user.ltx"
 $ltxRel = 'Anomaly\appdata\user.ltx'

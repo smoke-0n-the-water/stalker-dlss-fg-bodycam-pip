@@ -960,8 +960,10 @@ void CRenderTarget::phase_combine()
 	// v0.7.9: the PiP scene's own pass takes no DOF. DOF there is the weapon / eye effect of SSS and
 	// the stock focus blur, and no weapon stands in front of that view; it softened the whole scope
 	// image (peripheral blur) and copied it through rt_dof and rt_Color for nothing. The main view's
-	// DOF keeps the lens out (phase_dof, scope_dof_keep_lens).
-	if (ps_r2_ls_flags.test(R2FLAG_DOF) && !svp_pass_now)
+	// DOF keeps the lens out (phase_dof, scope_dof_keep_lens). With r__svp_wpn_dof 0 (default) the
+	// main view takes no DOF either while a PiP scope is aimed: the scope stayed soft otherwise.
+	const bool scoped_no_dof = !ps_r__svp_wpn_dof && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive();
+	if (ps_r2_ls_flags.test(R2FLAG_DOF) && !svp_pass_now && !scoped_no_dof)
 	{
 		PIX_EVENT(phase_dof);
 		timers.begin(svp_stats::SEC_C_DOF);
