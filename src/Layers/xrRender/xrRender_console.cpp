@@ -813,6 +813,123 @@ public:
     void Save(IWriter*) override {}
 };
 
+// Screen Space Shaders 24's MCM "Upscalers" page sends ssfx_upscaler, ssfx_upscaler_resolution,
+// ssfx_upscaler_sharp, ssfx_upscaler_automipmap and ssfx_dlss_preset (commands of the official SSS 24
+// engine). Here they drive our own upscaler (r_upscaler, r_dlss_quality / r_fsr3_quality,
+// r_dlss_sharpness, r_dlss_preset), so the SSS page and Settings > Video agree (v0.7.9).
+// SSS pushes its values on every game start and user.ltx replays them at boot, so a value only
+// acts when it differs from the last one SSS sent: the first one seen is recorded, never applied
+// (otherwise SSS's default "Disable" would switch DLSS off on every load). A change that needs the
+// renderer rebuilt queues one vid_restart for the next frame, as the Video menu does.
+class SssUpscalerRestart : public pureFrame
+{
+    bool m_queued = false;
+public:
+    void Queue()
+    {
+        if (m_queued || !Device.b_is_Ready) return;
+        m_queued = true;
+        Device.seqFrame.Add(this, REG_PRIORITY_LOW);
+    }
+    void OnFrame() override
+    {
+        Device.seqFrame.Remove(this);
+        m_queued = false;
+        Msg("* SSS upscaler page: renderer restart to apply");
+        Console->Execute("vid_restart");
+    }
+};
+static SssUpscalerRestart g_sss_upscaler_restart;
+
+class CCC_SssUpscaler : public IConsole_Command
+{
+public:
+    enum Kind { Upscaler, Resolution, Sharp, AutoMip, Preset };
+private:
+    Kind m_kind;
+    string64 m_last = "";
+    bool m_seen = false;
+    void Run(LPCSTR cmd, bool restart)
+    {
+        Msg("* SSS upscaler page: %s -> %s", cName, cmd);
+        Console->Execute(cmd);
+        if (restart) g_sss_upscaler_restart.Queue();
+    }
+    void Apply(LPCSTR v)
+    {
+        string128 cmd;
+        switch (m_kind)
+        {
+        case Upscaler:
+            if (EQ(v, "off")) Run("r_upscaler off", true);
+            else if (EQ(v, "dlss")) Run("r_upscaler dlss", true);
+            else if (EQ(v, "fsr"))
+            {
+                // FSR 4 (DX12) is kept when it is already the choice: the SSS page only says "FSR"
+                LPCSTR cur = Console->GetToken("r_upscaler");
+                if (cur && (EQ(cur, "fsr3") || EQ(cur, "fsr4"))) return;
+                Run("r_upscaler fsr3", true);
+            }
+            break;
+        case Resolution:
+        {
+            LPCSTR dlssq = nullptr, fsrq = nullptr;
+            if (EQ(v, "dlaa/nativeaa")) { dlssq = "dlaa"; fsrq = "native_aa"; }
+            else if (EQ(v, "quality")) { dlssq = "quality"; fsrq = "quality"; }
+            else if (EQ(v, "balanced")) { dlssq = "balanced"; fsrq = "balanced"; }
+            else if (EQ(v, "performance")) { dlssq = "performance"; fsrq = "performance"; }
+            else if (EQ(v, "ultra performance") || EQ(v, "ultra_performance")) { dlssq = "ultra_performance"; fsrq = "ultra_performance"; }
+            if (!dlssq) return;
+            xr_sprintf(cmd, "r_fsr3_quality %s", fsrq);
+            Console->Execute(cmd);
+            xr_sprintf(cmd, "r_dlss_quality %s", dlssq);
+            Run(cmd, true);
+            break;
+        }
+        case Sharp:
+        {
+            // SSS's slider is 0..2 (default 0.5); ours is 0..1
+            float f = 0.f;
+            if (1 != sscanf(v, "%f", &f)) return;
+            xr_sprintf(cmd, "r_dlss_sharpness %.3f", _min(_max(f * 0.5f, 0.f), 1.f));
+            Run(cmd, false);
+            break;
+        }
+        case AutoMip:
+            break; // our upscalers always pick the texture mip bias from the render scale
+        case Preset:
+        {
+            LPCSTR p = "default";
+            if (EQ(v, "preset_j")) p = "j";
+            else if (EQ(v, "preset_k")) p = "k";
+            else if (EQ(v, "preset_l")) p = "l";
+            else if (EQ(v, "preset_m")) p = "m";
+            else if (!EQ(v, "default")) Msg("~ SSS upscaler page: DLSS %s is not offered here, using default", v);
+            xr_sprintf(cmd, "r_dlss_preset %s", p);
+            Run(cmd, true);
+            break;
+        }
+        }
+    }
+public:
+    CCC_SssUpscaler(LPCSTR name, Kind kind) : IConsole_Command(name), m_kind(kind) {}
+    void Execute(LPCSTR args) override
+    {
+        string64 v;
+        xr_strcpy(v, args);
+        _Trim(v);
+        if (!v[0]) return;
+        const bool first = !m_seen;
+        const bool same = m_seen && EQ(v, m_last);
+        m_seen = true;
+        xr_strcpy(m_last, v);
+        if (first || same) return;
+        Apply(v);
+    }
+    void Status(TStatus& S) override { xr_strcpy(S, m_last); }
+    void Info(TInfo& I) override { xr_strcpy(I, "set by the Screen Space Shaders MCM page; drives r_upscaler and its settings"); }
+};
+
 // Session-only: a debug view must not survive a restart through user.ltx.
 class CCC_UnsavedInteger : public CCC_Integer
 {
@@ -2083,6 +2200,11 @@ void xrRender_initconsole()
 	CMD4(CCC_SupportedToken, "r_upscaler", &ps_r_upscaler, upscaler_token, &dlss::UpscalerSupported);
 #endif
 	CMD1(CCC_UpscalerSupport, "r_upscaler_support");
+	CMD2(CCC_SssUpscaler, "ssfx_upscaler", CCC_SssUpscaler::Upscaler);
+	CMD2(CCC_SssUpscaler, "ssfx_upscaler_resolution", CCC_SssUpscaler::Resolution);
+	CMD2(CCC_SssUpscaler, "ssfx_upscaler_sharp", CCC_SssUpscaler::Sharp);
+	CMD2(CCC_SssUpscaler, "ssfx_upscaler_automipmap", CCC_SssUpscaler::AutoMip);
+	CMD2(CCC_SssUpscaler, "ssfx_dlss_preset", CCC_SssUpscaler::Preset);
 #ifdef XR_DX12_BRIDGE
     CMD4(CCC_SupportedToken, "r_frame_generation", &ps_r_frame_generation, frame_generation_token, &dlss::FrameGenerationSupported);
     CMD4(CCC_SupportedToken, "r_frame_generation_pip", &ps_r_frame_generation_pip, frame_generation_pip_token, &FrameGenerationPipSupported);
