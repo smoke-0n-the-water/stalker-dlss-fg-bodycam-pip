@@ -107,6 +107,13 @@ IC int CObjectFactory::script_clsid(const CLASS_ID& clsid) const
 	return (int(I - clsids().begin()));
 }
 
+IC bool CObjectFactory::registered(const CLASS_ID& clsid) const
+{
+	actualize();
+	const_iterator I = std::lower_bound(clsids().begin(), clsids().end(), clsid, CObjectItemPredicate());
+	return (I != clsids().end()) && ((*I)->clsid() == clsid);
+}
+
 IC int CObjectFactory::script_clsid(LPCSTR classname)
 {
     return script_clsid(TEXT2CLSID(classname));

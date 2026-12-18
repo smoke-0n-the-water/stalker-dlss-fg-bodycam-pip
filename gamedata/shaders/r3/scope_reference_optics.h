@@ -1,5 +1,6 @@
 #ifndef SCOPE_REFERENCE_OPTICS_H
 #define SCOPE_REFERENCE_OPTICS_H
+#include "scope_reference_flare_bus.h"
 float4 scope_reference_cb[62];
 SamplerState scope_reference_capture_sampler;
 SamplerState scope_reference_surface_sampler;
@@ -45,6 +46,9 @@ float4 ref_sample_6(float2 uv,float lod){return scope_reference_t6.SampleLevel(s
 float4 ref_sample_7(float2 uv,float lod){return scope_reference_t7.SampleLevel(scope_reference_surface_sampler,uv,lod);}
 #ifdef SCOPE_REFERENCE_RETICLE_SAMPLE
 #define ref_sample_5(uv,lod) SCOPE_REFERENCE_RETICLE_SAMPLE(uv,lod)
+#endif
+#ifndef SCOPE_REFERENCE_PRE_EXPOSURE
+#define SCOPE_REFERENCE_PRE_EXPOSURE 1.0
 #endif
 #ifndef SCOPE_REFERENCE_RETICLE_CB22
 #define SCOPE_REFERENCE_RETICLE_CB22 scope_reference_cb[22]
@@ -436,7 +440,7 @@ r12.xyz=(asuint(ref_sample_3(sampleUv(3,asfloat(ref_u4(r2.xyxx)).xy),ref_f4(0.00
 // L292: sample_l_indexable(texture2d)(float,float,float,float) r7.xyz, r7.xyxx, t4.xyzw, s1, l(0.000000)
 r7.xyz=(asuint(ref_sample_4(sampleUv(4,asfloat(ref_u4(r7.xyxx)).xy),ref_f4(0.000000).x).xyzw)).xyz;
 // L293: mul r13.xyz, r12.xyzx, cb1[155].zzzz
-r13.xyz=(asuint(asfloat(ref_u4(r12.xyzx))*ref_f4(ref_f4(0.,0.,1.,1.).zzzz))).xyz;
+r13.xyz=(asuint(asfloat(ref_u4(r12.xyzx))*ref_f4(ref_f4(0.,0.,SCOPE_REFERENCE_PRE_EXPOSURE,1.).zzzz))).xyz;
 // L294: dp3 r4.z, r13.xyzx, l(0.212639, 0.715169, 0.072192, 0.000000)
 r4.z=(asuint(ref_f4(dot(asfloat(ref_u4(r13.xyzx)).xyz,ref_f4(0.212639,0.715169,0.072192,0.000000).xyz)))).z;
 // L295: lt r6.z, l(0.000000), r5.w
@@ -492,7 +496,7 @@ r12.xyz=(asuint(asfloat(ref_u4(r5.wwww))*asfloat(ref_u4(r2.xyzx))+asfloat(ref_u4
 // L320: sample_l_indexable(texture2d)(float,float,float,float) r2.xyz, r6.xyxx, t3.xyzw, s1, l(0.000000)
 r2.xyz=(asuint(ref_sample_3(sampleUv(3,asfloat(ref_u4(r6.xyxx)).xy),ref_f4(0.000000).x).xyzw)).xyz;
 // L321: mul r6.xyz, r7.xyzx, cb2[14].wwww
-r6.xyz=(asuint(asfloat(ref_u4(r7.xyzx))*ref_f4(scope_reference_cb[14].wwww))).xyz;
+r6.xyz=(asuint(asfloat(ref_u4(r7.xyzx))*ref_f4(scope_reference_cb[14].wwww*pip_flare_halation_mult()))).xyz;
 // L322: add r12.xyz, -r10.xyzx, r12.xyzx
 r12.xyz=(asuint((-asfloat(ref_u4(r10.xyzx)))+asfloat(ref_u4(r12.xyzx)))).xyz;
 // L323: mad r10.xyz, cb2[14].xyzx, r12.xyzx, r10.xyzx
@@ -1343,7 +1347,7 @@ r4.w=(asuint(asfloat(ref_u4(r4.w))*asfloat(ref_u4(r4.w)))).w;
 // L744: mul r4.w, r4.w, r5.w
 r4.w=(asuint(asfloat(ref_u4(r4.w))*asfloat(ref_u4(r5.w)))).w;
 // L745: mul r14.xyzw, cb2[36].zzzz, cb2[37].xyzw
-r14.xyzw=(asuint(ref_f4(scope_reference_cb[36].zzzz)*ref_f4(scope_reference_cb[37].xyzw))).xyzw;
+r14.xyzw=(asuint(ref_f4(scope_reference_cb[36].zzzz*pip_flare_ghost_mult())*ref_f4(scope_reference_cb[37].xyzw))).xyzw;
 // L746: mul r15.xyz, r14.xxxx, cb2[39].xyzx
 r15.xyz=(asuint(asfloat(ref_u4(r14.xxxx))*ref_f4(scope_reference_cb[39].xyzx))).xyz;
 // L747: mul r15.xyz, r4.wwww, r15.xyzx

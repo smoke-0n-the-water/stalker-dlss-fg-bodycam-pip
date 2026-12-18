@@ -91,6 +91,24 @@ std::chrono::high_resolution_clock::time_point tlastf = std::chrono::high_resolu
 	                                               chrono::high_resolution_clock::now();
 std::chrono::duration<float> time_span;
 ENGINE_API float refresh_rate = 0;
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+// r__framelimit: sleeps on a high-resolution waitable timer (Windows 10 1803+) until 1 ms before the deadline;
+// the caller spins the rest for exact pacing. Without the timer (older Windows, Wine) it returns at once and the
+// caller spins the whole wait, as before.
+static void framelimit_sleep(float seconds)
+{
+	static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+	const float sleep = seconds - 0.001f;
+	if (!timer || sleep <= 0.f)
+		return;
+	LARGE_INTEGER due;
+	due.QuadPart = -LONGLONG(sleep * 1e7f); // relative, 100 ns units
+	if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+		WaitForSingleObject(timer, 100);
+}
 #endif // ECO_RENDER
 
 
@@ -638,14 +656,19 @@ void CRenderDevice::on_idle()
 		else
 			rr = refresh_rate;
 
+		// fresh: tcurrentf otherwise still holds the end of the previous wait, and the timer sleep reads the remainder
+		tcurrentf = std::chrono::high_resolution_clock::now();
 		time_span = std::chrono::duration_cast<std::chrono::duration<float>>(tcurrentf - tlastf);
 		while (time_span.count() < rr)
 		{
 			// Paused or in the menu: sleep through most of the wait. The bare spin held one core at 100% for as
 			// long as the menu or pause screen stayed up, also with the game in the background.
-			// shortcut: the in-game cap (r__framelimit) still spins, its pacing needs better than Sleep(1) accuracy
+			// The in-game cap (r__framelimit) needs better than Sleep(1) accuracy: it sleeps on a high-resolution
+			// timer to 1 ms before the deadline and spins the rest, instead of spinning the whole wait.
 			if (!engineLimiter && rr - time_span.count() > 0.002f)
 				Sleep(1);
+			else if (engineLimiter)
+				framelimit_sleep(rr - time_span.count());
 			tcurrentf = std::chrono::high_resolution_clock::now();
 			time_span = std::chrono::duration_cast<std::chrono::duration<float>>(tcurrentf - tlastf);
 		}

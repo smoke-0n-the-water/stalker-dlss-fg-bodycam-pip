@@ -286,6 +286,17 @@ local function add_options()
                             cmd = "r__svp_sharpen", min = 0, max = 2, step = 0.05,
                             upscaler_method = dual and "either" or nil,
                         })
+                        -- Post-Upscale Lens (r__svp_lens_after_upscale): sharper scope under DLSS/FSR,
+                        -- but the whole post chain then runs at display size on every frame, aimed
+                        -- or not. Off by default since v0.7.9 (Trohm measured the FPS cost). Needs a
+                        -- renderer restart (vid): its display-size targets are made only when the renderer
+                        -- starts with it on, so a live change alone left the lens on the pre-upscale path.
+                        add({
+                            id = "svp_lens_after_upscale", type = "list", val = 0, vid = true,
+                            cmd = "r__svp_lens_after_upscale",
+                            content = {{"0", "svp_lens_after_upscale_off"}, {"1", "svp_lens_after_upscale_on"}},
+                            upscaler_method = dual and "either" or nil,
+                        })
                     end
                     add({
                         id = "dlss_mode", type = "list", val = 0,

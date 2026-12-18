@@ -124,7 +124,7 @@ void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)
 		xr_strcpy(m_save_name, save);
 }
 
-void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR file_name)
+bool CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR file_name)
 {
     PERF_SCOPE("load_component", "save deserialize total");
 	//Alundaio: So we can get the fname to make our own custom save states
@@ -145,7 +145,8 @@ void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR fil
 	graph().on_load();
 	{
 		PERF_SCOPE("load_component", "object deserialize");
-		objects().load(source);
+		if (!objects().load(source))
+			return false;
 	}
 	spawns().remap_legacy(objects().objects());
 
@@ -177,10 +178,10 @@ void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR fil
 		(*I).second->on_register();
 	}
 
-	if (!g_pGameLevel)
-		return;
+	if (g_pGameLevel)
+		Level().autosave_manager().on_game_loaded();
 
-	Level().autosave_manager().on_game_loaded();
+	return true;
 }
 
 bool CALifeStorageManager::load(LPCSTR save_name_no_check)
@@ -239,12 +240,31 @@ bool CALifeStorageManager::load(LPCSTR save_name_no_check)
 
 	u32 source_count = stream->r_u32();
 	void* source_data = xr_malloc(source_count);
+	bool decompressed;
 	{
 		PERF_SCOPE("load_component", "save decompress");
-		rtc_decompress(source_data, source_count, stream->pointer(), stream->length() - 3 * sizeof(u32));
+		u32 result_size = 0;
+		decompressed = rtc_decompress_safe(source_data, source_count, stream->pointer(),
+		                                   stream->length() - 3 * sizeof(u32), &result_size) &&
+			result_size == source_count;
 	}
 	FS.r_close(stream);
-	load(source_data, source_count, file_name);
+	// Damage to the save as a whole: return false so the caller stops with an error
+	// instead of building a world from part of the data.
+	if (!decompressed)
+	{
+		Msg("! Corrupted saved game '%s': the compressed data does not unpack", file_name);
+		xr_free(source_data);
+		xr_strcpy(m_save_name, save);
+		return (false);
+	}
+	if (!load(source_data, source_count, file_name))
+	{
+		Msg("! Corrupted saved game '%s': the object data cannot be read (lines above)", file_name);
+		xr_free(source_data);
+		xr_strcpy(m_save_name, save);
+		return (false);
+	}
 	xr_free(source_data);
 
 	{
@@ -252,7 +272,12 @@ bool CALifeStorageManager::load(LPCSTR save_name_no_check)
 		groups().on_after_game_load();
 	}
 
-	VERIFY(graph().actor());
+	if (!graph().actor())
+	{
+		Msg("! Corrupted saved game '%s': it has no actor", file_name);
+		xr_strcpy(m_save_name, save);
+		return (false);
+	}
 
 	Msg("* Game %s is successfully loaded from file '%s' (%.3fs)", save_name, file_name, timer.GetElapsed_sec());
 

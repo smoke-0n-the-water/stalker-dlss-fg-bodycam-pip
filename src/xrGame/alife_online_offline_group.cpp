@@ -11,6 +11,7 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "alife_save_object_guard.h"
 #include "alife_graph_registry.h"
 #include "alife_schedule_registry.h"
 #include "game_level_cross_table.h"
@@ -373,8 +374,23 @@ void CSE_ALifeOnlineOfflineGroup::on_after_game_load()
 
 	m_members.clear();
 
+	// A member skipped by the save loader (removed mod, damaged record) is not in the
+	// object registry; register_member would dereference it.
+	const std::vector<u16> unusable = alife_save_guard::unusable_members(std::vector<u16>(temp, e), [](u16 id)
+	{
+		return !!smart_cast<CSE_ALifeMonsterAbstract*>(ai().alife().objects().object(id, true));
+	});
+
 	for (i = temp; i != e; ++i)
+	{
+		if (std::find(unusable.begin(), unusable.end(), *i) != unusable.end())
+		{
+			Msg("! Save load: squad '%s' [%s] id %u: member id %u left out, it is not a loaded monster",
+				name_replace(), s_name.c_str(), u32(ID), u32(*i));
+			continue;
+		}
 		register_member(*i);
+	}
 }
 
 ALife::_OBJECT_ID CSE_ALifeOnlineOfflineGroup::commander_id()

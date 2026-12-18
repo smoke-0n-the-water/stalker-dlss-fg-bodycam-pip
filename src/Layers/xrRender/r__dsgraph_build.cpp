@@ -209,9 +209,11 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	// NOTE: Invisible elements exist only in R1
 
 #if RENDER == R_R4
+    // Interned once: a lookup by a C string builds a shared_str under the string-container lock per visual.
+    static shared_str physical_glass_constant("scope_reference_physical_glass");
     if (Device.true_pip_on && i_mask[CDSGraphManager::fl_hud] && !sh->passes.empty()
         && sh->passes[0]->constants._get()
-        && sh->passes[0]->constants->get("scope_reference_physical_glass"))
+        && sh->passes[0]->constants->get(physical_glass_constant))
     {
         auto& glass = RGraph.mapPhysicalScopeGlass;
         bool present = false;

@@ -1,5 +1,5 @@
 # ===========================================================================
-#  1-click installer: GAMMA v0.7.8-dev (DX12 + frame gen + bodycam + PiP
+#  1-click installer: GAMMA v0.7.9-dev (DX12 + frame gen + bodycam + PiP
 #  scopes + DLSS/FSR)
 #
 #  PLAIN TEXT SCRIPT. Read it in Notepad first if you like. It:
@@ -49,7 +49,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $pack = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module "$pack\SlopRay.psm1" -Force -DisableNameChecking
-$PackVersion = 'v0.7.8-dev'
+$PackVersion = 'v0.7.9-dev'
 $OptiDefault = '0.1.35'      # the F5 version in STEP 6 itself; others are "STEP 6\F5 <version>"
 $fail = 0
 $todo = New-Object System.Collections.Generic.List[string]
@@ -403,6 +403,24 @@ function Add-GlossyDlss ($text) {
     $ls.Insert($atInc, '#include "screenspace_mvectors.h"')
     return ($ls -join $eol)
 }
+# Glossy 3.x floating debris (duckweed mat, scum, leaves) in PiP scopes (v0.7.9, found by Trohm): the engine
+# replays into the scope's Reference capture only shaders that declare scope_reference_particle_transfer
+# (engine gamedata, in the db0), whose x is 1 there: the colour is clamped to >= 0. Each debris pixel shader's
+# "O.color = gpd_*_main(I);" gets that clamp; null when the file has no such single line. Branchless on
+# purpose: scope_reference_particle()'s if makes fxc fail on these shaders ("internal error: argument pulled
+# into unrelated predicate"), and Trohm's patch used the same lerp/step.
+function Add-GlossyPipDebris ($text) {
+    if ($text -match 'scope_reference_particle_transfer') { return $text }   # already patched
+    $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $rx = [regex]'(?m)^([ \t]*)O\.color[ \t]*=[ \t]*(gpd_\w+_main[ \t]*\([ \t]*I[ \t]*\))[ \t]*;'
+    if ($rx.Matches($text).Count -ne 1) { return $null }
+    $text = $rx.Replace($text, [Text.RegularExpressions.MatchEvaluator]{ param($m)
+        $i = $m.Groups[1].Value
+        "${i}float4 gp_pip_color = $($m.Groups[2].Value);$eol" +
+        "${i}gp_pip_color.rgb = lerp(gp_pip_color.rgb, max(gp_pip_color.rgb, 0), step(0.5, scope_reference_particle_transfer.x));$eol" +
+        "${i}O.color = gp_pip_color;" })
+    return "#include `"scope_reference_particle_transfer.h`"$eol" + $text
+}
 # highest-priority ticked mod that is Glossy Puddles (monkey_gloss.script) and ships the shader
 function Find-GlossyShader {
     $names = if ($modlist) { $lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } }
@@ -417,7 +435,7 @@ function Find-GlossyShader {
     }
     return $null
 }
-$glossyText = $null; $glossyMeta = $null
+$glossyFiles = [ordered]@{}; $glossyMeta = $null
 function Install-GlossyAddon ($name) {
     $src = Find-GlossyShader
     # no ticked Glossy mod ships deffer_impl_flat.ps: Glossy Puddles 1.x replaces only terrain shaders,
@@ -433,8 +451,18 @@ function Install-GlossyAddon ($name) {
         return
     }
     # built again on every run, so a Glossy update on your side is picked up
-    $script:glossyText = $patched
-    $script:glossyMeta = "[General]`r`ngameName=stalkeranomaly`r`nmodid=0`r`nversion=1.0.0`r`ncomments=built by the installer from '$($src.Mod)' + DLSS motion vectors`r`n"
+    $script:glossyFiles = [ordered]@{ 'deffer_impl_flat.ps' = $patched }
+    $debris = @()
+    foreach ($f in Get-ChildItem -LiteralPath (Split-Path $src.Path) -File -Filter 'gp_debris*' -ErrorAction SilentlyContinue |
+                   Where-Object { $_.Extension -in '.h', '.ps' } | Sort-Object Name) {
+        $t = [IO.File]::ReadAllText($f.FullName)
+        if ($t -notmatch '(?m)^\s*O\.color\s*=\s*gpd_' -and $t -notmatch 'scope_reference_particle_transfer') { continue }
+        $p = Add-GlossyPipDebris $t
+        if ($p) { $script:glossyFiles[$f.Name] = $p; $debris += $f.Name }
+        else { Warn "Glossy Puddles: unknown debris shader layout in '$($f.Name)' - its debris stays out of PiP scopes" }
+    }
+    $what = if ($debris.Count) { 'DLSS motion vectors + floating debris in PiP scopes' } else { 'DLSS motion vectors' }
+    $script:glossyMeta = "[General]`r`ngameName=stalkeranomaly`r`nmodid=0`r`nversion=1.0.0`r`ncomments=built by the installer from '$($src.Mod)' + $what`r`n"
     $script:modPlan.Add(@{ Name = $name; Zip = $null })
     # the version label from section 5b's family (Glossy 3.x also ships erandis_puddle_ripples.h, 2.5's marker)
     $glLabel = switch ($glossyFamily) { '3' { ', Glossy 3.x' } '2.7' { ', Glossy 2.7' } default { if ($src.V25) { ', Glossy 2.5' } } }
@@ -604,9 +632,10 @@ else {
             $todo.Add($glMsg)
         }
     }
-    # Silencer Overheat's HUD shaders call RC8.0's one-argument HUD main; RC8.1+ passes SV_Position too
-    # (4 HUD shaders fail). The pack carries 8BitCat's RC8.1 patch as an add-on, ticked only on RC8.1+:
-    # on older Atmospherics the patched call is the one that fails.
+    # Silencer Overheat's HUD shaders call RC8.0's one-argument HUD main; RC8.1+ and RC8.3 (SSS 24) pass
+    # SV_Position too (4 HUD shaders fail, X3013). The pack's add-on (8BitCat's RC8.1 patch) has a Slop-Ray
+    # guard on ATMOS_SHARED_H, so it makes the right call on every setup: ticked whenever Silencer is used
+    # (v0.7.9: it was RC8.1 / RC8.2 only, and RC8.3 players crashed; found by Trohm).
     $silencer = Is-EnabledByFile 'gamedata\shaders\r3\bc_sh_hud_flat.ps'
     # Wearable Devices packs the bracer / PDA without RC8.1+'s HUD material code and scale tag, so campfires
     # and lamps lit them as world surfaces (a dark patch sliding over the bracer). The add-on's copy calls
@@ -715,7 +744,7 @@ else {
         if (-not $use -and $k -eq "Add-on - Atmospherics RC7 users") { $use = $rc7 }
         if ($k -eq "Add-on - Atmospherics RC7 users" -and $rc82) { $use = $false }
         if ($k -eq "Add-on - Atmospherics RC8.2 users") { $use = $rc82 }
-        if ($k -eq "Add-on - Silencer Overheat RC8.1+ users") { $use = $rc82 -and $silencer }
+        if ($k -eq "Add-on - Silencer Overheat RC8.1+ users") { $use = $silencer }
         if ($k -eq "Add-on - Wearable Devices RC8.1+ users") { $use = $rc82 -and $wearable }
         if ($k -eq "Add-on - 3DSS zoom fix") { $use = $zoomBroken }
         if ($k -eq "Add-on - REDONE South chair fix") { $use = $chairBroken }
@@ -732,7 +761,6 @@ else {
         else {
             $why = if ($setup -eq 'A' -and ($k -like '*Atmospherics*' -or $k -like '*RC8.1+*')) { '(Screen Space Shaders 24 setup: its own shaders are used)' }
                    elseif ($k -like '*stock Atmospherics*') { '(Atmospherics RC7 in use)' }
-                   elseif ($k -like '*Silencer Overheat*' -and $silencer) { '(only for Atmospherics RC8.1 / RC8.2)' }
                    elseif ($k -like '*Wearable Devices*' -and $wearable) { '(only for Atmospherics RC8.1 / RC8.2)' }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix' -and $tdss5) { '(3DSS 5.x does not use it)' }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix') { '(your 3DSS zoom script is not broken)' }
@@ -999,6 +1027,10 @@ $want = [ordered]@{
     'r__svp_skip_ssr'         = '0'
     'r__svp_skip_volumetric'  = '1'
     'r__svp_twilight'         = '0.'
+    'r__svp_lens_after_upscale' = '0'        # Post-Upscale Lens off: post chain at display size every frame costs FPS (v0.7.9, Trohm)
+    'r__svp_wpn_dof'          = '0'            # no DOF while a PiP scope is aimed: SSS weapon DOF blurred the scope (v0.7.9)
+    'r__light_shadow_cache'   = '384'          # static shadow cache on: still lights copy their level geometry shadow instead of redrawing it (v0.7.9)
+    'mt_scheduler'            = '1'            # AI scheduler runs beside the render instead of on the main thread (v0.7.9)
 }
 $ltx = "$anomaly\appdata\user.ltx"
 $ltxRel = 'Anomaly\appdata\user.ltx'
@@ -1148,7 +1180,9 @@ try {
         if ($m.Zip) { [IO.Compression.ZipFile]::ExtractToDirectory($m.Zip, $stage) }
         else {
             [void][IO.Directory]::CreateDirectory("$stage\gamedata\shaders\r3")
-            [IO.File]::WriteAllText("$stage\gamedata\shaders\r3\deffer_impl_flat.ps", $glossyText, $utf8)   # no BOM: fxc rejects it
+            foreach ($g in $glossyFiles.Keys) {
+                [IO.File]::WriteAllText("$stage\gamedata\shaders\r3\$g", $glossyFiles[$g], $utf8)   # no BOM: fxc rejects it
+            }
             [IO.File]::WriteAllText("$stage\meta.ini", $glossyMeta, $utf8)
         }
         [IO.File]::WriteAllText("$stage\slopray-mod.json", "{ `"mod`": `"$($m.Name -replace '["\\]', '_')`", `"pack`": `"$PackVersion`" }`r`n", $utf8)

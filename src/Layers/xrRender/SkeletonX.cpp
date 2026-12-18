@@ -119,7 +119,8 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 			p_WVP.mul(RCache.xforms.m_p_prev[svp], p_WV);
 		}
 
-		RCache.set_c("m_wvp_prev", p_WVP); // Apply prev matrix
+		static shared_str c_wvp_prev("m_wvp_prev"); // interned once: runs per skinned draw
+		RCache.set_c(c_wvp_prev, p_WVP); // Apply prev matrix
 	}
 #endif
 

@@ -3,5 +3,6 @@ function normal(shader, t_base, t_second, t_detail)
         :zb(false, false)
         :blend(false, blend.one, blend.zero)
     shader:dx10texture("scope_reference_filter_source", "$user$svp_reference_filter_source")
+    shader:dx10texture("scope_reference_main_meter", "$user$svp_reference_main_meter")
     shader:dx10sampler("smp_rtlinear")
 end

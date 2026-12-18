@@ -125,9 +125,19 @@ CSavedGameWrapper::CSavedGameWrapper(LPCSTR saved_game_name)
 		u32 count = reader.r_u32();
 		VERIFY(count > 0);
 		CSE_ALifeDynamicObject* object = CALifeObjectRegistry::get_object(reader);
-		VERIFY(object->ID == 0);
 		auto* actor = smart_cast<CSE_ALifeCreatureActor*>(object);
-		VERIFY(actor);
+		if (!actor || object->ID != 0)
+		{
+			// The save list shows this save without details; loading it reports the damage.
+			Msg("! Saved game '%s': its first object is not the actor", saved_game_name);
+			if (object)
+				F_entity_Destroy(object);
+			xr_free(source_data);
+			m_actor_health = 1.f;
+			m_level_id = _LEVEL_ID(-1);
+			m_level_name = "";
+			return;
+		}
 
 		m_actor_health = actor->get_health();
 

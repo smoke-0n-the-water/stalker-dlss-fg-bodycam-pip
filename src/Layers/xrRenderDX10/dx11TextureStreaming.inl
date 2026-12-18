@@ -1276,8 +1276,17 @@ bool contains_icase(LPCSTR haystack, LPCSTR needle)
 	return false;
 }
 
+// UI atlases and icons (ui\...): modded ones (ui_icon_equipment) often ship mipmaps and would stream down
+// to the 256 px base mip, so HUD and inventory icons blur or flicker. Found by Trohm (v0.7.8).
+bool is_ui_texture(LPCSTR name)
+{
+	return _strnicmp(name, "ui\\", 3) == 0 || _strnicmp(name, "ui/", 3) == 0;
+}
+
 bool is_stream_excluded(LPCSTR name)
 {
+	if (is_ui_texture(name))
+		return true;
 	// 3DSS and optic bitmap reticles/crosshairs have fine lines that smear at the 256 px stream base mip.
 	// Skip bump maps so weapon parts whose brand name happens to contain "crosshair" still stream.
 	if (contains_icase(name, "_bump"))
@@ -1305,7 +1314,7 @@ ID3DBaseTexture* CTexture::TryLoadStreamBase(u32& bytes)
 	{
 		++fallbacks;
 		if (perf_capture::enabled())
-			Msg("[TEXTURE-STREAM-COVERAGE] path=original reason=reticle_excluded name=%s", *cName);
+			Msg("[TEXTURE-STREAM-COVERAGE] path=original reason=%s name=%s", is_ui_texture(*cName) ? "ui_excluded" : "reticle_excluded", *cName);
 		return nullptr;
 	}
 	string_path path;

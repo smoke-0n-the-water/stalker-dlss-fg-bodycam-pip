@@ -353,8 +353,8 @@ float ps_r2_dhemi_light_flow = 0.1f;
 int ps_r2_dhemi_count = 5; // 5
 int ps_r2_shadow_omnipart_vischeck = 1;
 // Shadow maps drawn per frame for point/spot lights (a point light uses up to 6). The nearest lights keep
-// their shadows; the rest still light the scene, without a shadow. 0 = no limit. 128: at 24 lights swapped
-// shadows and flickered (player report 2026-12-15); logged spots want 37-120 maps, the Bar about 130.
+// their shadows; the rest still light the scene, without a shadow. 0 = no limit. Applies only while the
+// static shadow cache (r__light_shadow_cache) is off; with it on every light keeps its shadow.
 int ps_r__light_shadow_budget = 128;
 // Shadow budget priority: lights whose centre is outside this cone (degrees, around the view direction)
 // count as r__light_shadow_budget_behind times farther. 0 = no cone, nearest first.
@@ -362,6 +362,16 @@ int ps_r__light_shadow_budget_fov = 120;
 float ps_r__light_shadow_budget_behind = 3.f;
 // ms a light that had its shadow keeps a 30% nearer priority, so lights at the cut-off do not swap (0 = off).
 int ps_r__light_shadow_budget_hold = 500;
+// Static shadow cache: how many still lights keep the depth of their level geometry between frames (2.3 MB
+// each at 768, 9 MB at 1536). Only casters whose depth cannot change are kept: plain level meshes whose shadow
+// pass reads no texture; alpha-tested casters, trees and animated models are redrawn every frame.
+// 0 = off (default until the streaming and budget tests pass; 384 was the v2 value).
+int ps_r__light_shadow_cache = 0;
+// Its video memory cap in MB: -1 = from the card (off at 4 GB and below, 128/256/512/1024 MB at 6/8/12/16 GB), 0 = off.
+int ps_r__light_shadow_cache_mb = -1;
+// While the game uses more than this percent of the driver's video memory budget, no light is added and the
+// oldest are freed (texture streaming keeps its memory). 0 = ignore the budget.
+int ps_r__light_shadow_cache_vram_pct = 95;
 // 1 logs frames whose main-thread render time is far over the recent average, split by phase ([FrameSpike]).
 int ps_r__spike_log = 0;
 // Sun shadow cascade refresh: frames each far cascade reuses its last shadow map before drawing it again
@@ -811,6 +821,123 @@ public:
         dlss::SupportSummary(status, sizeof(status));
     }
     void Save(IWriter*) override {}
+};
+
+// Screen Space Shaders 24's MCM "Upscalers" page sends ssfx_upscaler, ssfx_upscaler_resolution,
+// ssfx_upscaler_sharp, ssfx_upscaler_automipmap and ssfx_dlss_preset (commands of the official SSS 24
+// engine). Here they drive our own upscaler (r_upscaler, r_dlss_quality / r_fsr3_quality,
+// r_dlss_sharpness, r_dlss_preset), so the SSS page and Settings > Video agree (v0.7.9).
+// SSS pushes its values on every game start and user.ltx replays them at boot, so a value only
+// acts when it differs from the last one SSS sent: the first one seen is recorded, never applied
+// (otherwise SSS's default "Disable" would switch DLSS off on every load). A change that needs the
+// renderer rebuilt queues one vid_restart for the next frame, as the Video menu does.
+class SssUpscalerRestart : public pureFrame
+{
+    bool m_queued = false;
+public:
+    void Queue()
+    {
+        if (m_queued || !Device.b_is_Ready) return;
+        m_queued = true;
+        Device.seqFrame.Add(this, REG_PRIORITY_LOW);
+    }
+    void OnFrame() override
+    {
+        Device.seqFrame.Remove(this);
+        m_queued = false;
+        Msg("* SSS upscaler page: renderer restart to apply");
+        Console->Execute("vid_restart");
+    }
+};
+static SssUpscalerRestart g_sss_upscaler_restart;
+
+class CCC_SssUpscaler : public IConsole_Command
+{
+public:
+    enum Kind { Upscaler, Resolution, Sharp, AutoMip, Preset };
+private:
+    Kind m_kind;
+    string64 m_last = "";
+    bool m_seen = false;
+    void Run(LPCSTR cmd, bool restart)
+    {
+        Msg("* SSS upscaler page: %s -> %s", cName, cmd);
+        Console->Execute(cmd);
+        if (restart) g_sss_upscaler_restart.Queue();
+    }
+    void Apply(LPCSTR v)
+    {
+        string128 cmd;
+        switch (m_kind)
+        {
+        case Upscaler:
+            if (EQ(v, "off")) Run("r_upscaler off", true);
+            else if (EQ(v, "dlss")) Run("r_upscaler dlss", true);
+            else if (EQ(v, "fsr"))
+            {
+                // FSR 4 (DX12) is kept when it is already the choice: the SSS page only says "FSR"
+                LPCSTR cur = Console->GetToken("r_upscaler");
+                if (cur && (EQ(cur, "fsr3") || EQ(cur, "fsr4"))) return;
+                Run("r_upscaler fsr3", true);
+            }
+            break;
+        case Resolution:
+        {
+            LPCSTR dlssq = nullptr, fsrq = nullptr;
+            if (EQ(v, "dlaa/nativeaa")) { dlssq = "dlaa"; fsrq = "native_aa"; }
+            else if (EQ(v, "quality")) { dlssq = "quality"; fsrq = "quality"; }
+            else if (EQ(v, "balanced")) { dlssq = "balanced"; fsrq = "balanced"; }
+            else if (EQ(v, "performance")) { dlssq = "performance"; fsrq = "performance"; }
+            else if (EQ(v, "ultra performance") || EQ(v, "ultra_performance")) { dlssq = "ultra_performance"; fsrq = "ultra_performance"; }
+            if (!dlssq) return;
+            xr_sprintf(cmd, "r_fsr3_quality %s", fsrq);
+            Console->Execute(cmd);
+            xr_sprintf(cmd, "r_dlss_quality %s", dlssq);
+            Run(cmd, true);
+            break;
+        }
+        case Sharp:
+        {
+            // SSS's slider is 0..2 (default 0.5); ours is 0..1
+            float f = 0.f;
+            if (1 != sscanf(v, "%f", &f)) return;
+            xr_sprintf(cmd, "r_dlss_sharpness %.3f", _min(_max(f * 0.5f, 0.f), 1.f));
+            Run(cmd, false);
+            break;
+        }
+        case AutoMip:
+            break; // our upscalers always pick the texture mip bias from the render scale
+        case Preset:
+        {
+            LPCSTR p = "default";
+            if (EQ(v, "preset_j")) p = "j";
+            else if (EQ(v, "preset_k")) p = "k";
+            else if (EQ(v, "preset_l")) p = "l";
+            else if (EQ(v, "preset_m")) p = "m";
+            else if (!EQ(v, "default")) Msg("~ SSS upscaler page: DLSS %s is not offered here, using default", v);
+            xr_sprintf(cmd, "r_dlss_preset %s", p);
+            Run(cmd, true);
+            break;
+        }
+        }
+    }
+public:
+    CCC_SssUpscaler(LPCSTR name, Kind kind) : IConsole_Command(name), m_kind(kind) {}
+    void Execute(LPCSTR args) override
+    {
+        string64 v;
+        xr_strcpy(v, args);
+        _Trim(v);
+        if (!v[0]) return;
+        const bool first = !m_seen;
+        const bool same = m_seen && EQ(v, m_last);
+        m_seen = true;
+        xr_strcpy(m_last, v);
+        if (first || same) return;
+        Apply(v);
+    }
+    void Status(TStatus& S) override { xr_strcpy(S, m_last); }
+    void Info(TInfo& I) override { xr_strcpy(I, "set by the Screen Space Shaders MCM page; drives r_upscaler and its settings"); }
 };
 
 // Session-only: a debug view must not survive a restart through user.ltx.
@@ -2083,6 +2210,11 @@ void xrRender_initconsole()
 	CMD4(CCC_SupportedToken, "r_upscaler", &ps_r_upscaler, upscaler_token, &dlss::UpscalerSupported);
 #endif
 	CMD1(CCC_UpscalerSupport, "r_upscaler_support");
+	CMD2(CCC_SssUpscaler, "ssfx_upscaler", CCC_SssUpscaler::Upscaler);
+	CMD2(CCC_SssUpscaler, "ssfx_upscaler_resolution", CCC_SssUpscaler::Resolution);
+	CMD2(CCC_SssUpscaler, "ssfx_upscaler_sharp", CCC_SssUpscaler::Sharp);
+	CMD2(CCC_SssUpscaler, "ssfx_upscaler_automipmap", CCC_SssUpscaler::AutoMip);
+	CMD2(CCC_SssUpscaler, "ssfx_dlss_preset", CCC_SssUpscaler::Preset);
 #ifdef XR_DX12_BRIDGE
     CMD4(CCC_SupportedToken, "r_frame_generation", &ps_r_frame_generation, frame_generation_token, &dlss::FrameGenerationSupported);
     CMD4(CCC_SupportedToken, "r_frame_generation_pip", &ps_r_frame_generation_pip, frame_generation_pip_token, &FrameGenerationPipSupported);
@@ -2308,6 +2440,9 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__light_shadow_budget_fov", &ps_r__light_shadow_budget_fov, 0, 360);
 	CMD4(CCC_Float, "r__light_shadow_budget_behind", &ps_r__light_shadow_budget_behind, 1.f, 100.f);
 	CMD4(CCC_Integer, "r__light_shadow_budget_hold", &ps_r__light_shadow_budget_hold, 0, 5000);
+	CMD4(CCC_Integer, "r__light_shadow_cache", &ps_r__light_shadow_cache, 0, 1024);
+	CMD4(CCC_Integer, "r__light_shadow_cache_mb", &ps_r__light_shadow_cache_mb, -1, 8192);
+	CMD4(CCC_Integer, "r__light_shadow_cache_vram_pct", &ps_r__light_shadow_cache_vram_pct, 0, 100);
 	CMD4(CCC_Integer, "r__spike_log", &ps_r__spike_log, 0, 1);
 	CMD4(CCC_Integer, "r__sun_cache_mid", &ps_r__sun_cache_mid, 0, 3);
 	CMD4(CCC_Integer, "r__sun_cache_far", &ps_r__sun_cache_far, 0, 3);

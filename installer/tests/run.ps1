@@ -1002,9 +1002,11 @@ $scenarios['S68_setup_a_rc83_addons'] = {
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     $ml = ML $s
     foreach ($a in 'Add-on - stock Atmospherics (no RC7)', 'Add-on - Atmospherics RC7 users', 'Add-on - Atmospherics RC8.2 users',
-                   'Add-on - Silencer Overheat RC8.1+ users', 'Add-on - Wearable Devices RC8.1+ users') {
+                   'Add-on - Wearable Devices RC8.1+ users') {
         Check (-not ($ml -contains "+$a")) "$a not ticked on setup A"
     }
+    # RC8.3 passes SV_Position to the HUD main too: the unguarded Silencer crashed there (Trohm, v0.7.9)
+    Check ($ml -contains '+Add-on - Silencer Overheat RC8.1+ users') "Silencer add-on ticked on setup A (RC8.3)"
     Check ($script:lastOut -match 'setup A: SSS 24, Atmospherics RC8\.3') "names setup A with RC8.3"
     Check ($script:lastOut -match 'not tested with') "unknown RC8.3 build named (fake file has no known hash)"
     Check ($ml -contains "+$atmos83") "Atmospherics stays ticked"
@@ -1459,7 +1461,7 @@ $silAddon = 'Add-on - Silencer Overheat RC8.1+ users'
 function Add-SilencerAddonZip ($s) {
     New-Zip "$($s.Pack)\STEP 3 - Optional\$silAddon.zip" @{ 'gamedata\shaders\r3\bc_sh_hud_flat.ps' = $silNew }
 }
-# Silencer + RC8.1/8.2: the pack's copy of 8BitCat's patch is ticked; back on HF4 it is unticked
+# Silencer: the pack's guarded copy of 8BitCat's patch is ticked on every Atmospherics (v0.7.9)
 $scenarios['S58_silencer_on_rc82'] = {
     $s = New-Scenario 'S58_silencer_on_rc82'
     $atm = 'Hippo atmos'
@@ -1470,18 +1472,17 @@ $scenarios['S58_silencer_on_rc82'] = {
     Check ((ML $s) -contains "+$silAddon") "Silencer on RC8.2: the Silencer add-on is ticked"
     Check ((ML $s).IndexOf("+$silAddon") -lt (ML $s).IndexOf('+xx-Silencer Overheat v1.9.1 - 8BitCat')) "and wins over Silencer Overheat (higher priority)"
     Check ($script:lastOut -notmatch [string][char]0x2014) "no em dash in the output"
-    # back on RC8 Hotfix 4 (no atmos_pbr_code.h): the add-on is unticked, Silencer stays ticked
+    # back on RC8 Hotfix 4 (no atmos_pbr_code.h): the guarded add-on stays ticked, Silencer too
     Remove-Item -LiteralPath "$($s.Root)\GAMMA\mods\$atm\gamedata\shaders\r3\atmos_pbr_code.h"
     $c = Install $s
     Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ((ML $s) -notcontains "+$silAddon" -and (ML $s) -contains '+xx-Silencer Overheat v1.9.1 - 8BitCat') "back on HF4: add-on unticked, Silencer still ticked"
-    Check ($script:lastOut -match 'Silencer Overheat RC8\.1\+ users \(only for Atmospherics RC8\.1 / RC8\.2\)') "says why it was skipped"
+    Check ((ML $s) -contains "+$silAddon" -and (ML $s) -contains '+xx-Silencer Overheat v1.9.1 - 8BitCat') "back on HF4: add-on still ticked (guarded), Silencer still ticked"
     $c = Uninstall $s
     $s = New-Scenario 'S58b_silencer_on_hf4'
     Add-AtmosAddonZip $s; Add-SilencerAddonZip $s; Add-AtmosMod $s 'xx-290- Atmospherics v2.69 RC8 Hotfix 4'
     Add-SilencerMod $s 'xx-Silencer Overheat v1.9.1 - 8BitCat' $silOld
     $c = Install $s
-    Check ($c -eq 0 -and (ML $s) -notcontains "+$silAddon") "Silencer on RC8 HF4: add-on not ticked (got $c)"; Show-OnFail ($c -eq 0)
+    Check ($c -eq 0 -and (ML $s) -contains "+$silAddon") "Silencer on RC8 HF4: guarded add-on ticked (got $c)"; Show-OnFail ($c -eq 0)
     $c = Uninstall $s
     $s = New-Scenario 'S58c_rc82_no_silencer'
     Add-AtmosAddonZip $s; Add-AtmosRc82AddonZip $s; Add-SilencerAddonZip $s; Add-AtmosRc82Mod $s 'Atmospherics 2.69 RC8.2'
@@ -1510,7 +1511,7 @@ $pipWant = [ordered]@{
     'r__svpscope' = '2'; 'r__svp_supersample' = '1.51'; 'r__svp_scope_res' = 'performance'; 'r__svp_sharpen' = '0.5'
     'r__svp_bloom' = '0'; 'r__svp_cull_ssa' = '0.'; 'r__svp_lens_shooter' = '0'; 'r__svp_lod' = '0.'
     'r__svp_near_blur' = '0.'; 'r__svp_roll_stabilize' = '1'; 'r__svp_skip_motionblur' = '1'; 'r__svp_skip_ssr' = '0'
-    'r__svp_skip_volumetric' = '1'; 'r__svp_twilight' = '0.'
+    'r__svp_skip_volumetric' = '1'; 'r__svp_twilight' = '0.'; 'r__svp_lens_after_upscale' = '0'; 'r__svp_wpn_dof' = '0'
 }
 $scenarios['S60_pip_defaults_once'] = {
     $s = New-Scenario 'S60_pip_defaults_once'
@@ -1524,6 +1525,24 @@ $scenarios['S60_pip_defaults_once'] = {
     $c = Install $s
     Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     Check ((T $ltxPath) -match '(?m)^r__svp_supersample 2\.\s*$') "re-run keeps the player's r__svp_supersample 2."
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+}
+
+# --- v0.7.9: performance defaults, written once: the static shadow cache on and the AI scheduler beside the render ---
+$scenarios['S72_perf_defaults_once'] = {
+    $s = New-Scenario 'S72_perf_defaults_once'
+    $ltxPath = "$($s.Root)\Anomaly\appdata\user.ltx"
+    $c = Install $s
+    Check ($c -eq 0) "first install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T $ltxPath) -match '(?m)^r__light_shadow_cache 384\s*$') "fresh install writes r__light_shadow_cache 384"
+    Check ((T $ltxPath) -match '(?m)^mt_scheduler 1\s*$') "fresh install writes mt_scheduler 1"
+    # the player turns the cache off: a re-run keeps it
+    $l = @([IO.File]::ReadAllLines($ltxPath) | Where-Object { $_ -notmatch '^r__light_shadow_cache\s' }) + 'r__light_shadow_cache 0'
+    W $ltxPath (($l -join "`r`n") + "`r`n")
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T $ltxPath) -match '(?m)^r__light_shadow_cache 0\s*$') "re-run keeps the player's r__light_shadow_cache 0"
     $c = Uninstall $s
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
 }
@@ -1736,7 +1755,7 @@ $scenarios['S67_atmos_winner_decides_rc81'] = {
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     Check ((ML $s) -contains "+$atmosAddon") "HF4 wins: RC7/RC8 add-on ticked"
     Check ((ML $s) -notcontains "+$atmosRc82Addon") "HF4 wins: RC8.2 add-on not ticked"
-    Check ((ML $s) -notcontains "+$silAddon") "HF4 wins: Silencer RC8.1+ add-on not ticked"
+    Check ((ML $s) -contains "+$silAddon") "HF4 wins: guarded Silencer add-on still ticked"
     Check ((ML $s) -notcontains "+$wdAddon") "HF4 wins: WD RC8.1+ add-on not ticked"
     # the player unticks HF4: RC8.2 wins, the RC8.1+ add-ons come in
     W "$r\$mlRel" (((ML $s) -replace "^\+$([regex]::Escape($hf4))$", "-$hf4") -join "`r`n") + "`r`n"
@@ -1746,6 +1765,43 @@ $scenarios['S67_atmos_winner_decides_rc81'] = {
     Check ((ML $s) -contains "+$silAddon" -and (ML $s) -contains "+$wdAddon") "RC8.2 wins: Silencer and WD add-ons ticked"
     $c = Uninstall $s
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+}
+
+# --- v0.7.9: Glossy 3.x floating debris in PiP scopes (Trohm) ---------------------------------------
+# The Glossy add-on also carries the player's own debris pixel shaders with O.color wrapped in
+# scope_reference_particle() and the transfer header included, so the engine replays them into the scope.
+$scenarios['S71_glossy_debris_pip'] = {
+    $s = New-Scenario 'S71_glossy_debris_pip'
+    Add-StockAddons $s
+    New-Sss24Setup $s
+    Add-Atmos $s $atmos83 'rc83'
+    Add-GlossyMod $s 'Glossy Puddles Overhaul' -V27
+    $g = "$($s.Root)\GAMMA\mods\Glossy Puddles Overhaul\gamedata\shaders\r3"
+    W "$g\gp_debris_mat.ps" "#include `"gp_debris_mat.h`"`r`ngpd_mat_out main( v2p I )`r`n{`r`n`tgpd_mat_out O;`r`n`tO.color = gpd_mat_main(I);`r`n`treturn O;`r`n}`r`n"
+    W "$g\gp_debris.h" "#include `"gp_debris_common.h`"`r`ngpd_leaf_out main( v2p I )`r`n{`r`n`tO.color = gpd_leaf_main(I);`r`n}`r`n"
+    W "$g\gp_debris_common.h" "float gpd_common;`r`n"
+    W "$g\gp_debris_odd.ps" "main()`r`n{`r`n`tO.color = gpd_a_main(I);`r`n`tO.color = gpd_b_main(I);`r`n}`r`n"
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $a = "$($s.Root)\GAMMA\mods\Add-on - Glossy Puddles Overhaul users\gamedata\shaders\r3"
+    $t = T "$a\gp_debris_mat.ps"
+    Check ($t -match '^#include "scope_reference_particle_transfer\.h"') "debris mat shader includes the transfer header first"
+    Check ($t -match "(?m)^\tfloat4 gp_pip_color = gpd_mat_main\(I\);\r\n\tgp_pip_color\.rgb = lerp\(gp_pip_color\.rgb, max\(gp_pip_color\.rgb, 0\), step\(0\.5, scope_reference_particle_transfer\.x\)\);\r\n\tO\.color = gp_pip_color;") "debris mat colour clamped in the scope, branchless, indent kept"
+    Check ((T "$a\gp_debris.h") -match 'float4 gp_pip_color = gpd_leaf_main\(I\);') "leaf header patched"
+    Check (-not (Test-Path -LiteralPath "$a\gp_debris_common.h")) "debris files without a colour line are not copied"
+    Check (-not (Test-Path -LiteralPath "$a\gp_debris_odd.ps")) "two colour lines: left alone"
+    Check ($script:lastOut -match "unknown debris shader layout in 'gp_debris_odd\.ps'") "and says so"
+    Check (Test-Path -LiteralPath "$a\deffer_impl_flat.ps") "the DLSS shader is still built"
+    Check ((T "$($s.Root)\GAMMA\mods\Add-on - Glossy Puddles Overhaul users\meta.ini") -match 'floating debris in PiP scopes') "meta.ini names the debris"
+    # a re-run over an already patched copy does not patch twice
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $t = T "$a\gp_debris_mat.ps"
+    Check (([regex]::Matches($t, 'scope_reference_particle_transfer\.h')).Count -eq 1 -and ([regex]::Matches($t, 'float4 gp_pip_color')).Count -eq 1) "re-run: patched once"
+    Check ($script:lastOut -notmatch [string][char]0x2014) "no em dash in the output"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check (-not (Test-Path -LiteralPath "$a\gp_debris_mat.ps")) "uninstall removes the debris copies"
 }
 
 # --- run ---------------------------------------------------------------------

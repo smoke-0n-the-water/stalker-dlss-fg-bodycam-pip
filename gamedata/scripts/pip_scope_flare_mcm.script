@@ -1,0 +1,134 @@
+local MENU = "pip_scope_flare"
+local OWNER = "PiP Scope Lens Flare"
+
+dials = {
+    { key = "ghost_mult",    def = 3.00,  min = 0.00,  max = 15.00,  step = 0.10 },
+    { key = "halation_mult", def = 1.80,  min = 0.00,  max = 10.00,  step = 0.10 },
+    { key = "intensity",     def = 14.00, min = 0.00,  max = 50.00,  step = 0.50 },
+    { key = "cap",           def = 150.0, min = 10.0,  max = 600.0,  step = 5.0  },
+    { key = "sun_boost",     def = 28.00, min = 0.00,  max = 120.00, step = 1.00 },
+    { key = "threshold",     def = 0.80,  min = 0.05,  max = 4.00,   step = 0.05 },
+    { key = "knee",          def = 0.75,  min = 0.05,  max = 4.00,   step = 0.05 },
+    { key = "blur_spread",   def = 0.90,  min = 0.25,  max = 2.50,   step = 0.05 },
+}
+
+local dial_by_key = {}
+for _, d in ipairs(dials) do
+    dial_by_key[d.key] = d
+end
+
+local live_cache = {}
+local tok1, tok2 = nil, nil
+last_status = "waiting for shader_bus..."
+
+local function get_lane(cur, name, desc)
+    if cur then return cur end
+    if not shader_bus then return nil end
+    local ok, t
+    if shader_bus.try_register then
+        ok, t = pcall(shader_bus.try_register, name, OWNER, desc)
+    elseif shader_bus.register then
+        ok, t = pcall(shader_bus.register, name, OWNER, desc)
+    end
+    if ok and t then return t end
+    return nil
+end
+
+local function mcm_get(key)
+    if live_cache[key] ~= nil then
+        return live_cache[key]
+    end
+    local ok, v = pcall(function()
+        return ui_mcm and ui_mcm.get(MENU .. "/" .. key)
+    end)
+    if ok and v ~= nil then
+        live_cache[key] = v
+        return v
+    end
+    return nil
+end
+
+function get_dial(key)
+    local d = dial_by_key[key]
+    if not d then return 0 end
+    local v = mcm_get(key)
+    if type(v) == "number" and v == v then
+        return math.max(d.min, math.min(d.max, v))
+    end
+    return d.def
+end
+
+function set_value(key, v)
+    live_cache[key] = v
+    pcall(function()
+        if ui_mcm and ui_mcm.set then
+            ui_mcm.set(MENU .. "/" .. key, v)
+        end
+    end)
+end
+
+function reset_defaults()
+    for _, d in ipairs(dials) do
+        set_value(d.key, d.def)
+    end
+    apply_now()
+end
+
+function on_mcm_load()
+    local gr = {
+        { id = "title", type = "slide", link = "ui_options_slider_player", text = "ui_mcm_pip_scope_flare_title", size = { 512, 50 }, spacing = 20 },
+    }
+    for _, d in ipairs(dials) do
+        gr[#gr + 1] = { id = d.key, type = "track", val = 2, min = d.min, max = d.max, step = d.step, def = d.def }
+    end
+    return { id = MENU, sh = true, gr = gr }
+end
+
+local function send()
+    tok1 = get_lane(tok1, "pip_flare_1", "PiP Scope Flare 1: x=threshold, y=knee, z=intensity, w=cap")
+    tok2 = get_lane(tok2, "pip_flare_2", "PiP Scope Flare 2: x=ghost_mult, y=halation_mult, z=blur_spread, w=sun_boost")
+
+    local th  = get_dial("threshold")
+    local kn  = get_dial("knee")
+    local it  = get_dial("intensity")
+    local cap = get_dial("cap")
+
+    local gm  = get_dial("ghost_mult")
+    local hm  = get_dial("halation_mult")
+    local bs  = get_dial("blur_spread")
+    local sb  = get_dial("sun_boost")
+
+    if tok1 and tok2 and shader_bus and shader_bus.set then
+        pcall(shader_bus.set, tok1, th, kn, it, cap)
+        pcall(shader_bus.set, tok2, gm, hm, bs, sb)
+        last_status = string.format(
+            "bus_1(th=%.2f, kn=%.2f, int=%.1f, cap=%.0f) | bus_2(ghost=%.1f, hal=%.1f, blur=%.2f, sun=%.0f)",
+            th, kn, it, cap, gm, hm, bs, sb
+        )
+    else
+        last_status = "shader_bus unavailable (using shader built-in defaults)"
+    end
+end
+
+function apply_now()
+    send()
+end
+
+local function on_opt_change()
+    -- Refresh cache from MCM when changed in MCM menu
+    for _, d in ipairs(dials) do
+        local ok, v = pcall(function()
+            return ui_mcm and ui_mcm.get(MENU .. "/" .. d.key)
+        end)
+        if ok and v ~= nil then
+            live_cache[d.key] = v
+        end
+    end
+    send()
+end
+
+function on_game_start()
+    RegisterScriptCallback("on_option_change", on_opt_change)
+    RegisterScriptCallback("actor_on_first_update", send)
+    send()
+end

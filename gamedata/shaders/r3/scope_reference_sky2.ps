@@ -1,14 +1,13 @@
 // The installed sky pixel shader, for the Reference sky capture: the engine's sky blender compiled
 // with the "scope_reference_" pixel shader prefix (svp_reference_sky.inl), so the installed
 // sky2.vs, textures and constants are the engine sky's own.
-//
-// Contract with the installed sky2.ps (checked against the SSS 23 and Atmospherics stacks by
-// tests/reference/svp_reference_installed_check.mjs): its entry point is main(v2p) and returns a
-// struct whose member low is the displayed colour; night vision is off when shader_param_8.x is 0.
+// Clamp to [0, 1] because rt_scope_reference_raw is RGBA16F and Atmospherics 2.69 SSS24's sky2.ps
+// adds TPDF dither after tonemap(), pushing display white slightly above 1.0 (e.g. 1.002), which
+// makes scope_reference_scene_tone_inverse() diverge to exp2(12)^2.2 -> FP16 +INF blobs in PiP scopes.
 #define main scope_reference_installed_sky
 #include "sky2.ps"
 #undef main
 float4 main(v2p input) : SV_Target0
 {
-    return scope_reference_installed_sky(input).low;
+    return saturate(scope_reference_installed_sky(input).low);
 }

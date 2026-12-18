@@ -47,8 +47,8 @@ void spike_frame_begin()
 		}
 		if (s_spike_avg > 0.f && f.render_ms > 8.f && f.render_ms > s_spike_avg * 1.6f && now >= s_spike_next_ms && s_spike_lines < 30)
 		{
-			Msg("* [FrameSpike] frame %u: render %.1f ms (avg %.1f), frame %.1f ms | scene search %.1f, sun %.1f, lights %.1f (shadow maps %u), turn %.0f deg",
-				f.frame, f.render_ms, s_spike_avg, Device.fTimeDelta * 1000.f, f.traverse_ms, f.sun_ms, f.lights_ms, f.smaps, f.turn_deg);
+			Msg("* [FrameSpike] frame %u: render %.1f ms (avg %.1f), frame %.1f ms | scene search %.1f, sun %.1f, lights %.1f (shadow maps %u, %u redrawn into the cache, %u drawn without it), turn %.0f deg",
+				f.frame, f.render_ms, s_spike_avg, Device.fTimeDelta * 1000.f, f.traverse_ms, f.sun_ms, f.lights_ms, f.smaps, f.cache_builds, f.cache_misses, f.turn_deg);
 			s_spike_next_ms = now + 200;
 			++s_spike_lines;
 		}
