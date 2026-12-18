@@ -42,6 +42,35 @@ static shared_str& physical_glass_constant()
     static shared_str name("scope_reference_physical_glass");
     return name;
 }
+// Static shadow cache (lights_render.cpp): which static casters a light's cached depth may hold.
+// 0 = draw every static caster, 1 = only cacheable ones (the bake), 2 = only the others (drawn every frame
+// over the cached copy). Cacheable = a plain level mesh whose pass reads no texture in any stage and has no
+// tessellation: its depth cannot change while the light and the mesh stand still. Alpha-tested casters
+// (fences, foliage cards) read their base texture, so texture streaming changes their shadow and they are
+// never cached. Trees (wind in the vertex shader) and animated level models are never cached either.
+int g_smap_static_filter = 0;
+u32 g_smap_static_live = 0; // casters drawn every frame over a cached copy, for the [ShadowCache] log
+static bool smap_static_cacheable(const RenderPacket& p)
+{
+    switch (p.item.pVisual->Type)
+    {
+    case MT_NORMAL:
+    case MT_PROGRESSIVE:
+    case MT_LOD:
+        break;
+    default:
+        return false;
+    }
+#ifdef USE_DX11
+    if (p.pHS || p.pDS)
+        return false;
+#endif
+    if (p.pCS)
+        for (const ref_constant& c : p.pCS->table)
+            if (c->type == RC_dx10texture)
+                return false;
+    return true;
+}
 static bool reference_particle_shader(R_constant_table* constants)
 {
     return constants && constants->get(reference_particle_constant());
@@ -453,6 +482,13 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
             }
 #endif
 
+            if (static_geometry && g_smap_static_filter)
+            {
+                if (smap_static_cacheable(packet) != (g_smap_static_filter == 1))
+                    continue;
+                if (g_smap_static_filter == 2)
+                    ++g_smap_static_live;
+            }
             if (g_svp_reference_particle_replay && !reference_particle_shader(packet.pCS)) continue;
             if (svp_cull_reject(packet.item.pVisual, packet.item.pMatrix)) { if (ps_r__svp_stats) ++svp_counters.cull_reject; continue; } // pip skip off-cone SVP geometry
             if (s_svp_ssa_cull > 0.f && !packet.item.pMatrix && packet.item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_counters.ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
