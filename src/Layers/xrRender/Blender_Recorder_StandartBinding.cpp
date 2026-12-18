@@ -938,9 +938,14 @@ static class dev_param_8 : public R_constant_setup
 	}
 }    dev_param_8;
 
-// pip sss weapon dof while scoped rides r__svp_wpn_dof, 0 zeroes the constants
+// pip sss weapon dof while scoped rides r__svp_wpn_dof, 0 zeroes the constants. The PiP scene's own
+// pass never gets it (v0.7.9): no weapon stands in front of that view, and its peripheral blur
+// softened the whole scope image before it was composited; the main view keeps the lens out of DOF
+// in phase_dof.
 static bool svp_wpn_dof_off()
 {
+	if (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
+		return true;
 	return !ps_r__svp_wpn_dof && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive();
 }
 

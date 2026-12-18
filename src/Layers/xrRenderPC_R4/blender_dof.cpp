@@ -35,5 +35,11 @@ void CBlender_dof::Compile(CBlender_Compile& C)
 		C.r_dx10Sampler("smp_rtlinear");
 		C.r_End();
 		break;
+	case 2: // the scope lens keeps its colour from before DOF (scope_dof_keep_lens.ps, phase_dof)
+		C.r_Pass("stub_screen_space", "scope_dof_keep_lens", FALSE, FALSE, FALSE);
+		C.r_dx10Texture("scope_dof_before", r2_RT_generic0);
+		C.r_dx10Texture("scope_glass_motion", r2_RT_ssfx_motion_vectors);
+		C.r_End();
+		break;
 	}
 }

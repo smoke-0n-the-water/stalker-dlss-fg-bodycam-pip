@@ -80,6 +80,26 @@ void CRenderTarget::phase_dof()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
+#if defined(USE_DX11)
+	// v0.7.9: the PiP scope lens keeps its colour from before DOF. rt_Generic_0 still holds it here
+	// (the copy below replaces it); depth_of_field.ps is a mod's, so the lens is held out after it
+	// rather than inside it. Main view only, while a scope is aimed; the PiP scene's own pass gets
+	// no weapon DOF at all (Blender_Recorder_StandartBinding.cpp, svp_wpn_dof_off).
+	if (this == RImplementation.TargetMain && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive()
+		&& !Device.m_SecondViewport.m_render_pass_is_svp && s_dof->E[2] && s_dof->E[2]->passes.size())
+	{
+		pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+		pv->set(0, float(h), d_Z, d_W, C, p0.x, p1.y); pv++;
+		pv->set(0, 0, d_Z, d_W, C, p0.x, p0.y); pv++;
+		pv->set(float(w), float(h), d_Z, d_W, C, p1.x, p1.y); pv++;
+		pv->set(float(w), 0, d_Z, d_W, C, p1.x, p0.y); pv++;
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		RCache.set_Element(s_dof->E[2]);
+		RCache.set_Geometry(g_combine);
+		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+	}
+#endif
+
 	//Resolve RT
 #if defined(USE_DX10) || defined(USE_DX11)
 	svp_copy_begin(SVP_CP_TAIL, rt_copy_bytes(rt_Generic_0));

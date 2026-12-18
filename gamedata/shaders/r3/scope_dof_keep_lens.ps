@@ -1,0 +1,21 @@
+// Weapon depth of field leaves the scope lens alone (v0.7.9). phase_dof runs the installed
+// depth_of_field.ps over the whole main view; this pass then writes the colour from before DOF back
+// on the pixels of lens glass that shows the optical image, so the scope stays sharp while the
+// weapon around it keeps its blur. Those pixels are the ones the G-buffer tags in motion.w with
+// scope_glass_focus_tag (scope_glass_material_payload.h). Two tag conventions are in use: the
+// engine's (+3 plus a roughness payload below +3.49) and the Bodycam GAMMA Patch's (exactly -3);
+// whichever header wins in the game supplies the sign. Every other pixel is discarded.
+#include "scope_glass_material_payload.h"
+
+Texture2D scope_dof_before; // rt_Generic_0: the frame before DOF
+Texture2D scope_glass_motion; // rt_ssfx_motion_vectors (its display copy after reconstruction)
+
+float4 main(float4 position : SV_Position) : SV_Target
+{
+    const int3 pixel = int3(int2(position.xy), 0);
+    const float tag = scope_glass_motion.Load(pixel).w * sign(scope_glass_focus_tag);
+    const float focus = abs(scope_glass_focus_tag);
+    if (tag < focus - .25 || tag > focus + .5)
+        discard;
+    return float4(scope_dof_before.Load(pixel).rgb, 1);
+}
