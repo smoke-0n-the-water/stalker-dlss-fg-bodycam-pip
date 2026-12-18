@@ -30,16 +30,28 @@ using namespace R_dsgraph;
 bool g_svp_reference_particle_replay = false;
 static bool s_physical_glass_replay = false;
 static ScopeGlassPass s_physical_glass_pass = ScopeGlassPass::forward;
+// Interned once: these run per queued packet in every pass (shadow maps too), and a lookup by a C string
+// builds a shared_str under the string-container lock each time.
+static shared_str& reference_particle_constant()
+{
+    static shared_str name("scope_reference_particle_transfer");
+    return name;
+}
+static shared_str& physical_glass_constant()
+{
+    static shared_str name("scope_reference_physical_glass");
+    return name;
+}
 static bool reference_particle_shader(R_constant_table* constants)
 {
-    return constants && constants->get("scope_reference_particle_transfer");
+    return constants && constants->get(reference_particle_constant());
 }
 static void reference_particle_bind()
 {
     if (g_svp_reference_particle_replay)
         RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
-    if (RCache.get_c("scope_reference_particle_transfer"))
-        RCache.set_c("scope_reference_particle_transfer", g_svp_reference_particle_replay ? 1.f : 0.f, 0.f, 0.f, 0.f);
+    if (R_constant* C = RCache.get_c(reference_particle_constant()))
+        RCache.set_c(C, g_svp_reference_particle_replay ? 1.f : 0.f, 0.f, 0.f, 0.f);
 }
 
 extern float r_ssaDISCARD;
@@ -308,7 +320,7 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
             || !reference_particle_shader(item.pSE->passes[0]->constants._get()))) continue;
 #if RENDER == R_R4
         const bool physicalGlass = !item.pSE->passes.empty() && item.pSE->passes[0]->constants._get()
-            && item.pSE->passes[0]->constants->get("scope_reference_physical_glass");
+            && item.pSE->passes[0]->constants->get(physical_glass_constant());
         const bool enhancedGlass = physicalGlass && !Device.m_SecondViewport.m_render_pass_is_svp
             && RImplementation.Target->prepare_scope_physical_glass();
         // Defer only admitted HUD glass; world glass still renders normally.
