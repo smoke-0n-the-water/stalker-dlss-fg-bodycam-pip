@@ -1529,6 +1529,24 @@ $scenarios['S60_pip_defaults_once'] = {
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
 }
 
+# --- v0.7.9: performance defaults, written once: the static shadow cache on and the AI scheduler beside the render ---
+$scenarios['S72_perf_defaults_once'] = {
+    $s = New-Scenario 'S72_perf_defaults_once'
+    $ltxPath = "$($s.Root)\Anomaly\appdata\user.ltx"
+    $c = Install $s
+    Check ($c -eq 0) "first install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T $ltxPath) -match '(?m)^r__light_shadow_cache 384\s*$') "fresh install writes r__light_shadow_cache 384"
+    Check ((T $ltxPath) -match '(?m)^mt_scheduler 1\s*$') "fresh install writes mt_scheduler 1"
+    # the player turns the cache off: a re-run keeps it
+    $l = @([IO.File]::ReadAllLines($ltxPath) | Where-Object { $_ -notmatch '^r__light_shadow_cache\s' }) + 'r__light_shadow_cache 0'
+    W $ltxPath (($l -join "`r`n") + "`r`n")
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T $ltxPath) -match '(?m)^r__light_shadow_cache 0\s*$') "re-run keeps the player's r__light_shadow_cache 0"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+}
+
 # --- v0.7.4: Wearable Devices on Atmos RC8.1 / RC8.2 ------------------------------------------------
 # WD's wd_deffer_hud.h packs the bracer / PDA without RC8.1+'s HUD material code and scale tag, so point
 # lights lit them as world surfaces (dark sliding patch). The add-on's copy calls atmos_hud_hs_tag, which only

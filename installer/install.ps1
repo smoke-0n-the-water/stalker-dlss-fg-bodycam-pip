@@ -1,5 +1,5 @@
 # ===========================================================================
-#  1-click installer: GAMMA v0.7.8-dev (DX12 + frame gen + bodycam + PiP
+#  1-click installer: GAMMA v0.7.9-dev (DX12 + frame gen + bodycam + PiP
 #  scopes + DLSS/FSR)
 #
 #  PLAIN TEXT SCRIPT. Read it in Notepad first if you like. It:
@@ -49,7 +49,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $pack = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module "$pack\SlopRay.psm1" -Force -DisableNameChecking
-$PackVersion = 'v0.7.8-dev'
+$PackVersion = 'v0.7.9-dev'
 $OptiDefault = '0.1.35'      # the F5 version in STEP 6 itself; others are "STEP 6\F5 <version>"
 $fail = 0
 $todo = New-Object System.Collections.Generic.List[string]
@@ -1029,6 +1029,8 @@ $want = [ordered]@{
     'r__svp_twilight'         = '0.'
     'r__svp_lens_after_upscale' = '0'        # Post-Upscale Lens off: post chain at display size every frame costs FPS (v0.7.9, Trohm)
     'r__svp_wpn_dof'          = '0'            # no DOF while a PiP scope is aimed: SSS weapon DOF blurred the scope (v0.7.9)
+    'r__light_shadow_cache'   = '384'          # static shadow cache on: still lights copy their level geometry shadow instead of redrawing it (v0.7.9)
+    'mt_scheduler'            = '1'            # AI scheduler runs beside the render instead of on the main thread (v0.7.9)
 }
 $ltx = "$anomaly\appdata\user.ltx"
 $ltxRel = 'Anomaly\appdata\user.ltx'
