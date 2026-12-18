@@ -957,7 +957,11 @@ void CRenderTarget::phase_combine()
 	// pip dof/lut run in the SVP combine AND again over the composited lens in the main pass, the
 	// skip cvars land each exactly once on scope pixels (default 0 keeps the current doubled look)
 	const bool svp_pass_now = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
-	if (ps_r2_ls_flags.test(R2FLAG_DOF))
+	// v0.7.9: the PiP scene's own pass takes no DOF. DOF there is the weapon / eye effect of SSS and
+	// the stock focus blur, and no weapon stands in front of that view; it softened the whole scope
+	// image (peripheral blur) and copied it through rt_dof and rt_Color for nothing. The main view's
+	// DOF keeps the lens out (phase_dof, scope_dof_keep_lens).
+	if (ps_r2_ls_flags.test(R2FLAG_DOF) && !svp_pass_now)
 	{
 		PIX_EVENT(phase_dof);
 		timers.begin(svp_stats::SEC_C_DOF);

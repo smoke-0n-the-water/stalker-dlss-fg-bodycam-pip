@@ -945,7 +945,7 @@ static class dev_param_8 : public R_constant_setup
 static bool svp_wpn_dof_off()
 {
 	if (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
-		return true;
+		return true; // other passes of the PiP scene that read them (phase_dof itself is skipped there)
 	return !ps_r__svp_wpn_dof && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive();
 }
 
