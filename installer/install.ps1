@@ -219,6 +219,14 @@ foreach ($p in $place) {
 }
 Good "$($place.Count) engine files to copy$(if ($engineChange) { '' } else { ' (engine already this version)' })"
 
+# Renamed copies of the engine archive still load and win over the new one (player reports 2026-12-22).
+$strays = Get-StrayArchives $sr
+if ($strays.Count) {
+    Head "Old copies of the engine archive"
+    foreach ($d in $strays) { Warn "the game still loads '$d' and it overrides the new files: it will be moved to $($sr.Dir)\recovery" }
+    $engineChange = $true        # shaders built with the old files in the way are wrong too
+}
+
 # An engine from a pack before v0.7 means saves made on it: v0.7 changed offline A-Life, and a
 # player who updated mid-save from v0.5 crashed after 10-15 min. The catalogue names the pack.
 $oldEngine = $null
@@ -568,6 +576,15 @@ $trohmBases = [ordered]@{
     'shaders\r3\nightvision_gen_3.ps' = 'ad5f6b684c05c9f603ffda7894d470e50dfd14a9d3dfe40ada0d284de9b35eb5'
     'scripts\z_3dss_thermal_battery.script' = '23a235052f30f524ca9f6ab21fe83b733de176fbb5cc48461c7569789bfd6dd6'
 }
+# Reload animations skipped with Mags Reloaded + Lower Weapon Sprint + Oleh's Fluid Draw + Dynamic Reload Speeds
+# (v0.8.0, FixAnimations): each script is that mod's own file with a few lines added, so it is used only where the
+# player has that mod in that version.
+$reloadFixName  = 'Add-on - Reload Animation Fix'
+$reloadFixBases = [ordered]@{
+    'scripts\lower_weapon_sprint.script'           = 'c1d925af1f9000d5355cd269c62a3092d77fac40cd51b978e9a57c96e899fffc'     # Add-on - Patch Lower Weapon Sprint
+    'scripts\oleh_fluid_weapon_draw_reload.script' = '7c1b09a5235251c1faa856673ab255e32da59ba4ff6d1ad4df981528a09fd5c9'
+    'scripts\ver_dynamic_reload_speeds.script'     = '16312488c4789ae1414ed164d22a974fc245aff7ebc1bb716f5fe2b096a638b1'     # 1.1
+}
 function Get-TextSha ($text) {
     $h = [Security.Cryptography.SHA256]::Create()
     try { return -join ($h.ComputeHash([Text.Encoding]::GetEncoding(28591).GetBytes($text.Replace("`r", ''))) | ForEach-Object { $_.ToString('x2') }) }
@@ -595,13 +612,29 @@ function Get-PlannedText ($rel) {
     return $null
 }
 $latin1 = [Text.Encoding]::GetEncoding(28591)     # every byte survives read + write
-$bloodFiles = [ordered]@{}; $trohmZip = $null
-function Install-TrohmAddon ($name, $zip) {
+$bloodFiles = [ordered]@{}; $trohmZip = $null; $reloadFixZip = $null
+# the files of $bases whose original is the one in use
+function Get-FittingFiles ($bases) {
     $keep = @{}
-    foreach ($rel in $trohmBases.Keys) {
+    foreach ($rel in $bases.Keys) {
         $t = Get-PlannedText "gamedata\$rel"
-        if ($null -ne $t -and (Get-TextSha $t) -in $trohmBases[$rel]) { $keep["gamedata\$rel"] = $true }
+        if ($null -ne $t -and (Get-TextSha $t) -in $bases[$rel]) { $keep["gamedata\$rel"] = $true }
     }
+    return $keep
+}
+function Install-ReloadFixAddon ($name, $zip) {
+    $keep = Get-FittingFiles $reloadFixBases
+    if (-not $keep.Count) {
+        Say "  skipped $name (you don't use the mods it fixes, or not the versions it was made for)"
+        if (Test-Path -LiteralPath "$modsDir\$name") { $dropNames[$name] = $false }
+        return
+    }
+    $script:modPlan.Add(@{ Name = $name; Zip = $zip; Only = $keep; Files = @{} })
+    Good "$name ($($keep.Count) of $($reloadFixBases.Count) scripts fit your mods)"
+    $script:installed.Add($name)
+}
+function Install-TrohmAddon ($name, $zip) {
+    $keep = Get-FittingFiles $trohmBases
     $built = Get-GpuBloodFiles { param($n) Get-PlannedText "gamedata\shaders\r3\$n" }
     if ($built) { foreach ($n in $built.Keys) { $script:bloodFiles["gamedata\shaders\r3\$n"] = $built[$n] } }
     if (-not $built -and -not $keep.Count) {
@@ -853,6 +886,7 @@ else {
         # bus functions, its shaders include s3ds_exposure.h. On 3DSS 5.02 (what v0.7.6 told players to use)
         # the game crashes at start without these 3DSS 5.05 files + the no-bus shim.
         "Add-on - 3DSS 5.02 helpers"             = $null
+        "Add-on - Reload Animation Fix"          = $null
         # last = highest: it is built from the files the mods below it leave in use
         "Add-on - Trohm Blood and Shader Fixes"  = $null
     }
@@ -907,6 +941,7 @@ else {
         if (-not $use -and $k -eq "Add-on - Better Beef's NVGs users") { $use = Is-EnabledByFileText 'gamedata\shaders\r3\nightvision_gen_1.ps' 'NVGParams' }
         if (-not $use -and $k -eq "Add-on - Glossy Puddles Overhaul users") { $use = Is-EnabledByFile 'gamedata\scripts\monkey_gloss.script' }
         if ($k -eq "Add-on - Trohm Blood and Shader Fixes") { $trohmZip = $zip; continue }     # after 6b
+        if ($k -eq $reloadFixName) { $reloadFixZip = $zip; continue }
         if ($use) { if ($k -eq $glossyKey) { Install-GlossyAddon $k } else { Install-Mod $zip } }
         else {
             $why = if ($setup -eq 'A' -and ($k -like '*Atmospherics*' -or $k -like '*RC8.1+*')) { '(Screen Space Shaders 24 setup: its own shaders are used)' }
@@ -962,6 +997,7 @@ elseif ($modlist) {
     if ($extra.Count -eq 0) { Good "only '$($tdss.Name)'" }
 }
 # built last, when it is settled which mods stay ticked
+if ($reloadFixZip) { Install-ReloadFixAddon $reloadFixName $reloadFixZip }
 if ($trohmZip) { Install-TrohmAddon 'Add-on - Trohm Blood and Shader Fixes' $trohmZip }
 # v0.5.0-dev moved GAMMA's own 410 folder to GAMMA\3DSS_backup when it merged
 # 3DSS 5.02. Remember it, so the uninstaller can offer to swap it back.
@@ -989,8 +1025,10 @@ if ($foreignSl.Count) {
 $foreignDb0 = @()
 if ($modlist) {
     foreach ($n in @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } | Where-Object { -not (Is-PackMod $_) })) {
-        $db = "$modsDir\$n\db\mods\00_modded_exes_gamedata.db0"
-        if ((Test-Path -LiteralPath $db) -and -not $sr.Cat.Contains((Get-Sha $db))) { $foreignDb0 += $n; $dropNames[$n] = $false }
+        # any name: "...gamedata.old.db0" is loaded just the same
+        $dbs = @(Get-ChildItem -LiteralPath "$modsDir\$n\db\mods" -File -ErrorAction SilentlyContinue |
+                 Where-Object { $_.Name -like '*modded_exes_gamedata*' -and $_.Extension -match '^\.x?db' })
+        if ($dbs | Where-Object { -not $sr.Cat.Contains((Get-Sha $_.FullName)) }) { $foreignDb0 += $n; $dropNames[$n] = $false }
     }
     if ($foreignDb0.Count) {
         Head "Other modded exes gamedata (must not override this engine's)"
@@ -1245,6 +1283,7 @@ if ($modlist) {
 }
 if ($setup) { Say "  shaders     : setup $setup (SSS $sssFamily$(if ($atmosMod) { ", '$atmosMod'" }))" }
 if ($foreignSl.Count) { Say "  Streamline  : moves $($foreignSl.Count) loose sl.*.dll from Anomaly\bin to the backup (SSS24 guide leftovers)" }
+if ($strays.Count) { Say "  old archives: moves $($strays.Count) old cop$(if ($strays.Count -eq 1) { 'y' } else { 'ies' }) of the engine archive out of the game's db folder" }
 if ($foreignDb0.Count) { Say "  modded exes : unticks $(($foreignDb0 | ForEach-Object { "'$_'" }) -join ', ') (db0 for a different exe)" }
 if ($iniNew) { Say "  MO2 launch  : adds '$exeTitle'" }
 if ($ltxSet.Count) { Say "  user.ltx    : $(($ltxSet.Keys | ForEach-Object { "$_ $($ltxSet[$_])" }) -join ', ')" }
@@ -1298,6 +1337,10 @@ try {
         [IO.File]::WriteAllLines($stIni, $lines6, $utf8)
         Put 'Anomaly\bin\OptiScaler.ini' $stIni
         Good "DLSS 5 switched on in OptiScaler.ini"
+    }
+    if ($strays.Count) {
+        Head "Moving old copies of the engine archive out of the way"
+        foreach ($d in @(Move-StrayArchives $sr $strays)) { Good "$d -> $($sr.Dir)\recovery\$($sr.Run.Id)" }
     }
     if ($foreignSl.Count) {
         Head "Moving the SSS24 guide's Streamline DLLs to the backup"

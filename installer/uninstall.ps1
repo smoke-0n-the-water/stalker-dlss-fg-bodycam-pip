@@ -86,6 +86,8 @@ if ($sr.WasNew -or $sr.Record.state -eq 'new') {
         Say "  By hand instead: see ROLLBACK in 'READ ME FIRST.txt'."
         Pause-End 1
     }
+    $strays = Get-StrayArchives $sr
+    foreach ($d in $strays) { Warn "the game still loads this old copy of an engine archive. Move it out of the db folder (renaming is not enough while it ends in .db0): $d" }
     Good "Slop-Ray is not installed here - nothing to do"
     Pause-End 0
 }
@@ -111,6 +113,9 @@ foreach ($rel in $rels) {
     $plan[$c].Add($rel)
 }
 function N ($c) { if ($plan[$c]) { $plan[$c].Count } else { 0 } }
+
+# renamed copies of the engine archive: the game would load them over your own one
+$strays = Get-StrayArchives $sr
 
 # settings the installer set that are still as it set them
 $exe = $sr.Record.exe
@@ -139,7 +144,7 @@ if ($legacy -and -not $legacy.swapped) {
 }
 
 if ($sr.Record.state -eq 'uninstalled' -and (N 'A restored') + (N 'C removed') + (N 'D recovered') -eq 0 -and
-    $keysToRevert.Count -eq 0 -and $mlToRevert -eq 0 -and -not ($exe -and $exe.written) -and -not $swap) {
+    $keysToRevert.Count -eq 0 -and $mlToRevert -eq 0 -and -not ($exe -and $exe.written) -and -not $swap -and -not $strays.Count) {
     Good "already uninstalled - nothing left to do"
     $kept = (N 'B kept') + (N 'E kept') + (N 'U kept')
     if ($kept) { Warn "$kept file(s) still need you - see the last report in $($sr.Dir)\logs" }
@@ -155,6 +160,7 @@ Say "  already back to normal  : $(N 'done')"
 Say "  MO2 mod list lines      : $mlToRevert to put back (only ones you haven't changed)"
 Say "  user.ltx settings       : $($keysToRevert.Count) to put back (only ones you haven't changed)"
 if ($exe -and $exe.written) { Say "  MO2 launch entry        : remove '$($exe.title)'" }
+if ($strays.Count) { Say "  old engine archives     : $($strays.Count) to move to the recovery folder (the game would still load them)" }
 if ($swap) { Say "  3DSS                    : put GAMMA's own 410 folder back from GAMMA\3DSS_backup" }
 elseif ($legacy -and -not $legacy.swapped) { Say "  3DSS                    : GAMMA\3DSS_backup left alone (current 410 is not the v0.5.0-dev merge)" }
 Say "  your backups            : kept in $($sr.Dir)\backup"
@@ -180,6 +186,10 @@ try {
     foreach ($rel in $result['E kept'])  { $attention.Add("KEPT (original backup missing or damaged; reinstall GAMMA's copy, e.g. GAMMA launcher update): $rel") }
     foreach ($rel in $result['U kept'])  { $attention.Add("KEPT (an older pack never saved your original; GAMMA launcher update restores GAMMA's own files): $rel") }
     foreach ($rel in $result['D recovered']) { $attention.Add("MOVED to .slopray\recovery\$($sr.Run.Id)\$rel (a file we added that you changed)") }
+
+    foreach ($d in @(Move-StrayArchives $sr $strays)) {
+        $attention.Add("MOVED to .slopray\recovery\$($sr.Run.Id)\$d (an old copy of the engine archive that the game still loaded)")
+    }
 
     # folders the installer created, if they are empty now (never anything inside)
     $left = @()

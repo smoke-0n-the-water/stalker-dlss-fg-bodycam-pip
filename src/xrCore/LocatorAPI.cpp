@@ -681,7 +681,22 @@ void CLocatorAPI::ProcessOne(LPCSTR path, const _finddata_t& entry)
 	else
 	{
 		if (strext(N) && (0 == strncmp(strext(N), ".db", 3) || 0 == strncmp(strext(N), ".xdb", 4)))
+		{
+			// A renamed copy ("00_modded_exes_gamedata.old.db0") sorts after the engine's own archive and would win:
+			// old shaders and scripts under a new exe. Skipped only while the real one is in the same folder.
+			static const char engine_archive[] = "00_modded_exes_gamedata.db0";
+			if (strstr(N + xr_strlen(path), "modded_exes_gamedata") && 0 != _stricmp(entry.name, engine_archive))
+			{
+				string_path real;
+				strconcat(sizeof(real), real, path, engine_archive);
+				if (0 == _access(real, 0))
+				{
+					Msg("! old copy of the engine archive ignored, move it out of the db folder: %s", N);
+					return;
+				}
+			}
 			ProcessArchive(N);
+		}
 		else
 			Register(N, 0xffffffff, 0, 0, entry.size, entry.size, (u32)entry.time_write);
 	}

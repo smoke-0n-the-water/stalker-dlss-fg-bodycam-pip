@@ -1879,6 +1879,88 @@ $scenarios['S82_near_blur_once'] = {
     }
 }
 
+# --- v0.8.0: renamed copies of the engine archive that the game still loads (player reports 2026-12-22) ----------
+$dbDir = 'Anomaly\db\mods'
+$scenarios['S83_stray_archives'] = {
+    $s = New-Scenario 'S83_stray_archives'
+    $r = $s.Root; $d = "$r\$dbDir"
+    W "$d\00_modded_exes_gamedata.old.db0" 'SR db0 of some hand install'
+    W "$d\00_modded_exes_gamedata - Copy.db0" 'another copy'
+    W "$d\zz_mine.db0" 'SR db0 v0.5.2'                      # renamed, but its content is one of our archives
+    W "$d\000_shader_placeholder.db0" 'placeholder'
+    W "$d\00_modded_exes_gamedata.db0.bak" 'not loaded by the game'
+    W "$d\my_own_mod.db0" 'a mod of the player'
+    W "$r\GAMMA\overwrite\db\mods\00_modded_exes_gamedata.db0" 'copy in overwrite'
+    W "$r\GAMMA\mods\Old exes renamed\db\mods\00_modded_exes_gamedata.old.db0" 'old exes db'
+    Add-ModLine $s '+Old exes renamed'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $names = @(Get-ChildItem -LiteralPath $d -File | ForEach-Object Name | Sort-Object) -join '|'
+    Check ($names -eq '00_modded_exes_gamedata.db0|00_modded_exes_gamedata.db0.bak|000_shader_placeholder.db0|my_own_mod.db0' -or
+           $names -eq '000_shader_placeholder.db0|00_modded_exes_gamedata.db0|00_modded_exes_gamedata.db0.bak|my_own_mod.db0') "only the old copies left the folder ($names)"
+    Check ((T "$d\00_modded_exes_gamedata.db0") -eq 'SR db0 v0.5.2') "the new archive is in place"
+    Check (-not (Test-Path -LiteralPath "$r\GAMMA\overwrite\db\mods\00_modded_exes_gamedata.db0")) "copy in MO2's overwrite moved too"
+    $rec = @(Get-ChildItem -LiteralPath "$r\.slopray\recovery" -Recurse -File | ForEach-Object Name)
+    Check (@($rec | Where-Object { $_ -like '*.db0' }).Count -eq 4) "all four are in the recovery folder, none deleted"
+    Check ((ML $s) -contains '-Old exes renamed') "a mod with a renamed archive is unticked"
+    Check ((T "$r\.slopray\backup\$dbDir\00_modded_exes_gamedata.db0") -eq 'GAMMA original db0') "the player's own archive is the backup"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T "$d\00_modded_exes_gamedata.db0") -eq 'GAMMA original db0') "uninstall puts the player's archive back"
+    Check (-not (Test-Path -LiteralPath "$d\00_modded_exes_gamedata.old.db0")) "uninstall does not bring the old copy back"
+}
+$scenarios['S84_stray_archive_uninstall'] = {
+    $s = New-Scenario 'S84_stray_archive_uninstall'
+    $r = $s.Root; $d = "$r\$dbDir"
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    W "$d\00_modded_exes_gamedata.old.db0" 'made by hand after the install'
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check (-not (Test-Path -LiteralPath "$d\00_modded_exes_gamedata.old.db0")) "uninstaller moves the old copy"
+    Check ($script:lastOut -match 'old copy of the engine archive that the game still loaded') "and says where it went"
+    # a copy that turns up after the uninstall: a second run still handles it
+    W "$d\00_modded_exes_gamedata (1).db0" 'again'
+    $c = Uninstall $s
+    Check ($c -eq 0 -and -not (Test-Path -LiteralPath "$d\00_modded_exes_gamedata (1).db0")) "a second uninstall run moves a later copy (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T "$d\00_modded_exes_gamedata.db0") -eq 'GAMMA original db0') "the player's archive stays"
+}
+$scenarios['S85_old_db0_is_the_original'] = {
+    # installed an older pack by hand: ours in place, their own renamed to .old.db0
+    $s = New-Scenario 'S85_old_db0_is_the_original'
+    $r = $s.Root; $d = "$r\$dbDir"
+    W "$d\00_modded_exes_gamedata.old.db0" (T "$d\00_modded_exes_gamedata.db0")
+    W "$d\00_modded_exes_gamedata.db0" 'SR db0 v0.5.2'
+    W "$($s.Pack)\STEP 1 - Engine\db\mods\00_modded_exes_gamedata.db0" 'SR db0 v0.8.0'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T "$d\00_modded_exes_gamedata.db0") -eq 'SR db0 v0.8.0') "new archive in place"
+    Check (@(Get-ChildItem -LiteralPath $d -Filter '*.db0').Count -eq 1) "no second archive"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T "$d\00_modded_exes_gamedata.db0") -eq 'GAMMA original db0') "uninstall restores the original from .old.db0"
+}
+$scenarios['S86_reload_fix'] = {
+    $s = New-Scenario 'S86_reload_fix'
+    $z = 'Add-on - Reload Animation Fix'; $g = 'gamedata\scripts'
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$z.zip" @{ "$g\lower_weapon_sprint.script" = 'fixed lws'; "$g\oleh_fluid_weapon_draw_reload.script" = 'fixed oleh'; "$g\ver_dynamic_reload_speeds.script" = 'fixed drs' }
+    # the test pack's "original" of Oleh's script is this text
+    $f = "$($s.Pack)\install.ps1"; $orig = "oleh original`r`n"
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $hash = -join ($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes("oleh original`n")) | ForEach-Object { $_.ToString('x2') })
+    W $f ((T $f) -replace "('scripts\\oleh_fluid_weapon_draw_reload\.script' = )'[0-9a-f]{64}'", "`$1'$hash'")
+    W "$($s.Root)\GAMMA\mods\Oleh\$g\oleh_fluid_weapon_draw_reload.script" $orig
+    W "$($s.Root)\GAMMA\mods\DRS\$g\ver_dynamic_reload_speeds.script" 'some other version'
+    Add-ModLine $s '+Oleh'; Add-ModLine $s '+DRS'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $a = "$($s.Root)\GAMMA\mods\$z\$g"
+    Check ((T "$a\oleh_fluid_weapon_draw_reload.script") -eq 'fixed oleh') "script whose original is in use: fixed"
+    Check (-not (Test-Path -LiteralPath "$a\ver_dynamic_reload_speeds.script")) "another version: left alone"
+    Check (-not (Test-Path -LiteralPath "$a\lower_weapon_sprint.script")) "a mod the player does not have: not added"
+    Check ([Array]::IndexOf((ML $s), "+$z") -ge 0 -and [Array]::IndexOf((ML $s), "+$z") -lt [Array]::IndexOf((ML $s), '+Oleh')) "ticked, above the mod it fixes"
+}
+
 # --- run ---------------------------------------------------------------------
 Write-Host "Slop-Ray installer tests in $base"
 foreach ($k in $scenarios.Keys) {
