@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<string_table>
+    <string id="ui_mm_video_basic_gun_smoke"><text>Gun smoke (reduces FPS during gunfights)</text></string>
+    <string id="ui_mm_video_basic_gun_smoke_desc"><text>Realistic smoke from the muzzle and ejection port when you fire (Bodycam mod). On: more smoke, but lower FPS during gunfights. Off: better FPS. Applies at once, no restart.</text></string>
+</string_table>

@@ -96,7 +96,7 @@ int ps_r__svp_thermal_sim = 1; // svp digital-sensor sim on thermal displays: se
 float ps_r__svp_twilight = 1.0f;
 float ps_r__svp_parallax = 0.0f; // svp reticle parallax, 0 = pinned center (default), 1 = the real eye deflection response
 int ps_r__svp_near_blur_enable = 1; // svp near-field barrel defocus master toggle (0 = off, 1 = on)
-float ps_r__svp_near_blur = 0.26f; // svp near-field defocus strength on the scope image (svpscope 2, 0 = off)
+float ps_r__svp_near_blur = 0.02f; // svp near-field defocus strength on the scope image (svpscope 2, 0 = off)
 float ps_r__svp_near_blur_translucency = 1.0f; // svp physical aperture see-through translucency for near foreground (0 = opaque blur, 1 = full aperture translucency)
 float ps_r__svp_near_blur_range = 1.68f; // svp near-field defocus reach multiplier around the muzzle (0.5..3.0)
 int ps_r__svp_laser_blur_enable = 1; // exclusive PiP edge-to-center optical blur for weapon laser beams (0 = off, 1 = on)

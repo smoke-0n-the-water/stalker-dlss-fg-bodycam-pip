@@ -1510,7 +1510,7 @@ $scenarios['S59_glossy_12_no_flat_shader'] = {
 $pipWant = [ordered]@{
     'r__svpscope' = '2'; 'r__svp_supersample' = '1.2'; 'r__svp_scope_res' = 'performance'; 'r__svp_sharpen' = '0.5'
     'r__svp_bloom' = '0'; 'r__svp_cull_ssa' = '0.'; 'r__svp_lens_shooter' = '0'; 'r__svp_lod' = '0.'
-    'r__svp_near_blur' = '0.26'; 'r__svp_roll_stabilize' = '1'; 'r__svp_skip_motionblur' = '1'; 'r__svp_skip_ssr' = '0'
+    'r__svp_near_blur' = '0.02'; 'r__svp_roll_stabilize' = '1'; 'r__svp_skip_motionblur' = '1'; 'r__svp_skip_ssr' = '0'
     'r__svp_skip_volumetric' = '1'; 'r__svp_twilight' = '0.'; 'r__svp_lens_after_upscale' = '0'; 'r__svp_wpn_dof' = '0'
 }
 $scenarios['S60_pip_defaults_once'] = {
@@ -1859,12 +1859,12 @@ $scenarios['S81_gpu_blood_unknown_layout'] = {
     Check ($script:lastOut -match 'keeps the old blood') "and the installer says so"
 }
 $scenarios['S82_near_blur_once'] = {
-    foreach ($case in @(@('0.', '0.26', 'the 0 an older pack wrote becomes 0.26'), @('1.', '1.', 'a value the player set stays'))) {
+    foreach ($case in @(@('0.', '0.02', 'the 0 an older pack wrote becomes 0.02'), @('1.', '0.02', 'the old engine default 1 becomes 0.02'), @('0.5', '0.5', 'a value the player set stays'))) {
         $s = New-Scenario "S82_near_blur_$($case[0])x"
         $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
         # what a v0.7.9 install left behind
         $f = "$($s.Pack)\install.ps1"; $now = T $f
-        W $f ($now -replace "('r__svp_near_blur'\s*=\s*)'0\.26'", "`$1'0.'")
+        W $f ($now -replace "('r__svp_near_blur'\s*=\s*)'0\.02'", "`$1'0.'")
         $c = Install $s
         Check ($c -eq 0) "old install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
         Check ((T $ltx) -match '(?m)^r__svp_near_blur 0\.\s*$') "old pack wrote 0"
@@ -1875,7 +1875,7 @@ $scenarios['S82_near_blur_once'] = {
         Check ((T $ltx) -match "(?m)^r__svp_near_blur $([regex]::Escape($case[1]))\s*`$") $case[2]
         W $ltx ((T $ltx) -replace '(?m)^r__svp_near_blur \S+', 'r__svp_near_blur 0')
         $c = Install $s
-        if ($case[0] -eq '0.') { Check ((T $ltx) -match '(?m)^r__svp_near_blur 0\s*$') "switched off again by the player after that: stays off" }
+        if ($case[0] -ne '0.5') { Check ((T $ltx) -match '(?m)^r__svp_near_blur 0\s*$') "switched off again by the player after that: stays off" }
     }
 }
 

@@ -2,6 +2,12 @@
 -- and from its world model in any other camera.
 local active = {}
 local ejecting
+-- Settings > Video > Basic > Gun smoke (row added by modxml_gun_smoke_option.script).
+local enabled = true
+
+local function read_option()
+    enabled = axr_main.config:r_value("options", "video/basic/gun_smoke", 1) ~= false
+end
 
 local function puff(name, position, direction, hud)
     local fx = particles_object("bodycam\\" .. name)
@@ -12,6 +18,7 @@ end
 
 local function fired(_, gun)
     ejecting = nil
+    if not enabled then return end
     if not gun or gun:weapon_in_grenade_mode() then return end
     local weapon = gun:cast_Weapon()
     if not weapon then return end
@@ -82,6 +89,8 @@ local function reset()
 end
 
 function on_game_start()
+    read_option()
+    RegisterScriptCallback("on_option_change", read_option)
     RegisterScriptCallback("actor_on_weapon_fired", fired)
     RegisterScriptCallback("actor_on_update", update)
     RegisterScriptCallback("actor_on_net_destroy", reset)

@@ -1,0 +1,32 @@
+-- Settings > Video > Basic: on/off switch for the muzzle smoke in bodycam_gun_smoke.script.
+-- Added to the menu in memory, GAMMA's ui_options.script is not replaced.
+local installed = false
+
+local function add_row()
+    for _, top in ipairs(ui_options.options) do
+        if top.id == "video" and top.gr then
+            for _, group in ipairs(top.gr) do
+                if group.id == "basic" and group.gr then
+                    local at = #group.gr + 1
+                    for i, row in ipairs(group.gr) do
+                        if row.id == "gun_smoke" then return end
+                        if row.id == "screen_mode" then at = i + 1 end
+                    end
+                    table.insert(group.gr, at, { id = "gun_smoke", type = "check", val = 1, def = true })
+                    return
+                end
+            end
+        end
+    end
+end
+
+function on_xml_read()
+    if installed then return end
+    installed = true
+    local original = ui_options.init_opt_coder
+    ui_options.init_opt_coder = function(...)
+        add_row()
+        return original(...)
+    end
+    ui_options.init_opt_base()
+end

@@ -1195,7 +1195,7 @@ $want = [ordered]@{
     'r__svp_cull_ssa'         = '0.'
     'r__svp_lens_shooter'     = '0'
     'r__svp_lod'              = '0.'
-    'r__svp_near_blur'        = '0.26'         # soft blur of the gun near the eye while aiming a PiP scope (v0.8.0, Trohm)
+    'r__svp_near_blur'        = '0.02'         # soft blur of the gun near the eye while aiming a PiP scope (v0.8.0, Trohm)
     'r__svp_roll_stabilize'   = '1'
     'r__svp_skip_motionblur'  = '1'
     'r__svp_skip_ssr'         = '0'
@@ -1222,9 +1222,10 @@ if (Test-Path -LiteralPath $ltx) {
             continue
         }
         if ($e -and $null -ne $e.written) {
-            # v0.8.0: packs up to v0.7.9 wrote near blur 0. Raised once, only where it is still that 0.
+            # v0.8.0: packs up to v0.7.9 wrote near blur 0. Replaced once, where it is still that 0 or the old
+            # engine default 1, which the new blur turns into a smear over half the scope. Other values stay.
             if ($k -eq 'r__svp_near_blur' -and "$($e.written)" -match '^r__svp_near_blur\s+0(\.0*)?$' -and
-                ($ltxNow | Where-Object { $_ -match '^r__svp_near_blur\s+0(\.0*)?\s*$' })) { $ltxSet[$k] = $want[$k] }
+                ($ltxNow | Where-Object { $_ -match '^r__svp_near_blur\s+[01](\.0*)?\s*$' })) { $ltxSet[$k] = $want[$k] }
             continue
         }
         $ltxSet[$k] = $want[$k]

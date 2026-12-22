@@ -101,7 +101,7 @@ local groups = {
         { name = "Barrel Defocus", description = "Physical thin-lens near-field optical defocus for front weapon hardware (barrel, front sight, handguard, PEQ) seen through the scope, matching how a human eye focused at range perceives close foreground silhouettes.",
           settings = {
             { "r__svp_near_blur_enable", "Enable Barrel Defocus", "bool" },
-            { "r__svp_near_blur", "Defocus Strength", "slider", 0.05, requires = "r__svp_near_blur_enable" },
+            { "r__svp_near_blur", "Defocus Strength", "slider", 0.01, requires = "r__svp_near_blur_enable" },
             { "r__svp_near_blur_translucency", "Optical Translucency", "slider", 0.01, requires = "r__svp_near_blur_enable" },
             { "r__svp_near_blur_range", "Near-Field Reach", "slider", 0.05, requires = "r__svp_near_blur_enable" },
           },
@@ -159,7 +159,7 @@ local descriptions = {
     r__svp_light_cull = "Cull mirrored scope lights to the objective cone.",
     r__svp_roll_stabilize = "Keep the scope image level instead of following weapon cant.",
     r__svp_near_blur_enable = "Master toggle for physical thin-lens near-field optical defocus on front weapon parts (barrel, front sight, PEQ, handguard) inside PiP scopes. Works with Scope Effects both on and off.",
-    r__svp_near_blur = "Aperture blur strength for foreground weapon geometry close to the objective lens (0 = sharp, default 0.26, up to 5 = extreme defocus).",
+    r__svp_near_blur = "Aperture blur strength for foreground weapon geometry close to the objective lens (0 = sharp, default 0.02, up to 5 = extreme defocus).",
     r__svp_near_blur_translucency = "How strongly background world light bleeds around out-of-focus foreground silhouettes through the objective aperture (0 = opaque blurred silhouette, 1 = full see-through human-eye aperture translucency).",
     r__svp_near_blur_range = "Near-field defocus distance multiplier around the muzzle (0.5 = tight to the weapon/PEQ only, default 1.68, up to 3.0 = extends defocus to close cover in front of the muzzle).",
     r__svp_laser_blur_enable = "Applies exclusive edge-to-center optical blur to the weapon laser beam inside PiP scopes without affecting the barrel, world, reticle, or hipfire view.",
