@@ -1,0 +1,46 @@
+/**
+ * Slop-Ray Ground Blood Wallmark Fix - Blood Decal Pixel Shader
+ *
+ * Fixes two independent visual bugs under Atmospherics 2.69 + SSS24:
+ * 1) Screen-door checkerboard dithering on ground blood pools (Painter of the Zone /
+ *    Long Range Blood Decals) caused by opaque clip(res.a - dither) with ssfx_blood_decals.y < 1.0
+ *    and static spatial dithering when native DLSS is active.
+ * 2) Pale gray / greenish DXT5 background bleed baked into legacy multiplicative blood
+ *    textures (vanilla / Better Blood Decals / occasional fringe blocks) that still carry
+ *    non-zero alpha.
+ */
+
+#include "common.h"
+
+uniform float4 ssfx_blood_decals;
+
+float4 main ( p_TL I ) : SV_Target
+{
+	float4 res = s_base.Sample( smp_base, I.Tex0 );
+
+	// Suppress bright neutral-gray or greenish DXT5 background bleed (e.g. (124,130,124)
+	// or (140,166,157)) present in legacy multiplicative blood textures with non-zero alpha.
+	float gbMax       = max( res.g, res.b );
+	float redExcess   = res.r - gbMax;
+	float brightGB    = smoothstep( 0.28f, 0.42f, gbMax );
+	float notReddish  = 1.0f - smoothstep( 0.01f, 0.09f, redExcess );
+	float grayGreenBg = brightGB * notReddish;
+
+	// Strip subtle greenish chroma bias on dark/edge blood pixels (real blood has R >= G)
+	res.g = min( res.g, res.r * 0.92f + 0.01f );
+	res.b = min( res.b, res.r * 0.95f + 0.01f );
+
+	// Color intensity
+	res.rgb *= ssfx_blood_decals.x;
+
+	// Smooth alpha shaping (original SSS24 curve without screen-door dithering)
+	res.a = saturate( res.a * 1.7f - 0.7f ) * ssfx_blood_decals.y;
+	res.a *= ( 1.0f - grayGreenBg );
+
+	// Lifespan fade-out
+	res.a *= ( 1.0f - I.Color.a );
+
+	clip( res.a - ( 1.0f / 255.0f ) );
+
+	return float4( saturate( res.rgb ), saturate( res.a ) );
+}

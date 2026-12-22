@@ -1207,6 +1207,25 @@ void CKinematics::AddGpuWound(const Fmatrix* parent_xform, const Fvector3& start
 	}
 }
 
+// The wounds are drawn by the body's own deferred pixel shader. A shader mod that replaces deffer_base_*
+// without gpu_blood_wounds.h has no gpu_wound_meta constant, and the wounds would be invisible.
+bool CKinematics::SupportsGpuWounds() const
+{
+	static shared_str meta("gpu_wound_meta");
+	for (IRenderVisual* visual : children)
+	{
+		const dxRender_Visual* child = (const dxRender_Visual*)visual;
+		if (!child || !child->shader)
+			continue;
+		const ref_selement& hq = child->shader->E[SE_R2_NORMAL_HQ];
+		if (!hq || hq->passes.empty() || !hq->passes[0] || !hq->passes[0]->constants)
+			continue;
+		if (hq->passes[0]->constants->get(meta))
+			return true;
+	}
+	return false;
+}
+
 void CKinematics::ClearGpuWounds()
 {
 	xrCriticalSectionGuard guard(wallmarks_cs);

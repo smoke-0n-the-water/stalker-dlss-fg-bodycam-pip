@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<string_table>
+    <string id="ui_mcm_menu_gpu_bullet_wounds">
+        <text>xTrohm Blood Decals</text>
+    </string>
+    <string id="ui_mcm_gpu_bullet_wounds_title">
+        <text>xTrohm Blood Decals (2K PBR GPU Bullet Wounds)</text>
+    </string>
+    <string id="ui_mcm_gpu_bullet_wounds_desc_header">
+        <text>xTrohm Blood Decals provides a 2K PBR wound atlas powered by the Slop-Ray New Blood Decal Engine (GPU Bind-Pose Wound Buffer). Instead of CPU-skinned wallmark geometry and WaitSceneRendered() stalls, wounds are projected and shaded directly on the GPU in the deferred G-Buffer pass — delivering permanent bullet holes, torn cloth rims, 3D parallax cavities, glossy coagulating blood, dynamic gravity drips, and metallic armor craters with zero CPU skinning and zero stuttering.\n\nRequires "New Blood Decal Engine: On" in Settings -> Video -> New Blood Decal Engine.</text>
+    </string>
+
+    <string id="ui_mcm_gpu_bullet_wounds_style">
+        <text>Wound Visual Style</text>
+    </string>
+    <string id="ui_mcm_gpu_bullet_wounds_style_desc">
+        <text>Selects the ballistic wound visual preset.\n\n- Realistic / Tactical (Recommended): Crisp entry punctures, realistic torn cloth edges, natural crimson blood splatter, and controlled gravity drips.\n- Visceral / Heavy Gore: Larger jagged lacerations (+38% wound scale), heavier directional blood spray, deeper raw tissue contrast, wider cloth blood soaking, and heavier dual blood drips.</text>
+    </string>
+    <string id="ui_mcm_lst_gpu_bullet_wounds_style_tactical">
+        <text>Realistic / Tactical (Recommended)</text>
+    </string>
+    <string id="ui_mcm_lst_gpu_bullet_wounds_style_visceral">
+        <text>Visceral / Heavy Gore</text>
+    </string>
+    <string id="ui_mcm_gpu_bullet_wounds_desc_style">
+        <text>Realistic / Tactical: Clean, grounded bullet holes and natural crimson blood splatter.\nVisceral / Heavy Gore: Larger open lacerations, heavier arterial spray, stronger cloth soaking, and thicker blood drips. (Applies immediately to new shots and live shading.)</text>
+    </string>
+
+    <string id="ui_mcm_gpu_bullet_wounds_wound_size">
+        <text>Overall Wound Size Scale (Hole + Blood)</text>
+    </string>
+    <string id="ui_mcm_gpu_bullet_wounds_wound_size_desc">
+        <text>Scales the entire projected wound (both the bullet hole and surrounding blood splatter) for newly created impacts. Wide custom range from 0.20 (tight tactical wounds) up to 4.00 (massive dramatic splashes and oversized wounds). Default: 0.20. (r__gpu_blood_size_scale)</text>
+    </string>
+
+    <string id="ui_mcm_gpu_bullet_wounds_hole_size">
+        <text>Bullet Hole Core Size (Independent, Live)</text>
+    </string>
+    <string id="ui_mcm_gpu_bullet_wounds_hole_size_desc">
+        <text>Independently shrinks or enlarges ONLY the dark bullet puncture cavity, torn cloth/metal rim, and 3D parallax hole depth WITHOUT changing the surrounding blood splatter size. Updates LIVE in real time even on existing corpses! Range: 0.25 (tiny pinpoint puncture) to 3.50 (huge gaping ballistic crater). Default: 0.50. (r__gpu_blood_hole_size)</text>
+    </string>
+
+    <string id="ui_mcm_gpu_bullet_wounds_redness">
+        <text>Blood Red Intensity (Dark / Vivid)</text>
+    </string>
+    <string id="ui_mcm_gpu_bullet_wounds_redness_desc">
+        <text>Controls how dark or vivid red the blood appears on wounds and blood drips in real time. Lower values (0.35 - 0.80) produce deep dark dried venous burgundy; mid values (1.00) produce realistic crimson; higher values (1.20 - 2.50) produce brighter, intense arterial scarlet without washing out to pink. Does not affect armor/metal craters. Default: 0.55. (r__gpu_blood_redness)</text>
+    </string>
+
+    <string id="ui_mcm_gpu_bullet_wounds_drip">
+        <text>Dynamic Blood Drips</text>
+    </string>
+    <string id="ui_mcm_gpu_bullet_wounds_drip_desc">
+        <text>Controls length and visibility of dynamic gravity blood streams that slowly trickle downward from fresh bullet wounds over the first ~20 seconds before drying permanently. Set to 0.0 to disable drips. Default: 2.0.</text>
+    </string>
+
+    <string id="ui_mcm_gpu_bullet_wounds_depth">
+        <text>3D Parallax Bullet Hole Depth</text>
+    </string>
+    <string id="ui_mcm_gpu_bullet_wounds_depth_desc">
+        <text>Controls the 3D Parallax Occlusion cavity depth and normal-map relief strength inside bullet holes and armor craters when viewed at an angle. Set to 0.0 for flat projection. Default: 2.0.</text>
+    </string>
+
+    <string id="ui_mcm_gpu_bullet_wounds_soak">
+        <text>Cloth Blood Soak &amp; Spread</text>
+    </string>
+    <string id="ui_mcm_gpu_bullet_wounds_soak_desc">
+        <text>Controls how strongly blood darkens and soaks into fabric and skin around bullet wounds, especially under rapid fire or close-range shotgun hits. Set to 0.0 to disable soaking. Default: 2.0.</text>
+    </string>
+</string_table>

@@ -49,8 +49,8 @@ float ps_r__svp_lens_saturation = .64f; // coating saturation scale
 float ps_r__svp_lens_blur = .1f; // extra reflection blur, -1 sharper .. 1 fully rough
 float ps_r__svp_lens_dirt = 1.f; // glass dirt scale
 float ps_r__svp_lens_head = .09f; // radius in metres of the player figure's head in the lens reflection, 0 off
-int ps_r__svp_lens_shooter = 1; // the player's own body in the lens reflection, 0 off
-int ps_r__svp_lens_shooter_hip = 1; // also while not aiming
+int ps_r__svp_lens_shooter = 0; // the player's own body in the lens reflection, 0 off
+int ps_r__svp_lens_shooter_hip = 0; // also while not aiming
 float ps_r__svp_lens_shooter_ads = 0.f; // how far the player's silhouette dims the scope image, 0 physical
 // metres the player's reflected body is moved from the eye: x right, y up, z forward
 float ps_r__svp_lens_shooter_x = -.042f;
@@ -160,13 +160,13 @@ int ps_r__svp_skip_motionblur = 0; // svp skip motion blur on the scope pass, ma
 // svp skip hud-layer distortion on the scope pass, the muzzle heat billboard sits on the entrance pupil and warps the image (1 = skip)
 int ps_r__svp_skip_hud_distort = 1;
 // note the distort guard always keeps the lens footprint unwarped in the main view, this only covers the scope pass
-int ps_r__svp_wpn_dof = 1; // DOF while a PiP scope is aimed: 0 = none at all, 1 = SSS weapon DOF on the main view with the lens held out
+int ps_r__svp_wpn_dof = 0; // DOF while a PiP scope is aimed: 0 = none at all (default since v0.7.9; it blurred the scope), 1 = SSS weapon DOF on the main view with the lens held out
 int ps_r__svp_emissive = 1; // svp replay self-illum geometry into the scope image so lamps glow through the scope (0 = main-only emissive)
 int ps_r__svp_skip_ssr = 0; // svp scope reflections, 0 reflective water + sky reflection + SSR (default, parity with the main view), 1 flat water + SSR, 2 flat water + no SSR
 int ps_r__svp_skip_volumetric = 1; // svp skip volumetric lights on the scope pass, subtle at magnification (0 = keep)
 int ps_r__svp_skip_grass = 0; // svp skip grass/details on the scope pass, near grass is mostly off a zoomed cone (0 = keep)
 int ps_r__svp_grass_cull = 1; // svp draw only the grass slot spans the scope view keeps (0 = draw every main-view span)
-int ps_r__svp_sss_sun = 1; // svp compute the scope SSS pass and keep the sun contact shadow term on the scope (0 = off)
+int ps_r__svp_sss_sun = 0; // svp compute the scope SSS pass and keep the sun contact shadow term on the scope, expensive (0 = off)
 // svp cone-cull the mirrored light blends, skip a light whose sphere never meets the scope cone (1 = on, 0 = mirror everything)
 int ps_r__svp_light_cull = 1;
 

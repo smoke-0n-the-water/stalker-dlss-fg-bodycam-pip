@@ -224,6 +224,12 @@ float apply_gpu_blood_wounds(float4 bind_data, inout float3 albedo, inout float 
 	return apply_gpu_blood_wounds_ex(bind_data, albedo, gloss, normal_ts, true);
 }
 
+// Same call as the xTrohm Blood Decals header (its parallax holes need eye_pos), so one patched body shader fits both.
+float apply_gpu_blood_wounds_view(float4 bind_data, float3 eye_pos, inout float3 albedo, inout float gloss, inout float3 normal_ts)
+{
+	return apply_gpu_blood_wounds_ex(bind_data, albedo, gloss, normal_ts, true);
+}
+
 float apply_gpu_blood_wounds_flat(float4 bind_data, inout float3 albedo, inout float gloss)
 {
 	float3 dummy_n = float3(0.0f, 0.0f, 1.0f);

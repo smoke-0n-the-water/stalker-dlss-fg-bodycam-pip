@@ -1,0 +1,1373 @@
+-- A thermal image is every image type from 2, on or off by the palette shown (z_3dss_thermal_palettes: a thermal
+-- sight's own list, which the mark switch steps; GOAT's palettes, in 3DSSG since Dec 8 with this behaviour).
+local CONFIG_SECTION = "3dss_thermal_battery"
+local STATE_KEY = "3dss_thermal_battery"
+local STATE_VERSION = 2
+local SLOT_MAIN = "main"
+local SLOT_CANTED = "canted"
+-- A powered magnifier or clip-on on the gun (OWC's rail magnifiers; user, Oct 11: a front
+-- thermal clip-on), its charge its own: magnifier_powered_section below.
+local SLOT_MAGNIFIER = "magnifier"
+local SLOTS = { SLOT_MAIN, SLOT_CANTED, SLOT_MAGNIFIER }
+local IMAGE_THERMAL = 2 -- and up (z_3dss_thermal_palettes)
+local CANTED_ATTACHMENT_SLOTS = {
+	"scripted_canted_irons_main",
+	"scripted_canted_irons_front",
+}
+local BATTERY_EXCLUDED_WEAPONS = {
+	wpn_gauss = true,
+	wpn_gauss_quest = true,
+}
+
+local DEFAULT_BATTERY = "batteries_dead"
+local DEFAULT_DRAIN_PER_SECOND = 0.0005
+local DEFAULT_DRAIN_TICK = 0.25
+local DEFAULT_CRITICAL_CHARGE = 0.01
+local MINIMUM_CHARGE = 0.0001
+local LOW_CHARGE_TEXTURE_BLINK_SECONDS = 0.5
+local TEXTURE_EVENT_NAMESPACE = "3dss_thermal_battery_texture"
+local MAGNIFIER_MAPPINGS_CONFIG = [[items\settings\magnifier_switch_mappings.ltx]]
+
+local battery_section = DEFAULT_BATTERY
+local drain_per_second = DEFAULT_DRAIN_PER_SECOND
+local drain_tick = DEFAULT_DRAIN_TICK
+local critical_charge = DEFAULT_CRITICAL_CHARGE
+local use_difficulty_multiplier = true
+
+local pending_spawn
+local drop_owner
+local original_alife_create_item
+local original_alife_clone_weapon
+local original_build_desc_header
+local original_add_progress_bar
+local original_add_condition_text
+local item_weapon_hooks_installed = false
+local battery_functor_installed = false
+local last_drain_time
+local last_shader_percent = {}
+local last_texture_tier = {}
+local magnifier_sight_identity = {}
+
+
+
+local function object_section(obj)
+	if not obj then return nil end
+	if type(obj.section) == "function" then
+		local ok, section = pcall(obj.section, obj)
+		if ok then return section end
+	end
+	if type(obj.section_name) == "function" then
+		local ok, section = pcall(obj.section_name, obj)
+		if ok then return section end
+	end
+	return nil
+end
+
+local function rebuild_magnifier_sight_identities()
+	magnifier_sight_identity = {}
+	local ini = ini_file_ex(MAGNIFIER_MAPPINGS_CONFIG)
+	for _, mapping_section in ipairs({ "magnifier_mappings", "unique_mappings" }) do
+		local mappings = ini and ini:collect_section(mapping_section) or {}
+		for off_section, on_section in pairs(mappings) do
+			off_section = tostring(off_section or "")
+			on_section = tostring(on_section or "")
+			if off_section ~= "" and on_section ~= "" then
+				magnifier_sight_identity[off_section] = on_section
+				magnifier_sight_identity[on_section] = on_section
+			end
+		end
+	end
+end
+
+local function sight_section_of_weapon(weapon_sec)
+	if not weapon_sec or weapon_sec == "" then return nil end
+	local parent = ini_sys:r_string_ex(weapon_sec, "parent_section") or weapon_sec
+	if #parent < #weapon_sec then
+		return weapon_sec:sub(#parent + 2)
+	end
+	return weapon_sec
+end
+
+local function canonical_powered_section(section)
+	if not section then return nil end
+	return magnifier_sight_identity[section] or section
+end
+
+local function same_powered_sight(first, second)
+	if first == second then return true end
+	local first_sight = sight_section_of_weapon(first)
+	local second_sight = sight_section_of_weapon(second)
+	if first_sight and first_sight == second_sight then return true end
+	local first_identity = magnifier_sight_identity[first] or (first_sight and magnifier_sight_identity[first_sight])
+	local second_identity = magnifier_sight_identity[second] or (second_sight and magnifier_sight_identity[second_sight])
+	return first_identity ~= nil and first_identity == second_identity
+end
+
+-- The MCM switch (3D scopes > Scope Settings, under "Always hide lens glass"; user, Dec 1: "a setting ... that turns off
+-- thermal battery drain like the feature found in utlf", utlf_core.battery_enabled). Off: powered sights work without a
+-- battery and drain none, their percentages and battery actions are hidden (the UIs and a battery router read
+-- get_display_charge / powered_slots), and the battery textures are not switched (the sight keeps its own texture);
+-- the saved charge stays as it is.
+function battery_enabled()
+	return z_3d_scopes_mcm.get_config("thermal_battery_enabled") ~= false
+end
+
+local function is_battery_excluded_weapon(weapon)
+	local section = object_section(weapon)
+	return section ~= nil and BATTERY_EXCLUDED_WEAPONS[section] == true
+end
+
+local function copy_state(state)
+	local result = {}
+	if type(state) ~= "table" then return result end
+	for key, value in pairs(state) do
+		if type(value) == "table" then
+			result[key] = {}
+			for child_key, child_value in pairs(value) do
+				result[key][child_key] = child_value
+			end
+		else
+			result[key] = value
+		end
+	end
+	return result
+end
+
+local function read_state(obj)
+	local id = z_3dss_shared.object_id(obj)
+	if not id then return {} end
+	local state = se_load_var(id, nil, STATE_KEY)
+	return type(state) == "table" and state.version == STATE_VERSION and state or {}
+end
+
+local function write_state(obj, state)
+	local id = z_3dss_shared.object_id(obj)
+	if not id then return end
+	if type(state) == "table" then
+		state.version = STATE_VERSION
+		se_save_var(id, nil, STATE_KEY, state)
+	else
+		se_save_var(id, nil, STATE_KEY, nil)
+	end
+end
+
+local power_profiles = z_3dss_shared.ini_cache()
+local function power_profile(section)
+	if not section then return nil end
+	local profiles = power_profiles()
+	local p = profiles[section]
+	if not p then
+		p = {exists = ini_sys:section_exist(section)}
+		profiles[section] = p
+	end
+	return p
+end
+
+local function image_type_for_section(section)
+	local p = power_profile(section)
+	if not (p and p.exists) then return 0 end
+	if p.image_type == nil then
+		local value = z_3dss_s3ds_config.allowed(section, "s3ds_image_type", ini_sys)
+			and ini_sys:r_float_ex(section, "s3ds_image_type")
+		p.image_type = math.floor(tonumber(value) or 0)
+	end
+	return p.image_type
+end
+
+local function is_thermal_image(image_type)
+	return (tonumber(image_type) or 0) >= IMAGE_THERMAL
+end
+
+local function is_thermal_section(section)
+	return is_thermal_image(image_type_for_section(section))
+end
+
+local function has_fusion_outline(section)
+	if not section then return section end
+	local p = power_profile(section)
+	if not p.exists then return p.exists end
+	if not p.fusion_known then
+		p.fusion = z_3dss_s3ds_config.allowed(section, "s3ds_fusion_outline", ini_sys)
+			and ini_sys:r_bool_ex(section, "s3ds_fusion_outline", false)
+		p.fusion_known = true
+	end
+	return p.fusion
+end
+
+local function is_powered_section(section)
+	return is_thermal_section(section) or has_fusion_outline(section)
+end
+
+local function configured_critical(section)
+	if section and ini_sys:section_exist(section) then
+		local override = ini_sys:r_float_ex(section, "power_critical")
+		if override ~= nil then return z_3dss_shared.clamp(override, MINIMUM_CHARGE, 1) end
+	end
+	return critical_charge
+end
+
+local function sync_loose_condition(item, section, charge)
+	if not item then return end
+	charge = z_3dss_shared.clamp(tonumber(charge) or 0, 0, 1)
+
+	local id = z_3dss_shared.object_id(item)
+	local object = item
+	if type(object.condition) ~= "function" or type(object.set_condition) ~= "function" then
+		object = id and level.object_by_id(id) or nil
+	end
+
+	if object and type(object.condition) == "function" and type(object.set_condition) == "function" then
+		local ok, current = pcall(object.condition, object)
+		if ok and math.abs((tonumber(current) or 0) - charge) > 0.000001 then
+			pcall(object.set_condition, object, charge)
+		end
+		return
+	end
+
+	if id and alife_object(id) and alife_process_item then
+		alife_process_item(section or object_section(item), id, { cond = charge })
+	end
+end
+
+local function loose_charge(item)
+	local state = read_state(item)
+	local entry = state.loose
+	if type(entry) == "table" and entry.section == object_section(item) then
+		local charge = z_3dss_shared.clamp(tonumber(entry.charge) or 0, 0, 1)
+		sync_loose_condition(item, entry.section, charge)
+		return charge
+	end
+	sync_loose_condition(item, object_section(item), 0)
+	return 0
+end
+
+local function set_loose_charge(item, section, charge)
+	if not item then return end
+	section = section or object_section(item)
+	charge = z_3dss_shared.clamp(tonumber(charge) or 0, 0, 1)
+	local state = read_state(item)
+	state.loose = {
+		section = section,
+		charge = charge,
+	}
+	write_state(item, state)
+	sync_loose_condition(item, section, charge)
+end
+
+local function get_slot_entry(weapon, slot)
+	local state = read_state(weapon)
+	local entry = state[slot]
+	return type(entry) == "table" and entry or nil
+end
+
+local function set_slot_entry(weapon, slot, section, charge)
+	if not (weapon and slot) then return end
+	local state = read_state(weapon)
+	if section then
+		local stored_section = (slot == SLOT_MAIN) and canonical_powered_section(section) or section
+		state[slot] = {
+			section = stored_section,
+			charge = z_3dss_shared.clamp(tonumber(charge) or 0, 0, 1),
+		}
+	else
+		state[slot] = nil
+	end
+	write_state(weapon, state)
+end
+
+local function restore_state(weapon, state)
+	write_state(weapon, copy_state(state))
+end
+
+local function get_or_create_slot_entry(weapon, slot, section)
+	local canonical = (slot == SLOT_MAIN) and canonical_powered_section(section) or section
+	local entry = get_slot_entry(weapon, slot)
+	if entry and (entry.section == section or entry.section == canonical
+		or (slot == SLOT_MAIN and same_powered_sight(entry.section, canonical)))
+	then
+		entry.charge = z_3dss_shared.clamp(tonumber(entry.charge) or 0, 0, 1)
+		if slot == SLOT_MAIN and canonical and entry.section ~= canonical then
+			set_slot_entry(weapon, slot, canonical, entry.charge)
+			entry = get_slot_entry(weapon, slot)
+		end
+		return entry
+	end
+	set_slot_entry(weapon, slot, canonical, 0)
+	return get_slot_entry(weapon, slot)
+end
+
+-- Hook for side modules with a magnifier / clip-on on the gun (OWC's rail magnifiers):
+-- its item section (powered or not), and, while it makes the image, the section
+-- get_sight_section reports for it. nil: none.
+function magnifier_powered_section(weapon)
+	return nil
+end
+
+local function resolve_active_powered_sight(weapon, zoom_type, info)
+	if not (weapon and z_3d_scopes and z_3d_scopes.parse_parameters) then return nil end
+	if is_battery_excluded_weapon(weapon) then return nil end
+	info = info or z_3d_scopes.parse_parameters(weapon, zoom_type)
+	local image_type = math.floor(tonumber(info and info.s3ds_image_type) or 0)
+	local thermal = is_thermal_image(image_type)
+	local fusion_outline = info and info.s3ds_fusion_outline == true
+	local fusion_color = math.floor(tonumber(info and info.s3ds_fusion_color) or 1)
+	local standalone_fusion = fusion_color == 3 or fusion_color == 4
+	if not (thermal or fusion_outline) then return nil end
+
+	local sight_section
+	local canted = false
+	if z_3d_scopes.get_sight_section then
+		sight_section, canted = z_3d_scopes.get_sight_section(weapon, zoom_type)
+	end
+	sight_section = sight_section or weapon:section()
+
+	local slot = canted and SLOT_CANTED or SLOT_MAIN
+	-- The magnifier making the image: its charge, not the main sight's.
+	if not canted then
+		local magnifier, imaging = magnifier_powered_section(weapon)
+		if magnifier and imaging and imaging == sight_section then slot, sight_section = SLOT_MAGNIFIER, magnifier end
+	end
+
+	return {
+		slot = slot,
+		section = sight_section,
+		image_type = image_type,
+		-- A thermal image drains unless its palette is off (z_3dss_thermal_palettes: the mark's, or a GOAT clip-on's own).
+		-- A fusion sight's marks are its reticle's (user, Oct 13): it drains while aimed whatever the mark.
+		effect_active = (thermal and z_3dss_thermal_palettes.is_on(info))
+			or (fusion_outline and (image_type == 1 or standalone_fusion)),
+		info = info,
+	}
+end
+
+function get_shader_charge(weapon, zoom_type, info)
+	local powered = resolve_active_powered_sight(weapon, zoom_type, info)
+	if not powered then return -1 end
+	if not battery_enabled() then return 1 end -- (no battery needed: its image at full power)
+	local entry = get_or_create_slot_entry(weapon, powered.slot, powered.section)
+	local charge = entry and z_3dss_shared.clamp(tonumber(entry.charge) or 0, 0, 1) or 0
+	return charge > configured_critical(powered.section) and charge or 0
+end
+
+-- Resolve a flip-to-side thermal clip-on (e.g. uh1_voodoo / atacr_voodoo) even while flipped OFF.
+-- Always returns the canonical sight section (matching z_3d_scopes.get_sight_section) so stored
+-- battery state never mismatches when toggling thermal ON/OFF.
+local function resolve_inactive_magnifier_powered(weapon)
+	if not weapon or is_battery_excluded_weapon(weapon) then return nil end
+
+	local function check_pair(sight_sec, full_wpn_sec)
+		if sight_sec and sight_sec ~= "" then
+			local canonical = magnifier_sight_identity[sight_sec] or sight_sec
+			if is_powered_section(canonical) or is_powered_section(sight_sec) then
+				return canonical
+			end
+			if full_wpn_sec and is_powered_section(full_wpn_sec) then
+				return canonical
+			end
+		elseif full_wpn_sec and is_powered_section(full_wpn_sec) then
+			return canonical_powered_section(sight_section_of_weapon(full_wpn_sec))
+		end
+		return nil
+	end
+
+	local raw_sec = object_section(weapon)
+	if z_3d_scopes and z_3d_scopes.get_sight_section then
+		local sight_section, canted = z_3d_scopes.get_sight_section(weapon, 0)
+		if not canted and sight_section then
+			local found = check_pair(sight_section, raw_sec)
+			if found then return found end
+		end
+	end
+
+	if raw_sec then
+		local raw_sight = sight_section_of_weapon(raw_sec)
+		local found = check_pair(raw_sight, raw_sec)
+		if found then return found end
+
+		if magnifier_switch and magnifier_switch.get_target_section then
+			local on_sec = magnifier_switch.get_target_section(weapon, 1)
+			if on_sec and on_sec ~= "" then
+				local on_sight = sight_section_of_weapon(on_sec)
+				found = check_pair(on_sight, on_sec)
+				if found then return found end
+			end
+		end
+	end
+
+	return nil
+end
+
+-- The powered sight installed in a weapon's slot ("main" / "canted" / "magnifier"), or nil.
+local function installed_powered_section(weapon, slot)
+	if is_battery_excluded_weapon(weapon) then return nil end
+	local section
+	if slot == SLOT_MAIN then
+		local powered = resolve_active_powered_sight(weapon, 0)
+		section = powered and powered.slot == SLOT_MAIN and powered.section or nil
+		if not section then
+			section = resolve_inactive_magnifier_powered(weapon)
+		end
+	elseif slot == SLOT_CANTED then
+		section = scripted_canted_irons and scripted_canted_irons.get_installed_section
+			and scripted_canted_irons.get_installed_section(weapon)
+		if section and not is_powered_section(section) then section = nil end
+	elseif slot == SLOT_MAGNIFIER then
+		section = magnifier_powered_section(weapon)
+		if section and not is_powered_section(section) then section = nil end
+	end
+	return section
+end
+
+local function slot_display_charge(slot, section, state)
+	local entry = state[slot]
+	if type(entry) == "table" and (entry.section == section
+		or (slot == SLOT_MAIN and same_powered_sight(entry.section, section)))
+	then
+		return z_3dss_shared.clamp(tonumber(entry.charge) or 0, 0, 1)
+	end
+	return 0
+end
+
+-- Read-only charge for UIs. slot nil: a loose powered sight item.
+-- slot "main"/"canted": that powered sight installed on a weapon.
+-- Returns nil when there is no powered sight. Never creates or syncs state.
+function get_display_charge(obj, slot)
+	if not obj or not battery_enabled() then return nil end -- (the battery feature off: nothing to show)
+	if slot == nil then
+		local section = object_section(obj)
+		if not is_powered_section(section) then return nil end
+		local entry = read_state(obj).loose
+		if type(entry) == "table" and entry.section == section then
+			return z_3dss_shared.clamp(tonumber(entry.charge) or 0, 0, 1)
+		end
+		return 0
+	end
+	local section = installed_powered_section(obj, slot)
+	if not section then return nil end
+	return slot_display_charge(slot, section, read_state(obj))
+end
+local default_get_display_charge = get_display_charge
+
+local function configured_drain(section)
+	if section and ini_sys:section_exist(section) then
+		local override = ini_sys:r_float_ex(section, "thermal_battery_drain")
+		if override ~= nil then return math.max(0, override) end
+	end
+	return drain_per_second
+end
+
+
+-- Hook for side modules that render a powered sight as a separate object.
+-- Return a list of attachment objects for the requested battery slot.
+function battery_texture_targets(weapon, slot)
+	return nil
+end
+
+-- One profile per section and ini_sys (read every drain tick while zoomed); nil is kept
+-- as false. Callers only read it.
+local texture_profiles = z_3dss_shared.ini_cache()
+local function read_battery_texture_profile(section)
+	if not (section and ini_sys:section_exist(section)) then return nil end
+	local full = z_3dss_shared.normalize_texture(ini_sys:r_string_ex(section, "battery_texture"))
+	if full == "" then return nil end
+
+	local profile = {
+		full = full,
+		at_100 = z_3dss_shared.normalize_texture(ini_sys:r_string_ex(section, "battery_texture_100")),
+		at_75 = z_3dss_shared.normalize_texture(ini_sys:r_string_ex(section, "battery_texture_75")),
+		at_50 = z_3dss_shared.normalize_texture(ini_sys:r_string_ex(section, "battery_texture_50")),
+		at_25 = z_3dss_shared.normalize_texture(ini_sys:r_string_ex(section, "battery_texture_25")),
+		at_10 = z_3dss_shared.normalize_texture(ini_sys:r_string_ex(section, "battery_texture_10")),
+		empty = z_3dss_shared.normalize_texture(ini_sys:r_string_ex(section, "battery_texture_empty")),
+		off = z_3dss_shared.normalize_texture(ini_sys:r_string_ex(section, "battery_texture_off")),
+	}
+	profile.at_100 = profile.at_100 ~= "" and profile.at_100 or profile.full
+	profile.at_75 = profile.at_75 ~= "" and profile.at_75 or profile.full
+	profile.at_50 = profile.at_50 ~= "" and profile.at_50 or profile.at_75
+	profile.at_25 = profile.at_25 ~= "" and profile.at_25 or profile.at_50
+	profile.at_10 = profile.at_10 ~= "" and profile.at_10 or profile.at_25
+	profile.empty = profile.empty ~= "" and profile.empty or profile.at_10
+	-- Every texture of the profile, to find its materials on a sight.
+	profile.known = {
+		[profile.full] = true,
+		[profile.at_100] = true,
+		[profile.at_75] = true,
+		[profile.at_50] = true,
+		[profile.at_25] = true,
+		[profile.at_10] = true,
+		[profile.empty] = true,
+	}
+	if profile.off ~= "" then profile.known[profile.off] = true end
+	return profile
+end
+
+local function battery_texture_profile(section)
+	if not section then return nil end
+	local profiles = texture_profiles()
+	local profile = profiles[section]
+	if profile == nil then
+		profile = read_battery_texture_profile(section) or false
+		profiles[section] = profile
+	end
+	return profile or nil
+end
+
+function has_custom_off_texture(weapon, zoom_type, info)
+	if not battery_enabled() then return false end -- (no battery textures while the feature is off)
+	local powered = resolve_active_powered_sight(weapon, zoom_type, info)
+	if not powered then return false end
+	local profile = battery_texture_profile(powered.section)
+	return profile ~= nil and profile.off ~= ""
+end
+
+local function texture_for_charge(profile, section, charge)
+	charge = z_3dss_shared.clamp(tonumber(charge) or 0, 0, 1)
+	if charge <= configured_critical(section) then
+		return profile.off ~= "" and profile.off or profile.empty
+	end
+	if charge <= 0.10 then
+		local phase = math.floor(time_global() / (LOW_CHARGE_TEXTURE_BLINK_SECONDS * 1000)) % 2
+		return phase == 0 and profile.at_10 or profile.empty
+	end
+	if charge <= 0.25 then return profile.at_25 end
+	if charge <= 0.50 then return profile.at_50 end
+	if charge <= 0.75 then return profile.at_75 end
+	return profile.at_100
+end
+
+local function apply_texture_to_target(target, profile, replacement, hud_mode)
+	if not (target and target.get_shaders and target.set_shader) then return false end
+	local ok, materials
+	if hud_mode == nil then
+		ok, materials = pcall(target.get_shaders, target)
+	else
+		ok, materials = pcall(target.get_shaders, target, hud_mode)
+	end
+	if not ok or type(materials) ~= "table" then return false end
+
+	local known = profile.known
+	local found = false
+	for visual_id, material in pairs(materials) do
+		local current = material and z_3dss_shared.normalize_texture(material.texture)
+		if type(visual_id) == "number" and material and known[current] then
+			found = true
+			if current ~= replacement then
+				if hud_mode == nil then
+					pcall(target.set_shader, target, visual_id, material.shader, replacement)
+				else
+					pcall(target.set_shader, target, visual_id, material.shader, replacement, hud_mode)
+				end
+			end
+		end
+	end
+	return found
+end
+
+local function apply_battery_texture(weapon, slot, section, charge, force)
+	if not (weapon and slot and section and weapon.get_shaders and weapon.set_shader) then return end
+	if is_battery_excluded_weapon(weapon) then return end
+	local profile = battery_texture_profile(section)
+	local id = z_3dss_shared.object_id(weapon)
+	if not (profile and id) then return end
+
+	-- The battery feature off (MCM): no texture switching either (user, Dec 1: "Turning off the battery feature should also
+	-- turn off the texture switching feature that is used in conjunction with the battery"): the sight shows its own
+	-- texture (battery_texture, the one its model has), whatever tier was on it.
+	local replacement = battery_enabled() and texture_for_charge(profile, section, charge) or profile.full
+	local key = tostring(id) .. "|" .. tostring(slot)
+	local signature = tostring(section) .. "|" .. replacement
+	-- A new canted model (another model of the sight, a rebuilt child) starts
+	-- with its default texture: apply again when the model changes.
+	if slot == SLOT_CANTED then
+		local rear = scripted_canted_irons.irons_attachment(weapon, "rear")
+		local ok, model = pcall(function() return rear and rear:get_model() end)
+		signature = signature .. "|" .. tostring(ok and model or "")
+	end
+	if not force and last_texture_tier[key] == signature then return end
+
+	local found = false
+	for _, hud_mode in ipairs({ true, false }) do
+		found = apply_texture_to_target(weapon, profile, replacement, hud_mode) or found
+	end
+	if slot == SLOT_CANTED and weapon.get_attachment then
+		for _, attachment_slot in ipairs(CANTED_ATTACHMENT_SLOTS) do
+			-- Through scripted_canted_irons' hook, so OWC-drawn canted sights count.
+			local attachment = scripted_canted_irons.irons_attachment(weapon,
+				attachment_slot == "scripted_canted_irons_front" and "front" or "rear")
+			found = apply_texture_to_target(attachment, profile, replacement, nil) or found
+		end
+	end
+	for _, target in ipairs(battery_texture_targets(weapon, slot) or {}) do
+		found = apply_texture_to_target(target, profile, replacement, nil) or found
+	end
+	last_texture_tier[key] = found and signature or nil
+end
+
+local function refresh_shader_if_needed(weapon, slot, charge, force)
+	if not weapon then return end
+	local entry = get_slot_entry(weapon, slot)
+	local key = tostring(weapon:id()) .. "|" .. tostring(slot)
+	local percent = math.floor(z_3dss_shared.clamp(charge, 0, 1) * 100 + 0.5)
+	if not force and last_shader_percent[key] == percent then
+		if entry then apply_battery_texture(weapon, slot, entry.section, charge, false) end
+		return
+	end
+	last_shader_percent[key] = percent
+	local active = db.actor and db.actor:active_item()
+	if active and active:id() == weapon:id() and z_3d_scopes and z_3d_scopes.update_shader then
+		local c_weapon = weapon:cast_Weapon()
+		if c_weapon then
+			z_3d_scopes.update_shader(weapon, c_weapon:GetZoomType())
+		end
+	end
+	if entry then apply_battery_texture(weapon, slot, entry.section, charge, true) end
+end
+
+local function refresh_weapon_textures(weapon, force)
+	if not weapon then return end
+	for _, slot in ipairs(SLOTS) do
+		local entry = get_slot_entry(weapon, slot)
+		if entry then
+			apply_battery_texture(weapon, slot, entry.section, entry.charge, force)
+		end
+	end
+end
+
+local function schedule_texture_refresh(weapon)
+	local id = z_3dss_shared.object_id(weapon)
+	if not id then return end
+	local key = tostring(id)
+	RemoveTimeEvent(TEXTURE_EVENT_NAMESPACE, key)
+	CreateTimeEvent(TEXTURE_EVENT_NAMESPACE, key, 0, function()
+		local current = level.object_by_id(id)
+		if current then refresh_weapon_textures(current, true) end
+		return true
+	end)
+end
+
+local function drain_active_scope(elapsed)
+	if not battery_enabled() then return end
+	if not (db.actor and db.actor:alive()) then return end
+	local weapon = db.actor:active_item()
+	if not (weapon and IsWeapon(weapon)) then return end
+	local c_weapon = weapon:cast_Weapon()
+	if not (c_weapon and c_weapon:IsZoomed()) then return end
+
+	local zoom_type = c_weapon:GetZoomType()
+	local powered = resolve_active_powered_sight(weapon, zoom_type)
+	if not (powered and powered.effect_active) then return end
+
+	local entry = get_or_create_slot_entry(weapon, powered.slot, powered.section)
+	if not entry then return end
+	local charge = z_3dss_shared.clamp(tonumber(entry.charge) or 0, 0, 1)
+	local power_critical = configured_critical(powered.section)
+	if charge <= power_critical then return end
+
+	local factor = 1
+	if use_difficulty_multiplier and game_difficulties and game_difficulties.get_eco_factor then
+		factor = tonumber(game_difficulties.get_eco_factor("battery_consumption")) or 1
+	end
+	charge = z_3dss_shared.clamp(charge - configured_drain(powered.section) * elapsed * factor, power_critical, 1)
+	set_slot_entry(weapon, powered.slot, powered.section, charge)
+	refresh_shader_if_needed(weapon, powered.slot, charge, charge <= power_critical)
+end
+
+local function drain_tick_callback()
+	local now = time_global()
+	local elapsed = last_drain_time and ((now - last_drain_time) / 1000) or drain_tick
+	last_drain_time = now
+	elapsed = z_3dss_shared.clamp(elapsed, 0, math.max(1, drain_tick * 4))
+	drain_active_scope(elapsed)
+	-- Again in drain_tick: a time event that returns false runs every frame once due
+	-- unless its timer is reset (user, Oct 11: it ran the sight lookups every frame).
+	ResetTimeEvent("3dss_thermal_battery", "drain", drain_tick)
+	return false
+end
+
+local function start_drain_event()
+	RemoveTimeEvent("3dss_thermal_battery", "drain")
+	last_drain_time = time_global()
+	CreateTimeEvent("3dss_thermal_battery", "drain", drain_tick, drain_tick_callback)
+end
+
+local function apply_pending_charge(created, section)
+	if not (pending_spawn and created and section == pending_spawn.section) then return end
+	set_loose_charge(created, section, pending_spawn.charge)
+	pending_spawn.spawned = true
+end
+
+local function install_spawn_hook()
+	if original_alife_create_item or not _G.alife_create_item then return end
+	original_alife_create_item = _G.alife_create_item
+	_G.alife_create_item = function(section, parent, ...)
+		local created = original_alife_create_item(section, parent, ...)
+		apply_pending_charge(created, section)
+		return created
+	end
+end
+
+local function install_clone_hook()
+	if original_alife_clone_weapon or not _G.alife_clone_weapon then return end
+	original_alife_clone_weapon = _G.alife_clone_weapon
+	_G.alife_clone_weapon = function(se_obj, section, parent_id, ...)
+		local state = se_obj and copy_state(read_state(se_obj)) or {}
+		local new_weapon = original_alife_clone_weapon(se_obj, section, parent_id, ...)
+		if new_weapon and next(state) then
+			write_state(new_weapon, state)
+		end
+		return new_weapon
+	end
+end
+
+local function with_pending_spawn(section, charge, callback, ...)
+	local previous = pending_spawn
+	local current = {
+		section = section,
+		charge = z_3dss_shared.clamp(tonumber(charge) or 0, 0, 1),
+		spawned = false,
+	}
+	pending_spawn = current
+	local results = { callback(...) }
+	pending_spawn = previous
+	return current.spawned, unpack(results)
+end
+
+
+local function transfer_charge_to_new_scope(section, charge, previous_ids)
+	return z_3dss_shared.apply_to_new_inventory_item(section, previous_ids, function(item)
+		set_loose_charge(item, section, charge)
+	end)
+end
+
+local function schedule_scope_charge_transfer(section, charge, previous_ids, transfer_id)
+	CreateTimeEvent("3dss_thermal_battery", "scope_transfer_" .. tostring(transfer_id), 0, function()
+		transfer_charge_to_new_scope(section, charge, previous_ids)
+		return true
+	end)
+end
+
+-- Script-side native scope systems can bypass item_weapon.attach_scope and
+-- item_weapon.detach_scope. Keep the charge transaction owned here so those
+-- systems preserve exactly the same installed/loose state as the stock path.
+function with_scope_attach(item, weapon, callback, ...)
+	assert(type(callback) == "function", "[3DSS thermal battery] scope attach callback is missing")
+	if not (item and weapon) then return callback(...) end
+	local old_state = copy_state(read_state(weapon))
+	local old_entry = old_state[SLOT_MAIN]
+	local old_scope_ids = old_entry and z_3dss_shared.inventory_ids_for_section(old_entry.section) or nil
+	local section = item:section()
+	local charge = loose_charge(item)
+	local state = copy_state(old_state)
+	state[SLOT_MAIN] = is_powered_section(section) and {
+		section = section,
+		charge = charge,
+	} or nil
+	write_state(weapon, state)
+	local item_id = item:id()
+	local results
+	if old_entry and old_entry.section ~= section then
+		results = { with_pending_spawn(old_entry.section, old_entry.charge, callback, ...) }
+		table.remove(results, 1) -- internal spawned flag
+	else
+		results = { callback(...) }
+	end
+	if alife_object(item_id) then restore_state(weapon, old_state) end
+	if old_entry and old_scope_ids
+		and not transfer_charge_to_new_scope(old_entry.section, old_entry.charge, old_scope_ids)
+	then
+		schedule_scope_charge_transfer(old_entry.section, old_entry.charge, old_scope_ids, item_id)
+	end
+	schedule_texture_refresh(weapon)
+	return unpack(results)
+end
+
+function with_scope_detach(weapon, callback, ...)
+	assert(type(callback) == "function", "[3DSS thermal battery] scope detach callback is missing")
+	local entry = weapon and get_slot_entry(weapon, SLOT_MAIN)
+	if not entry then return callback(...) end
+	local old_state = copy_state(read_state(weapon))
+	local old_scope_ids = z_3dss_shared.inventory_ids_for_section(entry.section)
+	set_slot_entry(weapon, SLOT_MAIN, nil)
+	local results = { with_pending_spawn(entry.section, entry.charge, callback, ...) }
+	local spawned = table.remove(results, 1)
+	if not transfer_charge_to_new_scope(entry.section, entry.charge, old_scope_ids) then
+		schedule_scope_charge_transfer(entry.section, entry.charge, old_scope_ids, weapon:id())
+	end
+	if not spawned and level.object_by_id(weapon:id()) then restore_state(weapon, old_state) end
+	return unpack(results)
+end
+
+local function install_item_weapon_hooks()
+	if item_weapon_hooks_installed or not item_weapon then return end
+
+	local original_attach_scope = item_weapon.attach_scope
+	if original_attach_scope then
+		item_weapon.attach_scope = function(item, weapon)
+			return with_scope_attach(item, weapon, original_attach_scope, item, weapon)
+		end
+	end
+
+	local original_detach_scope = item_weapon.detach_scope
+	if original_detach_scope then
+		item_weapon.detach_scope = function(weapon)
+			return with_scope_detach(weapon, original_detach_scope, weapon)
+		end
+	end
+	item_weapon_hooks_installed = true
+end
+
+-- A section that takes a battery (thermal, or a fusion outline).
+function is_powered(section) return is_powered_section(section) end
+
+-- A powered magnifier on / off the gun (OWC's rail magnifiers call these): its item's
+-- charge goes with it, as a canted sight's.
+function on_magnifier_installed(item, weapon)
+	if not (item and weapon) then return end
+	local section = object_section(item)
+	if not is_powered_section(section) then return end
+	set_slot_entry(weapon, SLOT_MAGNIFIER, section, loose_charge(item))
+	schedule_texture_refresh(weapon)
+end
+
+function on_magnifier_removed(weapon, created, section)
+	if not (weapon and created and section) then return end
+	local entry = get_slot_entry(weapon, SLOT_MAGNIFIER)
+	if not (entry and entry.section == section) then return end
+	set_loose_charge(created, section, entry.charge)
+	set_slot_entry(weapon, SLOT_MAGNIFIER, nil)
+end
+
+function on_canted_installed(item, weapon)
+	if not (item and weapon) then return end
+	local section = object_section(item)
+	if not is_powered_section(section) then return end
+	set_slot_entry(weapon, SLOT_CANTED, section, loose_charge(item))
+	schedule_texture_refresh(weapon)
+end
+
+function on_canted_removed(weapon, created, section)
+	if not (weapon and created and section) then return end
+	local entry = get_slot_entry(weapon, SLOT_CANTED)
+	if not (entry and entry.section == section) then return end
+	set_loose_charge(created, section, entry.charge)
+	set_slot_entry(weapon, SLOT_CANTED, nil)
+end
+
+local function select_weapon_slot(weapon)
+	if is_battery_excluded_weapon(weapon) then return nil end
+	local c_weapon = weapon and weapon:cast_Weapon()
+	if c_weapon then
+		local powered = resolve_active_powered_sight(weapon, c_weapon:GetZoomType())
+		if powered then return powered.slot, powered.section end
+	end
+
+	local main = get_slot_entry(weapon, SLOT_MAIN)
+	local inactive_main = resolve_inactive_magnifier_powered(weapon)
+	if main and (is_powered_section(main.section) or (inactive_main and same_powered_sight(main.section, inactive_main))) then
+		return SLOT_MAIN, inactive_main or canonical_powered_section(main.section)
+	end
+	local canted = get_slot_entry(weapon, SLOT_CANTED)
+	if canted and is_powered_section(canted.section) then return SLOT_CANTED, canted.section end
+	local magnifier = get_slot_entry(weapon, SLOT_MAGNIFIER)
+	if magnifier and is_powered_section(magnifier.section) then return SLOT_MAGNIFIER, magnifier.section end
+
+	local normal = resolve_active_powered_sight(weapon, 0)
+	if normal then return normal.slot, normal.section end
+
+	if inactive_main then return SLOT_MAIN, inactive_main end
+
+	local canted_sec = installed_powered_section(weapon, SLOT_CANTED)
+	if canted_sec then return SLOT_CANTED, canted_sec end
+
+	local mag_sec = installed_powered_section(weapon, SLOT_MAGNIFIER)
+	if mag_sec then return SLOT_MAGNIFIER, mag_sec end
+
+	return nil
+end
+
+local function selected_charge(obj)
+	if not obj or not battery_enabled() then return nil end
+	local c_weapon = type(obj.cast_Weapon) == "function" and obj:cast_Weapon()
+	if c_weapon then return nil end
+
+	local section = object_section(obj)
+	if not is_powered_section(section) then return nil end
+	return loose_charge(obj), nil, section
+end
+
+local function scope_display_name(section)
+	if not section then return "" end
+	local name_key = ini_sys:r_string_ex(section, "inv_name_short")
+		or ini_sys:r_string_ex(section, "inv_name")
+	if not name_key or name_key == "" then return section end
+	local name = game.translate_string(name_key)
+	return name and name ~= "" and name or section
+end
+
+local function weapon_power_entries(weapon)
+	local entries = {}
+	if not battery_enabled() or is_battery_excluded_weapon(weapon) then return entries end
+	local main_powered = resolve_active_powered_sight(weapon, 0)
+	local main_section = (main_powered and main_powered.slot == SLOT_MAIN) and main_powered.section
+		or resolve_inactive_magnifier_powered(weapon)
+	if main_section then
+		local entry = get_or_create_slot_entry(weapon, SLOT_MAIN, main_section)
+		entries[#entries + 1] = {
+			section = main_section,
+			charge = entry and z_3dss_shared.clamp(tonumber(entry.charge) or 0, 0, 1) or 0,
+		}
+	end
+
+	local canted_section = scripted_canted_irons
+		and scripted_canted_irons.get_installed_section
+		and scripted_canted_irons.get_installed_section(weapon)
+	if canted_section and is_powered_section(canted_section) then
+		local entry = get_or_create_slot_entry(weapon, SLOT_CANTED, canted_section)
+		entries[#entries + 1] = {
+			section = canted_section,
+			charge = entry and z_3dss_shared.clamp(tonumber(entry.charge) or 0, 0, 1) or 0,
+		}
+	end
+
+	local magnifier_section = installed_powered_section(weapon, SLOT_MAGNIFIER)
+	if magnifier_section then
+		local entry = get_or_create_slot_entry(weapon, SLOT_MAGNIFIER, magnifier_section)
+		entries[#entries + 1] = {
+			section = magnifier_section,
+			charge = entry and z_3dss_shared.clamp(tonumber(entry.charge) or 0, 0, 1) or 0,
+		}
+	end
+	return entries
+end
+
+local function installed_battery_slot(weapon)
+	if is_battery_excluded_weapon(weapon) then return nil end
+	local checked = {}
+	local c_weapon = type(weapon.cast_Weapon) == "function" and weapon:cast_Weapon()
+	if c_weapon then
+		local powered = resolve_active_powered_sight(weapon, c_weapon:GetZoomType())
+		if powered then
+			checked[powered.slot] = true
+			local entry = get_or_create_slot_entry(weapon, powered.slot, powered.section)
+			local charge = entry and z_3dss_shared.clamp(tonumber(entry.charge) or 0, 0, 1) or 0
+			if charge >= MINIMUM_CHARGE then return powered.slot, powered.section, charge end
+		end
+	end
+
+	local inactive_main = resolve_inactive_magnifier_powered(weapon)
+	for _, slot in ipairs(SLOTS) do
+		if not checked[slot] then
+			local entry = get_slot_entry(weapon, slot)
+			local charge = entry and z_3dss_shared.clamp(tonumber(entry.charge) or 0, 0, 1) or 0
+			local powered_entry = entry and (is_powered_section(entry.section)
+				or (slot == SLOT_MAIN and inactive_main and same_powered_sight(entry.section, inactive_main)))
+			if powered_entry and charge >= MINIMUM_CHARGE then
+				return slot, (slot == SLOT_MAIN and inactive_main) or entry.section, charge
+			end
+		end
+	end
+	return nil
+end
+
+local function removable_charge(obj)
+	if not obj or not battery_enabled() then return nil end
+	local c_weapon = type(obj.cast_Weapon) == "function" and obj:cast_Weapon()
+	if c_weapon then
+		local slot, section, charge = installed_battery_slot(obj)
+		return charge, slot, section
+	end
+
+	local section = object_section(obj)
+	if not is_powered_section(section) then return nil end
+	local charge = loose_charge(obj)
+	if charge < MINIMUM_CHARGE then return nil end
+	return charge, nil, section
+end
+
+local function battery_remove_name(obj)
+	local charge, slot = removable_charge(obj)
+	if charge then
+		local base = game.translate_string("st_item_unpack_battery")
+		if slot and utlf_core and utlf_core.profile_for_section and utlf_core.profile_for_section(obj:section()) then
+			return base .. " (Thermal Scope)"
+		end
+		return base
+	end
+	return nil
+end
+
+local function remove_battery(obj)
+	if not (obj and db.actor) then return end
+	local charge, slot, section = removable_charge(obj)
+	if not charge then return end
+
+	alife_create_item(battery_section, db.actor, { cond = charge })
+	if slot then
+		set_slot_entry(obj, slot, section, 0)
+		refresh_shader_if_needed(obj, slot, 0, true)
+	else
+		set_loose_charge(obj, section, 0)
+	end
+
+	if actor_effects then actor_effects.play_item_fx(battery_section) end
+	utils_obj.play_sound("interface\\inv_batt")
+end
+
+local function install_battery_functor()
+	if battery_functor_installed or not custom_functor_autoinject then return end
+	custom_functor_autoinject.add_functor(
+		"3dss_remove_thermal_battery",
+		battery_remove_name,
+		battery_remove_name,
+		nil,
+		remove_battery,
+		true
+	)
+	battery_functor_installed = true
+end
+
+local function install_power_display()
+	if original_build_desc_header or not (ui_item and ui_item.build_desc_header) then return end
+	original_build_desc_header = ui_item.build_desc_header
+	local power_color = utils_xml.get_color("pda_blue")
+	local text_color = utils_xml.get_color("ui_gray_1")
+
+	ui_item.build_desc_header = function(obj, sec, str)
+		local result = original_build_desc_header(obj, sec, str)
+		local c_weapon = obj and type(obj.cast_Weapon) == "function" and obj:cast_Weapon()
+		if c_weapon then
+			local entries = weapon_power_entries(obj)
+			if #entries == 0 then return result end
+			local lines = {}
+			for _, entry in ipairs(entries) do
+				local percent = math.ceil(entry.charge * 100)
+				lines[#lines + 1] = power_color .. " " .. string.char(149) .. " "
+					.. text_color .. scope_display_name(entry.section) .. " "
+					.. game.translate_string("st_ui_power") .. ": "
+					.. power_color .. tostring(percent) .. "%"
+			end
+			return table.concat(lines, "\\n") .. "\\n \\n" .. text_color .. result
+		end
+
+		local charge = selected_charge(obj)
+		if charge == nil then return result end
+		local percent = math.ceil(z_3dss_shared.clamp(charge, 0, 1) * 100)
+		local power_line = power_color .. " " .. string.char(149) .. " "
+			.. text_color .. game.translate_string("st_ui_power")
+			.. ": " .. power_color .. tostring(percent) .. "%" .. "\\n \\n" .. text_color
+		return power_line .. result
+	end
+end
+
+local function install_power_icon_bar()
+	if original_add_progress_bar
+		or not (utils_ui and utils_ui.UICellItem and utils_ui.UICellItem.Add_ProgressBar)
+	then
+		return
+	end
+
+	original_add_progress_bar = utils_ui.UICellItem.Add_ProgressBar
+	utils_ui.UICellItem.Add_ProgressBar = function(self, xml, obj, sec, clsid)
+		local result = original_add_progress_bar(self, xml, obj, sec, clsid)
+		local charge = selected_charge(obj)
+		if charge == nil then return result end
+		local icon_settings = z_item_icon_info and z_item_icon_info.settings
+		local text_settings = icon_settings and icon_settings.cond_text
+		if text_settings and text_settings.hide_bar and self.path ~= "equipment:cont_equ" then
+			if self.bar then self.bar:Show(false) end
+			return result
+		end
+
+		if not self.bar then
+			xml = xml or self:GetXML()
+			self.bar = xml:InitProgressBar(self.path .. ":" .. self.cx .. ":bar", self.cell)
+		end
+
+		if not self.manual then
+			local bar_height = self.bar:GetHeight()
+			self.bar:SetWndPos(vector2():set(0, self.H - bar_height))
+		end
+
+		self.bar:SetProgressPos(z_3dss_shared.clamp(charge, 0, 1))
+		self.bar:SetColor(GetARGB(255, 86, 196, 209))
+		self.bar:ShowBackground(true)
+		self.bar:Show(true)
+		return result
+	end
+end
+
+local function install_item_ui_power_text()
+	if original_add_condition_text
+		or not (z_item_icon_info and z_item_icon_info.Add_Condition_Text
+			and z_item_icon_info.set_text_rect and z_item_icon_info.utjan_xml)
+	then
+		return
+	end
+
+	original_add_condition_text = z_item_icon_info.Add_Condition_Text
+	z_item_icon_info.Add_Condition_Text = function(self, xml, obj, sec, clsid)
+		local charge = selected_charge(obj)
+		if charge == nil then
+			return original_add_condition_text(self, xml, obj, sec, clsid)
+		end
+
+		if self.cond_text then self.cond_text:Show(false) end
+		if self.cond_text_bg then self.cond_text_bg:Show(false) end
+
+		local icon_settings = z_item_icon_info.settings
+		local text_settings = icon_settings and icon_settings.cond_text
+		if not (text_settings and text_settings.enable) then return end
+
+		local is_equipped = self.path == "equipment:cont_equ"
+		if is_equipped and not text_settings.enable_equipped then return end
+
+		local show_bg = not text_settings.hide_bg
+		if show_bg and not is_equipped then
+			self.cond_text_bg = self.cond_text_bg
+				or z_item_icon_info.utjan_xml:InitStatic("background", self.cell)
+		end
+
+		self.cond_text = self.cond_text
+			or z_item_icon_info.utjan_xml:InitTextWnd("counter_text", self.cell)
+		self.cond_text:SetTextColor(GetARGB(255, 86, 196, 209))
+
+		local percent = math.ceil(z_3dss_shared.clamp(charge, 0, 1) * 100)
+		local padding_w = is_equipped and 0 or text_settings.padding + 1
+		local padding_h = is_equipped and 0 or text_settings.padding
+		z_item_icon_info.set_text_rect(self.cond_text, padding_w, padding_h, tostring(percent) .. "%")
+
+		local bar_h = self.bar and self.bar:IsShown() and self.bar:GetHeight() or 0
+		local text_w = self.cond_text:GetWidth()
+		local text_h = self.cond_text:GetHeight()
+		local text_pos = vector2():set(self.cell:GetWidth() - text_w, self.cell:GetHeight() - bar_h - text_h)
+		self.cond_text:SetWndPos(text_pos)
+
+		if show_bg and not is_equipped then
+			self.cond_text_bg:SetWndRect(Frect():set(0, 0, text_w, text_h))
+			self.cond_text_bg:SetWndPos(text_pos)
+			self.cond_text_bg:Show(true)
+		elseif self.cond_text_bg then
+			self.cond_text_bg:Show(false)
+		end
+
+		self.cond_text:Show(true)
+	end
+end
+
+local function replace_battery(battery, target)
+	if not (battery and target and db.actor) then return end
+	if not alife_object(battery:id()) then return end
+	local new_charge = z_3dss_shared.clamp(battery:condition(), 0, 1)
+	local old_charge
+	local target_slot
+	local target_section
+
+	if IsWeapon(target) then
+		target_slot, target_section = select_weapon_slot(target)
+		if not target_slot then return end
+		local entry = get_or_create_slot_entry(target, target_slot, target_section)
+		old_charge = entry and entry.charge or 0
+	else
+		target_section = target:section()
+		if not is_powered_section(target_section) then return end
+		old_charge = loose_charge(target)
+	end
+
+	old_charge = z_3dss_shared.clamp(tonumber(old_charge) or 0, 0, 1)
+	if new_charge <= old_charge + 0.0001 then
+		actor_menu.set_msg(1, game.translate_string("ui_st_battery_more_power"))
+		return
+	end
+
+	if not alife_object(battery:id()) then return end
+	-- Any charge left comes back (user, Oct 9: a charge is never lost), not only above critical.
+	if old_charge > MINIMUM_CHARGE then
+		alife_create_item(battery_section, db.actor, { cond = old_charge })
+	end
+	alife_release(battery)
+
+	if target_slot then
+		set_slot_entry(target, target_slot, target_section, new_charge)
+		refresh_shader_if_needed(target, target_slot, new_charge, true)
+	else
+		set_loose_charge(target, target_section, new_charge)
+	end
+
+	if actor_effects then actor_effects.play_item_fx(battery_section) end
+	utils_obj.play_sound("interface\\inv_batt")
+end
+
+-- Helper for external battery routers (e.g. UTLF arbitration) to query whether this weapon's
+-- thermal sight can accept a battery drop with higher charge than currently installed.
+function needs_battery_for_drop(weapon, dropped_section, inserted_charge)
+	if not (weapon and battery_enabled() and dropped_section == battery_section) then
+		return false, 1
+	end
+	if not IsWeapon(weapon) then return false, 1 end
+	local slot, section = select_weapon_slot(weapon)
+	if not (slot and section) then return false, 1 end
+	local state = read_state(weapon)
+	local current_charge = slot_display_charge(slot, section, state)
+	local new_charge = z_3dss_shared.clamp(tonumber(inserted_charge) or 0, 0, 1)
+	return new_charge > current_charge + 0.0001, current_charge
+end
+
+-- A loose powered sight's condition is its charge (sync_loose_condition): its price doesn't
+-- follow it (user, Oct 24). A gun's condition is its own (an integrated thermal included).
+local function on_get_item_cost(kind, obj, profile, cost, ret)
+	if kind ~= "condition_based" or not obj or IsWeapon(obj) then return end
+	if is_powered_section(object_section(obj)) then
+		z_3dss_shared.cost_without_condition(kind, obj, profile, cost, ret)
+	end
+end
+
+function on_item_drag_dropped(first, second, slot_from, slot_to)
+	if not (first and second) then return end
+	-- A battery router (OWC's owc_battery) handles this drop itself.
+	if drop_owner and drop_owner(first, second, slot_from, slot_to) then return end
+	if not battery_enabled() then return end
+	if slot_from ~= EDDListType.iActorBag then return end
+	if not (slot_to == EDDListType.iActorBag or slot_to == EDDListType.iActorSlot) then return end
+
+	if first:section() == battery_section then
+		replace_battery(first, second)
+	elseif second:section() == battery_section then
+		replace_battery(second, first)
+	end
+end
+
+-- Power API for a battery router and its UI (OWC owc_battery; user, Oct 9) ----
+-- set_drop_owner(fn): fn(first, second, slot_from, slot_to) returns true for a
+-- drop it handles itself; this script's own battery drop then does nothing.
+function set_drop_owner(fn)
+	assert(fn == nil or type(fn) == "function", "[3DSS thermal battery] set_drop_owner needs a function or nil")
+	drop_owner = fn
+end
+-- The battery item every powered sight takes.
+function battery_item() return battery_section end
+-- A weapon's installed powered sights: {{slot = "main" | "canted" | "magnifier", section =, charge =}}. Read-only.
+function powered_slots(weapon)
+	local out = {}
+	if not weapon or not battery_enabled() then return out end
+	local state
+	local direct = get_display_charge == default_get_display_charge
+	for _, slot in ipairs(SLOTS) do
+		local section = installed_powered_section(weapon, slot)
+		if section then
+			local charge
+			if direct then
+				-- The installed section is already resolved; share only this query's state.
+				state = state or read_state(weapon)
+				charge = slot_display_charge(slot, section, state)
+			else
+				charge = get_display_charge(weapon, slot)
+			end
+			out[#out + 1] = { slot = slot, section = section, charge = charge or 0 }
+		end
+	end
+	return out
+end
+-- Set the charge of the powered sight in a weapon's slot (its shader and textures follow).
+function set_installed_charge(weapon, slot, charge)
+	local section = installed_powered_section(weapon, slot)
+	assert(section, "[3DSS thermal battery] set_installed_charge: no powered sight in slot " .. tostring(slot))
+	charge = z_3dss_shared.clamp(tonumber(charge) or 0, 0, 1)
+	set_slot_entry(weapon, slot, section, charge)
+	refresh_shader_if_needed(weapon, slot, charge, true)
+	return true
+end
+-- Set the charge of a loose powered sight item.
+function set_item_charge(item, charge)
+	local section = object_section(item)
+	assert(is_powered_section(section), "[3DSS thermal battery] set_item_charge: " .. tostring(section) .. " is not a powered sight")
+	set_loose_charge(item, section, charge)
+	return true
+end
+
+local function read_config()
+	battery_section = ini_sys:r_string_ex(CONFIG_SECTION, "battery_section") or DEFAULT_BATTERY
+	drain_per_second = math.max(0, ini_sys:r_float_ex(CONFIG_SECTION, "drain_per_second") or DEFAULT_DRAIN_PER_SECOND)
+	drain_tick = math.max(0.05, ini_sys:r_float_ex(CONFIG_SECTION, "drain_tick_seconds") or DEFAULT_DRAIN_TICK)
+	critical_charge = z_3dss_shared.clamp(ini_sys:r_float_ex(CONFIG_SECTION, "critical_charge") or DEFAULT_CRITICAL_CHARGE, MINIMUM_CHARGE, 1)
+	use_difficulty_multiplier = ini_sys:r_bool_ex(CONFIG_SECTION, "use_difficulty_multiplier", true)
+end
+
+local function install_patches()
+	install_spawn_hook()
+	install_clone_hook()
+	install_item_weapon_hooks()
+	install_battery_functor()
+	install_power_display()
+	install_power_icon_bar()
+	install_item_ui_power_text()
+end
+
+local function actor_item_to_slot(obj)
+	if obj and type(obj.cast_Weapon) == "function" and obj:cast_Weapon() then
+		schedule_texture_refresh(obj)
+	end
+end
+
+local function actor_on_changed_slot()
+	local active = db.actor and db.actor:active_item()
+	if active and type(active.cast_Weapon) == "function" and active:cast_Weapon() then
+		schedule_texture_refresh(active)
+		if z_3d_scopes and z_3d_scopes.update_shader then
+			local c_weapon = active:cast_Weapon()
+			if c_weapon then
+				z_3d_scopes.update_shader(active, c_weapon:GetZoomType())
+			end
+		end
+	end
+end
+
+local function actor_on_first_update()
+	actor_on_changed_slot()
+end
+
+local function actor_on_weapon_zoom_in(weapon)
+	schedule_texture_refresh(weapon)
+	if weapon and z_3d_scopes and z_3d_scopes.update_shader then
+		local c_weapon = weapon:cast_Weapon()
+		if c_weapon then
+			z_3d_scopes.update_shader(weapon, c_weapon:GetZoomType())
+		end
+	end
+end
+
+local function actor_on_weapon_zoom_type_changed(weapon)
+	schedule_texture_refresh(weapon)
+end
+
+-- The MCM switch changed: the held gun's image and battery textures follow at once.
+local enabled_was
+local function on_option_change()
+	local now = battery_enabled()
+	if now == enabled_was then return end
+	enabled_was = now
+	local active = db.actor and db.actor:active_item()
+	if not (active and type(active.cast_Weapon) == "function" and active:cast_Weapon()) then return end
+	for _, slot in ipairs(SLOTS) do
+		local entry = get_slot_entry(active, slot)
+		if entry then refresh_shader_if_needed(active, slot, tonumber(entry.charge) or 0, true) end
+	end
+end
+
+function on_game_start()
+	read_config()
+	rebuild_magnifier_sight_identities()
+	install_patches()
+	enabled_was = battery_enabled()
+	RegisterScriptCallback("on_option_change", on_option_change)
+	RegisterScriptCallback("ActorMenu_on_item_drag_drop", on_item_drag_dropped)
+	RegisterScriptCallback("on_get_item_cost", on_get_item_cost)
+	RegisterScriptCallback("actor_item_to_slot", actor_item_to_slot)
+	RegisterScriptCallback("actor_on_changed_slot", actor_on_changed_slot)
+	RegisterScriptCallback("actor_on_weapon_zoom_in", actor_on_weapon_zoom_in)
+	RegisterScriptCallback("actor_on_weapon_zoom_type_changed", actor_on_weapon_zoom_type_changed)
+	RegisterScriptCallback("actor_on_first_update", function()
+		install_patches()
+		start_drain_event()
+		actor_on_first_update()
+	end)
+end

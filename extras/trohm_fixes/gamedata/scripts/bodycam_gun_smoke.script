@@ -1,0 +1,88 @@
+-- Muzzle and ejection-port smoke for the actor's weapon, placed from the weapon's own HUD data in first person
+-- and from its world model in any other camera.
+local active = {}
+local ejecting
+
+local function puff(name, position, direction, hud)
+    local fx = particles_object("bodycam\\" .. name)
+    if direction then fx:set_direction(direction) end
+    fx:play_at_pos(position, hud)
+    active[#active + 1] = fx
+end
+
+local function fired(_, gun)
+    ejecting = nil
+    if not gun or gun:weapon_in_grenade_mode() then return end
+    local weapon = gun:cast_Weapon()
+    if not weapon then return end
+    local muzzle = weapon:get_CurrentFirePoint()
+    local effect = weapon:IsSilencerAttached() and "muzzle_puff_suppressed" or "muzzle_puff"
+    -- The engine's own choice for weapon effects: HUD view only from the first-eye camera.
+    if level.get_active_cam() ~= 0 then
+        puff(effect, muzzle, gun:direction(), false)
+        return
+    end
+    local body = gun:bone_id("wpn_body", true)
+    local receiver = body ~= 65535 and gun:bone_transform(body, true)
+    puff(effect, muzzle, receiver and receiver.k or device().cam_dir, true)
+    if not receiver then return end
+
+    local hud = ini_sys:r_string_ex(gun:section(), "hud")
+    if not hud then return end
+    -- The engine's casing spawn point: the HUD shell bone plus shell_point.
+    local anchor = ini_sys:r_string_ex(hud, "shell_bone")
+    local shell = anchor and gun:bone_id(anchor, true) or 65535
+    if shell ~= 65535 and ini_sys:line_exist(hud, "shell_point") then
+        local port = ini_sys:r_vector(hud, "shell_point")
+        gun:bone_transform(shell, true):transform_tiny(port)
+        local side = vector():sub(port, receiver.c):dotproduct(receiver.i)
+        -- A centred or parked animated case is not a usable ejection-side marker.
+        if math.abs(side) >= 0.008 and math.abs(side) <= 0.08 and port:distance_to(muzzle) <= 1 then
+            puff("port_wisp", port, vector():set(receiver.i):mul(side < 0 and -1 or 1), true)
+        end
+    end
+    -- Animated brass rides the model's casing bone, or the shell bone itself; a static shell bone never
+    -- moves sideways from the receiver, so it emits nothing more.
+    local brass = gun:bone_id("casing", true)
+    if brass == 65535 then brass = shell end
+    if brass ~= 65535 and brass ~= body then
+        ejecting = { id = gun:id(), body = body, brass = brass, until_ms = time_global() + 150 }
+    end
+end
+
+local function update()
+    for i = #active, 1, -1 do
+        if not active[i]:playing() then table.remove(active, i) end
+    end
+    if not ejecting then return end
+    local gun = db.actor:active_item()
+    if time_global() > ejecting.until_ms or not gun or gun:id() ~= ejecting.id then
+        ejecting = nil
+        return
+    end
+    if not gun:bone_visible(ejecting.brass, true) then return end
+    local brass = gun:bone_position(ejecting.brass, true)
+    local receiver = gun:bone_transform(ejecting.body, true)
+    local lateral = vector():sub(brass, receiver.c):dotproduct(receiver.i)
+    -- Measured from where the case first shows, so the ejection side comes from its own movement.
+    if not ejecting.start then
+        ejecting.start = lateral
+        return
+    end
+    local moved = lateral - ejecting.start
+    if math.abs(moved) > 0.03 and math.abs(lateral) < 0.6 then
+        puff("port_wisp", brass, vector():set(receiver.i):mul(moved < 0 and -1 or 1), true)
+        ejecting = nil
+    end
+end
+
+local function reset()
+    active = {}
+    ejecting = nil
+end
+
+function on_game_start()
+    RegisterScriptCallback("actor_on_weapon_fired", fired)
+    RegisterScriptCallback("actor_on_update", update)
+    RegisterScriptCallback("actor_on_net_destroy", reset)
+end

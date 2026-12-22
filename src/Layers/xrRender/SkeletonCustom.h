@@ -183,6 +183,7 @@ public:
 	void AddWallmark(const Fmatrix* parent, const Fvector3& start, const Fvector3& dir, ref_shader shader, float size, float ttl = 0.f);
 	void AddGpuWound(const Fmatrix* parent, const Fvector3& start, const Fvector3& dir, float size, bool is_blood);
 	void ClearGpuWounds();
+	bool SupportsGpuWounds() const; // false when the loaded body shaders lack gpu_blood_wounds.h
 	IC bool HasGpuWounds() const { return !m_gpu_wounds.empty(); }
 	u32 CopyGpuWounds(SGpuWound* out_wounds, u32 max_count) const;
 	void CalculateWallmarks();

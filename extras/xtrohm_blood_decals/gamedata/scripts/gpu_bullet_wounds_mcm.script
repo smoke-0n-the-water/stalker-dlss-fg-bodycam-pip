@@ -1,0 +1,177 @@
+-- MCM menu for xTrohm Blood Decals (2K PBR GPU Bullet Wounds)
+-- Controls wound visual style preset, overall wound size (blood + hole), independent bullet hole
+-- crater size (live), blood red intensity (darker venous <-> vivid arterial), dynamic blood drips,
+-- 3D parallax bullet hole depth, and cloth blood soaking.
+
+local MENU_ID = "gpu_bullet_wounds"
+
+local DEFAULTS = {
+    style      = 0,     -- 0 = Realistic / Tactical (Recommended), 1 = Visceral / Heavy Gore
+    wound_size = 0.20,  -- Overall wound scale (hole + blood splatter, 0.20..4.00)
+    hole_size  = 0.50,  -- Independent bullet hole crater size (0.25..3.50, live!)
+    redness    = 0.55,  -- Blood red intensity (0.35..2.50, live!)
+    drip       = 2.0,   -- Dynamic gravity blood drips (0.00..2.00, live!)
+    depth      = 2.0,   -- 3D parallax bullet cavity depth (0.00..2.00, live!)
+    soak       = 2.0,   -- Progressive cloth blood soak & spread (0.00..2.00, live!)
+}
+
+local function get_mcm_val(key, def_val)
+    if ui_mcm then
+        local v = ui_mcm.get(MENU_ID .. "/" .. key)
+        if v ~= nil then
+            return v
+        end
+    end
+    return def_val
+end
+
+local function apply_settings()
+    local style      = tonumber(get_mcm_val("style",      DEFAULTS.style))      or DEFAULTS.style
+    local wound_size = tonumber(get_mcm_val("wound_size", DEFAULTS.wound_size)) or DEFAULTS.wound_size
+    local hole_size  = tonumber(get_mcm_val("hole_size",  DEFAULTS.hole_size))  or DEFAULTS.hole_size
+    local redness    = tonumber(get_mcm_val("redness",    DEFAULTS.redness))    or DEFAULTS.redness
+    local drip       = tonumber(get_mcm_val("drip",       DEFAULTS.drip))       or DEFAULTS.drip
+    local depth      = tonumber(get_mcm_val("depth",      DEFAULTS.depth))      or DEFAULTS.depth
+    local soak       = tonumber(get_mcm_val("soak",       DEFAULTS.soak))       or DEFAULTS.soak
+
+    style      = (style >= 1) and 1 or 0
+    wound_size = math.max(0.20, math.min(4.00, wound_size))
+    hole_size  = math.max(0.25, math.min(3.50, hole_size))
+    redness    = math.max(0.35, math.min(2.50, redness))
+    drip       = math.max(0.00, math.min(2.00, drip))
+    depth      = math.max(0.00, math.min(2.00, depth))
+    soak       = math.max(0.00, math.min(2.00, soak))
+
+    -- Check engine support before issuing console commands
+    local bounds = get_console():get_variable_bounds("r__gpu_blood_style")
+    if bounds and bounds.max ~= nil then
+        exec_console_cmd("r__gpu_blood_style " .. tostring(style))
+        exec_console_cmd(string.format("r__gpu_blood_drip %.2f", drip))
+        exec_console_cmd(string.format("r__gpu_blood_depth %.2f", depth))
+        exec_console_cmd(string.format("r__gpu_blood_soak %.2f", soak))
+    end
+    local sbounds = get_console():get_variable_bounds("r__gpu_blood_size_scale")
+    if sbounds and sbounds.max ~= nil then
+        exec_console_cmd("r__gpu_blood_size_enable 1")
+        exec_console_cmd(string.format("r__gpu_blood_size_scale %.2f", wound_size))
+    end
+    local hbounds = get_console():get_variable_bounds("r__gpu_blood_hole_size")
+    if hbounds and hbounds.max ~= nil then
+        exec_console_cmd(string.format("r__gpu_blood_hole_size %.2f", hole_size))
+    end
+    local rbounds = get_console():get_variable_bounds("r__gpu_blood_redness")
+    if rbounds and rbounds.max ~= nil then
+        exec_console_cmd(string.format("r__gpu_blood_redness %.2f", redness))
+    end
+end
+
+function on_mcm_load()
+    local op = {
+        id = MENU_ID,
+        sh = true,
+        gr = {
+            {
+                id = "title",
+                type = "slide",
+                link = "ui_options_slider_player",
+                text = "ui_mcm_gpu_bullet_wounds_title",
+                size = { 512, 50 },
+                spacing = 20,
+            },
+            {
+                id = "desc_header",
+                type = "desc",
+                text = "ui_mcm_gpu_bullet_wounds_desc_header",
+                clr = { 255, 200, 200, 200 },
+            },
+            { id = "line_1", type = "line" },
+            {
+                id = "style",
+                type = "radio_v",
+                val = 2,
+                def = DEFAULTS.style,
+                content = {
+                    { 0, "gpu_bullet_wounds_style_tactical" },
+                    { 1, "gpu_bullet_wounds_style_visceral" },
+                },
+            },
+            {
+                id = "desc_style",
+                type = "desc",
+                text = "ui_mcm_gpu_bullet_wounds_desc_style",
+                clr = { 255, 180, 180, 180 },
+            },
+            { id = "line_2", type = "line" },
+            {
+                id = "wound_size",
+                type = "track",
+                val = 2,
+                min = 0.20,
+                max = 4.00,
+                step = 0.05,
+                def = DEFAULTS.wound_size,
+            },
+            {
+                id = "hole_size",
+                type = "track",
+                val = 2,
+                min = 0.25,
+                max = 3.50,
+                step = 0.05,
+                def = DEFAULTS.hole_size,
+            },
+            { id = "line_3", type = "line" },
+            {
+                id = "redness",
+                type = "track",
+                val = 2,
+                min = 0.35,
+                max = 2.50,
+                step = 0.05,
+                def = DEFAULTS.redness,
+            },
+            {
+                id = "drip",
+                type = "track",
+                val = 2,
+                min = 0.0,
+                max = 2.0,
+                step = 0.1,
+                def = DEFAULTS.drip,
+            },
+            {
+                id = "depth",
+                type = "track",
+                val = 2,
+                min = 0.0,
+                max = 2.0,
+                step = 0.1,
+                def = DEFAULTS.depth,
+            },
+            {
+                id = "soak",
+                type = "track",
+                val = 2,
+                min = 0.0,
+                max = 2.0,
+                step = 0.1,
+                def = DEFAULTS.soak,
+            },
+        },
+    }
+    return op
+end
+
+function on_option_change(mcm)
+    apply_settings()
+    if mcm then
+        exec_console_cmd("cfg_save")
+    end
+end
+
+function on_game_start()
+    RegisterScriptCallback("on_option_change", on_option_change)
+    RegisterScriptCallback("mcm_option_change", apply_settings)
+    RegisterScriptCallback("actor_on_first_update", apply_settings)
+    apply_settings()
+end

@@ -367,7 +367,7 @@ void CWallmarksEngine::AddSkeletonWallmark(const Fmatrix* xf, CKinematics* obj, 
 	if (!obj || !xf || size <= EPS_L)
 		return;
 
-	if (ps_r__gpu_blood_decals)
+	if (ps_r__gpu_blood_decals && obj->SupportsGpuWounds()) // else CPU blood below, or the body would show none
 	{
 		// Lock-free of WaitSceneRendered(): record directly into the skeleton's GPU bind-pose wound buffer
 		const bool is_blood = IsBloodWallmarkShader(sh);

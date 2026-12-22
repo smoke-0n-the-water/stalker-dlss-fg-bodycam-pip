@@ -44,6 +44,9 @@ end
 
 local function is_poltergeist_obj(obj, sec)
     if not obj then return false end
+    if IsMonster and not IsMonster(obj) then
+        return false
+    end
     local ok_alive, alive = pcall(function() return obj:alive() end)
     if not ok_alive or not alive then
         return false

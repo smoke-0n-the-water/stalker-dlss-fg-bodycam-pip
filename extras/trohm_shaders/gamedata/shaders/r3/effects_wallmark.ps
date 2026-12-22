@@ -1,0 +1,44 @@
+/**
+ * Slop-Ray Ground Blood Wallmark Fix - Standard Multiplicative Wallmark Pixel Shader
+ *
+ * Fixes greenish-olive halo / stain underneath multiplicative wallmarks (vanilla /
+ * Better Blood Decals wm_bloodA1..A5, stacked bullet holes, etc.) under Atmospherics 2.69:
+ * 1) In DXT1/DXT5 (RGB565), 5-bit R & B cannot represent 0.5 within 3/255 (nearest values
+ *    are 15/31 = 123.4/255 and 16/31 = 131.6/255, error = 4.11/255), whereas 6-bit G can
+ *    (32/63 = 129.5/255, error = 2.02/255). Atmospherics' WALLMARK_NEUTRAL_EPS (3/255)
+ *    therefore clamped G to 0.5 while keeping R & B at 0.484 and NEVER discarded the quad,
+ *    multiplying surfaces by (0.968, 1.000, 0.968) per overlapping decal (compounding green).
+ * 2) Neutralizes subtle RGB565 6-bit green quantization excess and low-contrast pale smudge
+ *    halos (> 0.5) on neutral pixels so 2 * SRC * DST never turns concrete/asphalt olive-green.
+ */
+
+#include "common.h"
+
+// Safely above DXT1/DXT5 5-bit half-step (4.11/255) plus bilinear/mipmap rounding
+#define WALLMARK_NEUTRAL_EPS (8.0f / 255.0f)
+
+float4 main ( p_TL I ) : SV_Target
+{
+	float4 res = s_base.Sample( smp_base, I.Tex0 );
+	res.rgb    = lerp( res.rgb, I.Color.rgb, I.Color.a );
+	res.a     *= I.Color.a;
+
+	// Strip DXT1/DXT5 RGB565 6-bit green quantization bias on neutral/low-chroma pixels
+	float rbMax   = max( res.r, res.b );
+	float gExcess = res.g - rbMax;
+	if ( gExcess > 0.0f && gExcess < 0.14f )
+		res.g = rbMax;
+
+	// Suppress low-contrast pale gray/green smudge halos (> 0.5) baked into legacy decals
+	// while preserving bright chipped concrete highlights (> 0.64) and colored decals
+	float chroma = max( res.r, max( res.g, res.b ) ) - min( res.r, min( res.g, res.b ) );
+	if ( chroma < (14.0f / 255.0f) && res.g > 0.5f && res.g < 0.64f )
+		res.rgb = min( res.rgb, 0.5f );
+
+	bool3 neutral = abs( res.rgb - 0.5f ) <= WALLMARK_NEUTRAL_EPS;
+	if ( all( neutral ) )
+		discard;
+
+	res.rgb = neutral ? 0.5f : res.rgb;
+	return res;
+}

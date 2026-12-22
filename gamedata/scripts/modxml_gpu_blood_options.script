@@ -1,6 +1,6 @@
--- Additive Settings -> Video -> New Blood Engine page.
+-- Additive Settings -> Video -> New Blood Decal Engine page.
 -- Reads/writes directly from engine console variables (user.ltx), dynamically shows/hides
--- options when "New Blood Engine" or individual checkboxes are toggled, and provides a
+-- options when "New Blood Decal Engine" or individual checkboxes are toggled, and provides a
 -- "Reset All to Defaults" button that restores factory defaults live.
 local installed = false
 local active_ui = nil
@@ -10,13 +10,13 @@ local PAGE_PATH = "video/gpu_blood"
 local DEFAULTS = {
     enabled           = "1",
     throttle_en       = true,
-    particle_cooldown = 45,
+    particle_cooldown = 60,
     intensity_en      = true,
-    intensity         = 1.0,
+    intensity         = 0.6,
     size_en           = true,
-    size_scale        = 1.0,
+    size_scale        = 0.2,
     max_wounds_en     = true,
-    max_wounds        = 32,
+    max_wounds        = 64,
 }
 
 local function has_new_blood_engine()
@@ -79,6 +79,15 @@ local function reset_all_to_defaults()
     exec_console_cmd("r__gpu_blood_size_scale " .. tostring(DEFAULTS.size_scale))
     exec_console_cmd("r__gpu_blood_max_wounds_enable " .. (DEFAULTS.max_wounds_en and "1" or "0"))
     exec_console_cmd("r__gpu_blood_max_wounds " .. tostring(DEFAULTS.max_wounds))
+    local sbounds = get_console():get_variable_bounds("r__gpu_blood_style")
+    if sbounds and sbounds.max ~= nil then
+        exec_console_cmd("r__gpu_blood_style 0")
+        exec_console_cmd("r__gpu_blood_hole_size 0.50")
+        exec_console_cmd("r__gpu_blood_redness 0.55")
+        exec_console_cmd("r__gpu_blood_drip 2.00")
+        exec_console_cmd("r__gpu_blood_depth 2.00")
+        exec_console_cmd("r__gpu_blood_soak 2.00")
+    end
     exec_console_cmd("cfg_save")
 
     if active_ui and active_ui.last_path == PAGE_PATH and active_ui.last_curr_tree then

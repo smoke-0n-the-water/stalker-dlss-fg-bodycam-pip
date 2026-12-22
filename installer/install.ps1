@@ -1,5 +1,5 @@
 # ===========================================================================
-#  1-click installer: GAMMA v0.7.9-dev (DX12 + frame gen + bodycam + PiP
+#  1-click installer: GAMMA v0.8.0-dev (DX12 + frame gen + bodycam + PiP
 #  scopes + DLSS/FSR)
 #
 #  PLAIN TEXT SCRIPT. Read it in Notepad first if you like. It:
@@ -49,7 +49,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $pack = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module "$pack\SlopRay.psm1" -Force -DisableNameChecking
-$PackVersion = 'v0.7.9-dev'
+$PackVersion = 'v0.8.0-dev'
 $OptiDefault = '0.1.35'      # the F5 version in STEP 6 itself; others are "STEP 6\F5 <version>"
 $fail = 0
 $todo = New-Object System.Collections.Generic.List[string]
@@ -470,6 +470,151 @@ function Install-GlossyAddon ($name) {
     $script:installed.Add($name)
 }
 
+# Mods this pack replaces: unticked in section 7, and never read as the player's shaders below.
+$conflicts = @(
+    'BODYCAM - PiP & 3DSS COMPATIBILITY PATCH*', 'Bodycam API Shim*',
+    'DLSS FSR3 Compatibility Patch*', 'DLSS / FSR3 Compatibility Patch*', 'DLSS Compatibility*',
+    'dlss binaries*compatibility*', 'dlss-binaries*', 'DLSS-FSR3 Compat Patch remerged - *',
+    'Bodycam 0.3 DLSS Shader Merge - *',   # not the 3DSS zoom fix: GAMMA's 3DSS 4.x still needs it (STEP 3 add-on, v0.7.4)
+    'Bodycam Scope Effects Guard - *',   # old list-based guard; mod 6 replaces it (both drive scope_effects_enable)
+    '3 - DLSS-FSR3 Compat Patch (m1RAGE5)', '5 - DX12 Frame Gen menu',
+    'Bodycam-GAMMA-Patch*', 'Bodycam-Grass-Optimisation*',
+    'Bodycam GAMMA Patch*',                                 # the player's own MO2/FOMOD install of the patch (pack mod 1 = 2.1.1)
+    'Marsh School Chair Physics Fix*',                      # Bling's fix installed by hand; the pack add-on is the same files
+    '3 - DLSS-FSR3 Compat Patch remerged (*',               # v0.5.0/v0.5.1 mod 3 (0.71); current one is skipped above
+    'Add-on - Glossy Puddles Overhaul users (*',            # manual Glossy zips; the installer builds its own
+    'Add-on - Glossy (*',                                   # the same zips, short names from v0.7.1 (path length)
+    'Native Upscaling Binaries Compatibility Patch*',       # brodrigz 0.72+ raw patch: reverts our shaders
+    'Trohm Slop Fixes*',                                    # Trohm's own test build (v0.8.0 has it: pack mod 8 + the shader add-on)
+    '1 - Bodycam-GAMMA-Patch-1.1.0', '2 - Bodycam-Grass-Optimisation-4.1.0'
+)
+# --- GPU Blood: built from the player's own body shaders (v0.8.0, Trohm) -----
+# The body's deferred shaders draw the wounds. Every Screen Space Shaders / Atmospherics build ships its own
+# copy of them, so the few lines are added to the player's files. The pixel shader gets the bind-pose position
+# through RDrops (TEXCOORD7), which only the HUD shaders use otherwise. Null = unknown layout: then no file is
+# changed and the engine keeps drawing the old blood (CKinematics::SupportsGpuWounds).
+# Tools\shader_compat runs the code between these two markers, so the matrix tests what ships.
+# <gpu-blood-patcher>
+$gpuBloodPs = 'deffer_base_bump.ps', 'deffer_base_aref_bump.ps', 'deffer_base_flat.ps', 'deffer_base_aref_flat.ps'
+$gpuBloodHq = 'deffer_base_bump-hq.ps', 'deffer_base_aref_bump-hq.ps'     # only patched where they are not a plain #include
+$gpuBloodVs = 'deffer_model_bump.vs', 'deffer_model_flat.vs'
+function Add-GpuBloodInclude ($text, $eol) {
+    $inc = [regex]::Matches($text, '(?m)^[ \t]*#include[ \t]+"(?:sload|screenspace_mvectors)\.h"[^\r\n]*')
+    if ($inc.Count -eq 0) { return $null }
+    $m = $inc[$inc.Count - 1]
+    return $text.Insert($m.Index + $m.Length, "$eol#include `"gpu_blood_wounds.h`"")
+}
+function Add-GpuBlood ($name, $text) {
+    if ($text -match 'gpu_blood_wounds\.h|\bbind_data\b') { return $text }      # already has it
+    $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    if ($name -like '*.vs') {
+        $main = [regex]'\b_main[ \t]*\([ \t]*v_model[ \t]+I[ \t]*\)'
+        $out  = [regex]'(?m)^([ \t]*)(v2p_bumped|v2p_flat)([ \t]+)O[ \t]*;'
+        $stat = [regex]'\breturn[ \t]+_main[ \t]*\([ \t]*v[ \t]*\)[ \t]*;'
+        $skin = [regex]'\breturn[ \t]+_main[ \t]*\([ \t]*(skinning_[0-4][ \t]*\([ \t]*v[ \t]*\))[ \t]*\)[ \t]*;'
+        if ($main.Matches($text).Count -ne 1 -or $out.Matches($text).Count -ne 1 -or
+            $stat.Matches($text).Count -ne 1 -or $skin.Matches($text).Count -ne 5) { return $null }
+        $text = $main.Replace($text, '_main( v_model I, float4 bind_data )')
+        $text = $out.Replace($text, "`$1`$2`$3O = (`$2)0;$eol`$1O.RDrops = bind_data; // GPU Blood: bind-pose position")
+        $text = $stat.Replace($text, 'return _main(v, float4(0, 0, 0, 0));')
+        return $skin.Replace($text, 'return _main($1, float4(u_position(v.P).xyz, 1));')
+    }
+    if ($name -like '*_flat.ps') {
+        $at    = [regex]'(?m)^([ \t]*)float[ \t]+ms[ \t]*=[ \t]*xmaterial[ \t]*;'
+        $gloss = [regex]'(\bfloat4[ \t]*\([ \t]*D\.rgb[ \t]*,[ \t]*)def_gloss\b'
+        if ($at.Matches($text).Count -ne 1 -or $gloss.Matches($text).Count -lt 1) { return $null }
+        $text = $gloss.Replace($text, '${1}wound_gloss')
+        $text = $at.Replace($text, "`$1float wound_gloss = def_gloss;$eol`$1apply_gpu_blood_wounds_flat(I.RDrops, D.rgb, wound_gloss);$eol`$0")
+        return Add-GpuBloodInclude $text $eol
+    }
+    $at = [regex]'(?m)^([ \t]*)float3[ \t]+Ne[ \t]*=[ \t]*mul[ \t]*\('
+    if ($at.Matches($text).Count -ne 1 -or $text -notmatch '\bsurface_bumped[ \t]+S\b') { return $null }
+    # Atmospherics PBR: blood is neither metal nor cloth
+    $text = [regex]::Replace($text, '(?m)^.*\batmos_world_encode_pbr[ \t]*\(.*$', [Text.RegularExpressions.MatchEvaluator]{ param($m)
+        $m.Value -replace '\bS\.(metal|cloth)\b', '(S.$1 * wound_damp)' })
+    $text = $at.Replace($text, "`$1float wound_damp = 1.0f - 0.85f * apply_gpu_blood_wounds_view(I.RDrops, I.position.xyz, S.base.xyz, S.gloss, S.normal);$eol`$0")
+    return Add-GpuBloodInclude $text $eol
+}
+# $read: file name -> text of the file MO2 uses, or $null. Returns name -> new text, or $null when any part does not fit
+# (all or nothing: a half patched body would show wounds on some parts only).
+function Get-GpuBloodFiles ([scriptblock]$read) {
+    $r = [ordered]@{}
+    foreach ($n in $gpuBloodPs + $gpuBloodVs) {
+        $t = & $read $n
+        if ($null -eq $t) { return $null }
+        $p = Add-GpuBlood $n $t
+        if (-not $p) { return $null }
+        $r[$n] = $p
+    }
+    foreach ($n in $gpuBloodHq) {
+        $t = & $read $n
+        if ($null -eq $t -or $t -match '#include[ \t]+"deffer_base_(aref_)?bump\.ps"') { continue }
+        $p = Add-GpuBlood $n $t
+        if (-not $p) { return $null }
+        $r[$n] = $p
+    }
+    return $r
+}
+# Trohm's whole-file shader and script fixes, each made from one exact original: used only when the file MO2
+# uses is that original (SHA-256 of the text without CR), so a different version is never replaced.
+$trohmBases = [ordered]@{
+    'shaders\r3\effects_wallmark.ps' = 'c48b5384a04e77f163eb4b1fe31913f44162ed5a61e748b7b61473db7747daee'
+    'shaders\r3\effects_wallmark_blood.ps' = 'cc703833e11126fa624c677ceaf1c9560a9d135ea2df79d91925372f60af6b2b'
+    'shaders\r3\effects_wallmark_blood.s' = '48130d07a8af68e361abfd1a171fdc99b6e7aec56be95505a45e6eaba2bd478c'
+    'shaders\r3\depth_of_field.ps' = '76d4523c393bb3878ce8ccba61e5c36b70456899b632c471438f33410da9c9b2', '44f30b87b2b79cd27200ff81e64f67dad635a1ef79ddcaf39b030c7e4824d851'
+    'shaders\r3\pp_blur.ps' = '8bd054e17dabe1db5b33bcf88fb606422c59f6549a22c9242c9f1188af32c2ca', '20bc2344f8900f9c5ac2606f99d9317b2a0489119c65c0d6d91e320f1ab37349'
+    'shaders\r3\nightvision_gen_1.ps' = 'f0d22cae20e3aa18eb531582f73a10c1ab6133c40672fca78e63653925777f68'
+    'shaders\r3\nightvision_gen_2.ps' = '35064c4a2417b09f1b5d6e4c2d5d81b57b2a741a0fd15e3f63231bdaf935307c'
+    'shaders\r3\nightvision_gen_3.ps' = 'ad5f6b684c05c9f603ffda7894d470e50dfd14a9d3dfe40ada0d284de9b35eb5'
+    'scripts\z_3dss_thermal_battery.script' = '23a235052f30f524ca9f6ab21fe83b733de176fbb5cc48461c7569789bfd6dd6'
+}
+function Get-TextSha ($text) {
+    $h = [Security.Cryptography.SHA256]::Create()
+    try { return -join ($h.ComputeHash([Text.Encoding]::GetEncoding(28591).GetBytes($text.Replace("`r", ''))) | ForEach-Object { $_.ToString('x2') }) }
+    finally { $h.Dispose() }
+}
+# </gpu-blood-patcher>
+# text of the copy MO2 will use after this install: this pack's mods first (highest is last in $modPlan), then the
+# player's. Skips mods about to be unticked and xTrohm Blood Decals, whose body shaders fit one setup only.
+function Get-PlannedText ($rel) {
+    for ($i = $modPlan.Count - 1; $i -ge 0; $i--) {
+        $m = $modPlan[$i]
+        if (-not $m.Zip -or $m.Name -like $optionalPattern) { continue }
+        $z = [IO.Compression.ZipFile]::OpenRead($m.Zip)
+        try {
+            $en = $z.Entries | Where-Object { $_.FullName.Replace('/', '\') -eq $rel } | Select-Object -First 1
+            if ($en) { $sr2 = New-Object IO.StreamReader ($en.Open(), $latin1); try { return $sr2.ReadToEnd() } finally { $sr2.Dispose() } }
+        } finally { $z.Dispose() }
+    }
+    $names = if ($modlist) { $lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } }
+             else { Get-ChildItem -LiteralPath $modsDir -Directory -ErrorAction SilentlyContinue | ForEach-Object Name }
+    foreach ($n in $names) {
+        if ((Is-PackMod $n) -or $dropNames.ContainsKey($n) -or $n -like 'xTrohm*' -or ($conflicts | Where-Object { $n -like $_ })) { continue }
+        if (Test-Path -LiteralPath "$modsDir\$n\$rel") { return [IO.File]::ReadAllText("$modsDir\$n\$rel", $latin1) }
+    }
+    return $null
+}
+$latin1 = [Text.Encoding]::GetEncoding(28591)     # every byte survives read + write
+$bloodFiles = [ordered]@{}; $trohmZip = $null
+function Install-TrohmAddon ($name, $zip) {
+    $keep = @{}
+    foreach ($rel in $trohmBases.Keys) {
+        $t = Get-PlannedText "gamedata\$rel"
+        if ($null -ne $t -and (Get-TextSha $t) -in $trohmBases[$rel]) { $keep["gamedata\$rel"] = $true }
+    }
+    $built = Get-GpuBloodFiles { param($n) Get-PlannedText "gamedata\shaders\r3\$n" }
+    if ($built) { foreach ($n in $built.Keys) { $script:bloodFiles["gamedata\shaders\r3\$n"] = $built[$n] } }
+    if (-not $built -and -not $keep.Count) {
+        Say "  skipped $name (your shaders are not a version it knows: the engine keeps the old blood)"
+        if (Test-Path -LiteralPath "$modsDir\$name") { $dropNames[$name] = $false }
+        return
+    }
+    $script:modPlan.Add(@{ Name = $name; Zip = $zip; Only = $keep; Files = $bloodFiles })
+    $what = if ($built) { 'GPU Blood added to your body shaders' } else { 'your body shaders are not a version it knows: the engine keeps the old blood' }
+    Good "$name ($what; $($keep.Count) of $($trohmBases.Count) shader fixes fit your files)"
+    $script:installed.Add($name)
+}
+
 # --- 5b. Shader setup: which SSS, Atmospherics and Glossy MO2 uses (v0.7.8) ----------------------
 # Two setups are supported (installer/CONTEXT.md "Shader setup"):
 #   A = Screen Space Shaders 24 + Atmospherics RC8.3 (or none): what G.A.M.M.A. ships since 2026-12
@@ -579,6 +724,8 @@ $tickNames = @{}; $dropNames = @{}
 # streaming budget.
 $texPattern = '7 - Tex Residency Classes*'
 $texResMigrate = $false
+# v0.8.0: shipped unticked, the player's own choice after that
+$optionalPattern = '9 - xTrohm Blood Decals*'
 # v0.7.7: Steam Audio is off by default. A mod with baked level data in gamedata\steam_audio (Bodycam's
 # "Steam Audio Cache", downloaded separately) makes the engine switch it on by itself at the first level
 # (snd_steam_audio_auto), and it costs FPS in big levels (Jupiter). Unticked once per install (the record
@@ -706,6 +853,8 @@ else {
         # bus functions, its shaders include s3ds_exposure.h. On 3DSS 5.02 (what v0.7.6 told players to use)
         # the game crashes at start without these 3DSS 5.05 files + the no-bus shim.
         "Add-on - 3DSS 5.02 helpers"             = $null
+        # last = highest: it is built from the files the mods below it leave in use
+        "Add-on - Trohm Blood and Shader Fixes"  = $null
     }
     $addons = [ordered]@{}
     foreach ($k in $patchOpts.Keys) { $addons[$k] = $null }
@@ -757,6 +906,7 @@ else {
         # night_vision.h; without this add-on mod 3/4 win that header = shader FATAL
         if (-not $use -and $k -eq "Add-on - Better Beef's NVGs users") { $use = Is-EnabledByFileText 'gamedata\shaders\r3\nightvision_gen_1.ps' 'NVGParams' }
         if (-not $use -and $k -eq "Add-on - Glossy Puddles Overhaul users") { $use = Is-EnabledByFile 'gamedata\scripts\monkey_gloss.script' }
+        if ($k -eq "Add-on - Trohm Blood and Shader Fixes") { $trohmZip = $zip; continue }     # after 6b
         if ($use) { if ($k -eq $glossyKey) { Install-GlossyAddon $k } else { Install-Mod $zip } }
         else {
             $why = if ($setup -eq 'A' -and ($k -like '*Atmospherics*' -or $k -like '*RC8.1+*')) { '(Screen Space Shaders 24 setup: its own shaders are used)' }
@@ -811,6 +961,8 @@ elseif ($modlist) {
     $tickNames[$tdss.Name] = $true
     if ($extra.Count -eq 0) { Good "only '$($tdss.Name)'" }
 }
+# built last, when it is settled which mods stay ticked
+if ($trohmZip) { Install-TrohmAddon 'Add-on - Trohm Blood and Shader Fixes' $trohmZip }
 # v0.5.0-dev moved GAMMA's own 410 folder to GAMMA\3DSS_backup when it merged
 # 3DSS 5.02. Remember it, so the uninstaller can offer to swap it back.
 $legacy3dss = (Test-Path -LiteralPath "$gamma\3DSS_backup" -PathType Container) -and
@@ -907,22 +1059,6 @@ if ($preflight.Count) { foreach ($w in $preflight) { Warn $w } } else { Good "no
 
 # --- 7. tick + order in MO2 ---------------------------------------------
 # modlist.txt: FIRST line = HIGHEST priority (= bottom of MO2's left pane).
-$conflicts = @(
-    'BODYCAM - PiP & 3DSS COMPATIBILITY PATCH*', 'Bodycam API Shim*',
-    'DLSS FSR3 Compatibility Patch*', 'DLSS / FSR3 Compatibility Patch*', 'DLSS Compatibility*',
-    'dlss binaries*compatibility*', 'dlss-binaries*', 'DLSS-FSR3 Compat Patch remerged - *',
-    'Bodycam 0.3 DLSS Shader Merge - *',   # not the 3DSS zoom fix: GAMMA's 3DSS 4.x still needs it (STEP 3 add-on, v0.7.4)
-    'Bodycam Scope Effects Guard - *',   # old list-based guard; mod 6 replaces it (both drive scope_effects_enable)
-    '3 - DLSS-FSR3 Compat Patch (m1RAGE5)', '5 - DX12 Frame Gen menu',
-    'Bodycam-GAMMA-Patch*', 'Bodycam-Grass-Optimisation*',
-    'Bodycam GAMMA Patch*',                                 # the player's own MO2/FOMOD install of the patch (pack mod 1 = 2.1.1)
-    'Marsh School Chair Physics Fix*',                      # Bling's fix installed by hand; the pack add-on is the same files
-    '3 - DLSS-FSR3 Compat Patch remerged (*',               # v0.5.0/v0.5.1 mod 3 (0.71); current one is skipped above
-    'Add-on - Glossy Puddles Overhaul users (*',            # manual Glossy zips; the installer builds its own
-    'Add-on - Glossy (*',                                   # the same zips, short names from v0.7.1 (path length)
-    'Native Upscaling Binaries Compatibility Patch*',       # brodrigz 0.72+ raw patch: reverts our shaders
-    '1 - Bodycam-GAMMA-Patch-1.1.0', '2 - Bodycam-Grass-Optimisation-4.1.0'
-)
 function Build-Modlist {
     $ours = @{}
     foreach ($n in $installed) { $ours[$n] = $true }
@@ -949,7 +1085,7 @@ function Build-Modlist {
     $was = Get-ModlistState $lines
     for ($i = $installed.Count - 1; $i -ge 0; $i--) {
         $n = $installed[$i]; $mark = '+'
-        if ($n -like $texPattern) { $mark = '-' }
+        if ($n -like $texPattern -or ($n -like $optionalPattern -and $was[$n] -ne '+')) { $mark = '-' }
         $top += "$mark$n"
     }
     return , (@($head) + $top + $rest)
@@ -1014,14 +1150,14 @@ $want = [ordered]@{
     'r__clear_resources_on_unload' = 'on'  # ...and its textures: map-transition crashes, VRAM/RAM growth (v0.7.3)
     # PiP scope defaults (v0.7.3): the settings the release was tested and tuned with (F11 > PiP scope)
     'r__svpscope'             = '2'            # true PiP scopes on, objective lens mode
-    'r__svp_supersample'      = '1.51'         # render the scope image 1.51x, then downsample (sharper)
+    'r__svp_supersample'      = '1.2'          # render the scope image 1.2x, then downsample (sharper)
     'r__svp_scope_res'        = 'performance'  # scope resolution preset
     'r__svp_sharpen'          = '0.5'
     'r__svp_bloom'            = '0'
     'r__svp_cull_ssa'         = '0.'
     'r__svp_lens_shooter'     = '0'
     'r__svp_lod'              = '0.'
-    'r__svp_near_blur'        = '0.'
+    'r__svp_near_blur'        = '0.26'         # soft blur of the gun near the eye while aiming a PiP scope (v0.8.0, Trohm)
     'r__svp_roll_stabilize'   = '1'
     'r__svp_skip_motionblur'  = '1'
     'r__svp_skip_ssr'         = '0'
@@ -1047,7 +1183,12 @@ if (Test-Path -LiteralPath $ltx) {
             if ("$cur".Trim() -ne "r3_msaa $($want[$k])" -or -not ($e -and $null -ne $e.written)) { $ltxSet[$k] = $want[$k] }
             continue
         }
-        if ($e -and $null -ne $e.written) { continue }
+        if ($e -and $null -ne $e.written) {
+            # v0.8.0: packs up to v0.7.9 wrote near blur 0. Raised once, only where it is still that 0.
+            if ($k -eq 'r__svp_near_blur' -and "$($e.written)" -match '^r__svp_near_blur\s+0(\.0*)?$' -and
+                ($ltxNow | Where-Object { $_ -match '^r__svp_near_blur\s+0(\.0*)?\s*$' })) { $ltxSet[$k] = $want[$k] }
+            continue
+        }
         $ltxSet[$k] = $want[$k]
     }
 } else {
@@ -1177,7 +1318,18 @@ try {
     foreach ($m in $modPlan) {
         $stage = "$($sr.Run.Dir)\stage\mods\$($m.Name)"
         [void][IO.Directory]::CreateDirectory($stage)
-        if ($m.Zip) { [IO.Compression.ZipFile]::ExtractToDirectory($m.Zip, $stage) }
+        if ($m.Zip) {
+            [IO.Compression.ZipFile]::ExtractToDirectory($m.Zip, $stage)
+            if ($m.Only) {       # Trohm shader fixes: only those made from the player's version, plus the built body shaders
+                foreach ($f in @(Get-ChildItem -LiteralPath "$stage\gamedata" -Recurse -File)) {
+                    if (-not $m.Only[$f.FullName.Substring($stage.Length).TrimStart('\')]) { [IO.File]::Delete($f.FullName) }
+                }
+                foreach ($g in $m.Files.Keys) {
+                    [void][IO.Directory]::CreateDirectory((Split-Path "$stage\$g"))
+                    [IO.File]::WriteAllText("$stage\$g", $m.Files[$g], $latin1)
+                }
+            }
+        }
         else {
             [void][IO.Directory]::CreateDirectory("$stage\gamedata\shaders\r3")
             foreach ($g in $glossyFiles.Keys) {

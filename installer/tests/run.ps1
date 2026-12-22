@@ -7,7 +7,7 @@
 param([string]$Only, [switch]$Keep)
 $ErrorActionPreference = 'Stop'
 $src  = Split-Path -Parent $PSScriptRoot
-$base = "$env:TEMP\sr_tests_$(Get-Date -Format 'HHmmss')"
+$base = "$env:TEMP\sr_tests_$(Get-Date -Format 'HHmmss')_$PID"
 $weird = "S.T.A.L.K.E.R. GAMMA (" + [char]0xFC + " & !) [x] 100%"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -1508,9 +1508,9 @@ $scenarios['S59_glossy_12_no_flat_shader'] = {
 
 # --- PiP scope defaults (v0.7.3): Walter's tested PiP settings, written once like the other video keys ---
 $pipWant = [ordered]@{
-    'r__svpscope' = '2'; 'r__svp_supersample' = '1.51'; 'r__svp_scope_res' = 'performance'; 'r__svp_sharpen' = '0.5'
+    'r__svpscope' = '2'; 'r__svp_supersample' = '1.2'; 'r__svp_scope_res' = 'performance'; 'r__svp_sharpen' = '0.5'
     'r__svp_bloom' = '0'; 'r__svp_cull_ssa' = '0.'; 'r__svp_lens_shooter' = '0'; 'r__svp_lod' = '0.'
-    'r__svp_near_blur' = '0.'; 'r__svp_roll_stabilize' = '1'; 'r__svp_skip_motionblur' = '1'; 'r__svp_skip_ssr' = '0'
+    'r__svp_near_blur' = '0.26'; 'r__svp_roll_stabilize' = '1'; 'r__svp_skip_motionblur' = '1'; 'r__svp_skip_ssr' = '0'
     'r__svp_skip_volumetric' = '1'; 'r__svp_twilight' = '0.'; 'r__svp_lens_after_upscale' = '0'; 'r__svp_wpn_dof' = '0'
 }
 $scenarios['S60_pip_defaults_once'] = {
@@ -1802,6 +1802,81 @@ $scenarios['S71_glossy_debris_pip'] = {
     $c = Uninstall $s
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     Check (-not (Test-Path -LiteralPath "$a\gp_debris_mat.ps")) "uninstall removes the debris copies"
+}
+
+# --- v0.8.0: GPU Blood built from the player's shaders, Trohm's fixes, near blur, optional blood art ---------
+$trohmAddon = 'Add-on - Trohm Blood and Shader Fixes'
+$xtrohm     = '9 - xTrohm Blood Decals (optional)'
+function Add-TrohmZips ($s) {
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$trohmAddon.zip" @{ 'gamedata\shaders\r3\pp_blur.ps' = 'trohm pp_blur'; 'gamedata\shaders\r3\depth_of_field.ps' = 'trohm dof'; 'meta.ini' = "[General]`r`n" }
+    New-Zip "$($s.Pack)\STEP 2 - MO2 mods\$xtrohm.zip" @{ 'gamedata\shaders\r3\gpu_blood_wounds.h' = 'xtrohm header' }
+}
+function Add-BodyShaders ($s, $mod, [switch]$Odd) {
+    $d = "$($s.Root)\GAMMA\mods\$mod\gamedata\shaders\r3"
+    $ps = "#include `"common.h`"`r`n#include `"sload.h`"`r`nf_deffer main( p_bumped I )`r`n{`r`n`tsurface_bumped S = sload(I);`r`n`tfloat3 Ne = mul(float3x3(I.M1, I.M2, I.M3), S.normal);`r`n}`r`n"
+    $fl = "#include `"sload.h`"`r`nf_deffer main( p_flat I )`r`n{`r`n`tfloat ms = xmaterial;`r`n`tO = pack_gbuffer(Ne, P, float4( D.rgb, def_gloss ));`r`n}`r`n"
+    $sk = (0..4 | ForEach-Object { "v2p_flat main(v_model_skinned_$_ v) { return _main(skinning_$_(v)); }" }) -join "`r`n"
+    $vs = "v2p_flat _main( v_model I )`r`n{`r`n`tv2p_flat O;`r`n`treturn O;`r`n}`r`nv2p_flat main(v_model v) { return _main(v); }`r`n$sk`r`n"
+    foreach ($f in 'deffer_base_bump.ps', 'deffer_base_aref_bump.ps') { W "$d\$f" $ps }
+    foreach ($f in 'deffer_base_flat.ps', 'deffer_base_aref_flat.ps') { W "$d\$f" $fl }
+    W "$d\deffer_model_bump.vs" $vs
+    W "$d\deffer_model_flat.vs" $(if ($Odd) { 'something new' } else { $vs })
+    Add-ModLine $s "+$mod"
+}
+$scenarios['S80_gpu_blood_addon'] = {
+    $s = New-Scenario 'S80_gpu_blood_addon'
+    Add-TrohmZips $s
+    Add-BodyShaders $s 'My Shaders'
+    W "$($s.Root)\GAMMA\mods\Trohm Slop Fixes\gamedata\shaders\r3\deffer_base_bump.ps" 'trohm test build bind_data'
+    Add-ModLine $s '+Trohm Slop Fixes'
+    W "$($s.Root)\GAMMA\mods\My Shaders\gamedata\shaders\r3\pp_blur.ps" 'not a version we know'
+    $pre = Snap $s.Root
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $a = "$($s.Root)\GAMMA\mods\$trohmAddon\gamedata\shaders\r3"
+    Check (@(Get-ChildItem -LiteralPath $a -File).Count -eq 6) "six body shaders, nothing else"
+    Check ((T "$a\deffer_base_bump.ps") -match 'surface_bumped S[\s\S]*apply_gpu_blood_wounds_view\(I\.RDrops[\s\S]*float3 Ne') "bump: wounds go between the surface and its normal, from the player's file"
+    Check ((T "$a\deffer_base_flat.ps") -match 'float4\( D\.rgb, wound_gloss \)') "flat: the gbuffer takes the wound gloss"
+    Check (([regex]::Matches((T "$a\deffer_model_flat.vs"), 'u_position\(v\.P\)')).Count -eq 5) "all five skinned mains pass the bind position"
+    Check (-not (Test-Path -LiteralPath "$a\pp_blur.ps")) "a pp_blur.ps that is not the original of Trohm's fix is left alone"
+    Check ((ML $s) -contains '-Trohm Slop Fixes') "Trohm's own test build is unticked"
+    Check ((ML $s) -contains "+$trohmAddon") "add-on ticked"
+    Check ([Array]::IndexOf((ML $s), "+$trohmAddon") -lt [Array]::IndexOf((ML $s), '+My Shaders')) "add-on is above the player's shaders"
+    Check ((ML $s) -contains "-$xtrohm") "xTrohm Blood Decals installed unticked"
+    W "$($s.Root)\$mlRel" (((ML $s) -replace [regex]::Escape("-$xtrohm"), "+$xtrohm") -join "`r`n")
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$xtrohm") "re-run keeps xTrohm ticked when the player ticked it"
+    Check (([regex]::Matches((T "$a\deffer_base_bump.ps"), 'gpu_blood_wounds\.h')).Count -eq 1) "re-run: patched once"
+}
+$scenarios['S81_gpu_blood_unknown_layout'] = {
+    $s = New-Scenario 'S81_gpu_blood_unknown_layout'
+    Add-TrohmZips $s
+    Add-BodyShaders $s 'Odd Shaders' -Odd
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check (-not (Test-Path -LiteralPath "$($s.Root)\GAMMA\mods\$trohmAddon")) "one unknown shader: no body shader is changed"
+    Check ($script:lastOut -match 'keeps the old blood') "and the installer says so"
+}
+$scenarios['S82_near_blur_once'] = {
+    foreach ($case in @(@('0.', '0.26', 'the 0 an older pack wrote becomes 0.26'), @('1.', '1.', 'a value the player set stays'))) {
+        $s = New-Scenario "S82_near_blur_$($case[0])x"
+        $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+        # what a v0.7.9 install left behind
+        $f = "$($s.Pack)\install.ps1"; $now = T $f
+        W $f ($now -replace "('r__svp_near_blur'\s*=\s*)'0\.26'", "`$1'0.'")
+        $c = Install $s
+        Check ($c -eq 0) "old install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        Check ((T $ltx) -match '(?m)^r__svp_near_blur 0\.\s*$') "old pack wrote 0"
+        W $f $now
+        W $ltx ((T $ltx) -replace '(?m)^r__svp_near_blur 0\.', "r__svp_near_blur $($case[0])")
+        $c = Install $s
+        Check ($c -eq 0) "update exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        Check ((T $ltx) -match "(?m)^r__svp_near_blur $([regex]::Escape($case[1]))\s*`$") $case[2]
+        W $ltx ((T $ltx) -replace '(?m)^r__svp_near_blur \S+', 'r__svp_near_blur 0')
+        $c = Install $s
+        if ($case[0] -eq '0.') { Check ((T $ltx) -match '(?m)^r__svp_near_blur 0\s*$') "switched off again by the player after that: stays off" }
+    }
 }
 
 # --- run ---------------------------------------------------------------------

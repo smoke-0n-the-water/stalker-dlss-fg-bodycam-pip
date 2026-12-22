@@ -1,0 +1,144 @@
+-- Runtime compatibility & stability fix for 3DSS thermal batteries + UTLF tactical lights + mark/magnifier switches.
+-- 1. Prevents UTLF from duplicating 100% batteries (strict '>' bug in utlf_battery.try_insert_battery)
+--    and cleanly arbitrates battery drag-drop between UTLF lights and 3DSS thermal scopes on the same weapon.
+-- 2. Prevents z_mark_switch's switch_magnifier wrapper from overwriting a thermal scope's clamped mark
+--    with a stale optical mark (>= 2, which silently disables thermal rendering), and keeps the 3DSS shader bus in sync.
+
+local utlf_hooked = false
+local mag_hooked = false
+local mag_hook_attempts = 0
+
+local function sync_thermal_weapon(wpn)
+	if not (wpn and IsWeapon(wpn)) then return end
+	if not (db.actor and db.actor:active_item() and db.actor:active_item():id() == wpn:id()) then return end
+
+	if z_mark_switch and z_mark_switch.refresh_weapon then
+		pcall(z_mark_switch.refresh_weapon, wpn)
+	end
+	if z_3d_scopes and z_3d_scopes.update_shader then
+		local c_wpn = wpn:cast_Weapon()
+		local zoom_type = c_wpn and c_wpn:GetZoomType() or 0
+		pcall(z_3d_scopes.update_shader, wpn, zoom_type)
+	end
+end
+
+local function install_utlf_battery_router()
+	if utlf_hooked then return true end
+	if not (utlf_battery and type(utlf_battery.try_insert_battery) == "function" and utlf_core) then
+		return false
+	end
+
+	local orig_try_insert = utlf_battery.try_insert_battery
+	utlf_battery.try_insert_battery = function(item, weapon, slot_from, slot_to)
+		if not (item and weapon and alife_object(item:id())) then
+			return false
+		end
+
+		local is_wpn = utlf_core.safe_is_weapon and utlf_core.safe_is_weapon(weapon)
+		if not is_wpn then
+			return orig_try_insert(item, weapon, slot_from, slot_to)
+		end
+
+		local inserted_charge = utlf_battery.item_charge and utlf_battery.item_charge(item) or item:condition()
+		local thermal_needs, thermal_charge = false, 1
+		if z_3dss_thermal_battery and z_3dss_thermal_battery.needs_battery_for_drop then
+			thermal_needs, thermal_charge = z_3dss_thermal_battery.needs_battery_for_drop(weapon, item:section(), inserted_charge)
+		end
+
+		if utlf_core.battery_enabled and utlf_core.battery_enabled() then
+			local weapon_profile = utlf_core.profile_for_section and utlf_core.profile_for_section(weapon:section())
+			local profile = utlf_battery.profile_for_weapon and utlf_battery.profile_for_weapon(weapon, weapon_profile)
+			local accepted = profile and utlf_core.battery_type_for_profile and utlf_core.battery_type_for_profile(profile)
+			if profile and item:section() == accepted then
+				local current = utlf_battery.battery_state_for_weapon and utlf_battery.battery_state_for_weapon(weapon, profile, true)
+				local utlf_charge = current and tonumber(current.charge) or 0
+
+				-- If the weapon's thermal scope needs charge and either the UTLF light is already at/above
+				-- the battery's charge or the thermal scope is at least as depleted as the light, yield to 3DSS.
+				if thermal_needs and (utlf_charge >= inserted_charge - 0.0001 or thermal_charge <= utlf_charge + 0.0001) then
+					return false
+				end
+
+				-- Fix UTLF's strict '>' check: never consume & respawn a battery when the light already has
+				-- equal or higher charge (which previously created duplicate 100% batteries).
+				if utlf_charge >= inserted_charge - 0.0001 then
+					if not thermal_needs then
+						if actor_menu and actor_menu.set_msg then
+							pcall(actor_menu.set_msg, 1, game.translate_string("ui_st_battery_more_power"))
+						end
+						return true
+					end
+					return false
+				end
+			end
+		end
+
+		return orig_try_insert(item, weapon, slot_from, slot_to)
+	end
+
+	utlf_hooked = true
+	printf("[TrohmThermalFix] UTLF/3DSS battery drop router installed")
+	return true
+end
+
+local function install_magnifier_thermal_sync()
+	if mag_hooked then return true end
+	if not (magnifier_switch and type(magnifier_switch.switch_magnifier) == "function") then
+		return false
+	end
+
+	-- Wait briefly so z_mark_switch's actor_on_update wrapper installs first, then wrap outside it
+	-- so we always re-clamp marks & re-push the thermal shader state AFTER z_mark_switch finishes.
+	mag_hook_attempts = mag_hook_attempts + 1
+	if mag_hook_attempts < 3 then
+		return false
+	end
+
+	local orig_switch = magnifier_switch.switch_magnifier
+	magnifier_switch.switch_magnifier = function(wpn, sec, new_sec, requested_state, ...)
+		local result = orig_switch(wpn, sec, new_sec, requested_state, ...)
+		local target = wpn or (db.actor and db.actor:active_item())
+		if result and type(result.id) == "function" then
+			target = result
+		end
+		if target then
+			sync_thermal_weapon(target)
+			local target_id = target:id()
+			if CreateTimeEvent then
+				RemoveTimeEvent("trohm_thermal_sync", tostring(target_id))
+				CreateTimeEvent("trohm_thermal_sync", tostring(target_id), 0.05, function()
+					local obj = level.object_by_id(target_id)
+					if obj then sync_thermal_weapon(obj) end
+					return true
+				end)
+			end
+		end
+		return result
+	end
+
+	mag_hooked = true
+	printf("[TrohmThermalFix] Magnifier/markswitch thermal sync installed")
+	return true
+end
+
+local function on_update_install()
+	install_utlf_battery_router()
+	install_magnifier_thermal_sync()
+	if utlf_hooked and mag_hooked then
+		UnregisterScriptCallback("actor_on_update", on_update_install)
+	end
+end
+
+local function on_weapon_zoom_in(wpn)
+	if not (wpn and z_3d_scopes and z_3d_scopes.parse_parameters) then return end
+	local ok, info = pcall(z_3d_scopes.parse_parameters, wpn)
+	if ok and info and (tonumber(info.s3ds_image_type) or 0) >= 2 then
+		sync_thermal_weapon(wpn)
+	end
+end
+
+function on_game_start()
+	install_utlf_battery_router()
+	RegisterScriptCallback("actor_on_update", on_update_install)
+	RegisterScriptCallback("actor_on_weapon_zoom_in", on_weapon_zoom_in)
+end
