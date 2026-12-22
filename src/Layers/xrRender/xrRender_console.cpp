@@ -37,6 +37,10 @@ xr_token upscaler_sunshafts_token[] = {
     {"raw", UPSCALER_SUNSHAFTS_RAW}, {nullptr, 0}
 };
 int ps_r_dlss_hdr_input = 1;
+#if defined(USE_DX11)
+// 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable).
+int ps_r_upscaler_no_ads_reset = 1;
+#endif
 xr_token dlss_preset_token[] = {
     {"default", 0}, {"j", 10}, {"k", 11}, {"l", 12}, {"m", 13}, {nullptr, 0}
 };
@@ -2241,6 +2245,8 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r_upscaler_scope_after", &ps_r_upscaler_scope_after, 0, 1);
 	// Linear HDR input for DLSS, with a reversible curve around it; needs vid_restart
 	CMD4(CCC_Integer, "r_dlss_hdr_input", &ps_r_dlss_hdr_input, 0, 1);
+	// 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable)
+	CMD4(CCC_Integer, "r_upscaler_no_ads_reset", &ps_r_upscaler_no_ads_reset, 0, 1);
 	// 1 = upscaler input (render resolution, stretched), 2 = motion vectors
 	CMD4(CCC_UnsavedInteger, "r_upscaler_debug", &ps_r_upscaler_debug, 0, 2);
 	// With the post chain after the upscaler: sunshafts before it (upscaled), or after it with the
