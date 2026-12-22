@@ -90,7 +90,7 @@ r_dx12_allow_local_dll 1
 
 2. **PiP scopes (`r__svp_lens_after_upscale 1`)**
    The engine and the installer ship this **off** (`0`), because it costs FPS on every frame. With AMD DLSS 5, turn it on: menu row **Sharp scope lens, scoped (PiP)**, or `r__svp_lens_after_upscale 1` followed by `vid_restart`. DLSS-NR then runs only on the main scene and never alters the magnified scope glass.
-   It also stops the picture flickering when you aim in and out: `r_upscaler_no_ads_reset 1` (the default) keeps the upscaler history across aiming, and it can only do that with the lens setting on. `r_upscaler_no_ads_reset 0` restores the old resets and applies at once.
+   Leave it off if you only want to stop the picture flickering when you aim in and out: `r_upscaler_no_ads_reset 1` (the default) does that with the lens setting on or off. `0` restores the old resets and applies at once.
 
 3. **Linux / Proton launch options**
    - Set `WINEDLLOVERRIDES="dxgi=n,b"` so Proton loads OptiScaler's local `dxgi.dll` ahead of the builtin.

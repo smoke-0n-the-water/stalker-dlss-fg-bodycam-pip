@@ -1961,6 +1961,41 @@ $scenarios['S86_reload_fix'] = {
     Check ([Array]::IndexOf((ML $s), "+$z") -ge 0 -and [Array]::IndexOf((ML $s), "+$z") -lt [Array]::IndexOf((ML $s), '+Oleh')) "ticked, above the mod it fixes"
 }
 
+# --- no performance regressions (Walter's rule, docs/DISTRIBUTION.md): a setting that costs FPS ships off ----------
+$scenarios['S87_no_fps_regression'] = {
+    $script:scenario = 'S87_no_fps_regression'
+    Write-Host "  $($script:scenario)"
+    $repo = Split-Path -Parent $src
+    # engine defaults: raising one of these needs a benchmark and Walter's OK first
+    $cpp = (T "$repo\src\Layers\xrRender\svp_console.cpp") + (T "$repo\src\Layers\xrRender\xrRender_console.cpp")
+    foreach ($d in @(@('ps_r__svp_lens_after_upscale', 0), @('ps_r_upscaler_post_after', 0), @('ps_r__svp_supersample', 1.2),
+                     @('ps_r__svp_lens_shooter', 0), @('ps_r__svp_sss_sun', 0), @('ps_r__svp_wpn_dof', 0))) {
+        $m = [regex]::Match($cpp, "(?m)^(?:int|float|u32) $($d[0]) = ([0-9.]+)f?;")
+        Check ($m.Success -and [double]::Parse($m.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) -le $d[1]) "engine default $($d[0]) is at most $($d[1]) (found '$($m.Groups[1].Value)')"
+    }
+    Check ($cpp -match '(?m)^int ps_r__svp_skip_volumetric = 1;') "engine default: no volumetric lights in the scope pass"
+    # the installer and both copies of the menu agree
+    Check ((T "$src\install.ps1") -match "(?m)^\s*'r__svp_lens_after_upscale'\s*=\s*'0'") "installer writes r__svp_lens_after_upscale 0"
+    foreach ($g in 'gamedata', 'extras\dlss_gamma\gamedata') {
+        Check ((T "$repo\$g\scripts\modxml_dlss_options.script") -match 'id = "svp_lens_after_upscale", type = "list", val = 0,') "menu default is Off ($g)"
+    }
+    # v0.7.8 shipped with it on and its installer did not touch it: the update turns the saved 1 off, once
+    $s = New-Scenario 'S87_no_fps_regression'
+    $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+    $f = "$($s.Pack)\install.ps1"; $now = T $f
+    W $f ($now -replace "(?m)^\s*'r__svp_lens_after_upscale'.*\r?\n", '')
+    $c = Install $s
+    Check ($c -eq 0) "old install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    W $ltx ((T $ltx).TrimEnd() + "`r`nr__svp_lens_after_upscale 1`r`n")
+    W $f $now
+    $c = Install $s
+    Check ($c -eq 0) "update exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T $ltx) -match '(?m)^r__svp_lens_after_upscale 0\s*$' -and (T $ltx) -notmatch '(?m)^r__svp_lens_after_upscale 1') "the 1 saved by v0.7.8 becomes 0"
+    W $ltx ((T $ltx) -replace '(?m)^r__svp_lens_after_upscale 0', 'r__svp_lens_after_upscale 1')
+    $c = Install $s
+    Check ((T $ltx) -match '(?m)^r__svp_lens_after_upscale 1\s*$') "switched on by the player after that: stays on"
+}
+
 # --- run ---------------------------------------------------------------------
 Write-Host "Slop-Ray installer tests in $base"
 foreach ($k in $scenarios.Keys) {

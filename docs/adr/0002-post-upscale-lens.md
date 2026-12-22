@@ -2,6 +2,8 @@
 
 Date: 2026-12-16, revised 2026-12-17. Decided by Walter.
 
+Update v0.7.9: `r__svp_lens_after_upscale` is **0 by default**, because the display-size post chain costs FPS on every frame, and it stays 0 (docs/DISTRIBUTION.md, No performance regressions). Since v0.8.0 the upscaler history is kept on aiming in and out in both modes.
+
 ## Context
 
 With DLSS or FSR on, our PiP Scopes looked blurry and tree branches and leaves flickered inside the lens. Trohm's sss24DLSS build (Bodycam 0.4.1 + SSS 24 + Streamline DLSS, DX11 only) looked sharp on the same scopes.
@@ -16,7 +18,7 @@ Running the post chain after reconstruction only on scoped frames would flip the
 
 ## Decision
 
-1. With `r__svp_lens_after_upscale 1` (default) every frame runs the post chain after reconstruction (the twins machinery of `r_upscaler_post_after`), scoped or not, so the order never flips.
+1. With `r__svp_lens_after_upscale 1` every frame runs the post chain after reconstruction (the twins machinery of `r_upscaler_post_after`), scoped or not, so the order never flips.
 2. The late lens slot (Reference image, deferred glass image pass, `phase_3DSSReticle`, forward physical glass) runs after reconstruction at display size and before the post chain, so the post chain grades it. The Reference image's intermediates are display-sized there.
 3. The reticle glow targets have the size of the frame the lenses are drawn into (display size in this mode).
 4. The upscaler history is not reset when aiming in or swapping optics; the scope render gets no upscaler mip bias, and the main view's bias is `log2(render / display)` without `r__tf_mipbias` on top.

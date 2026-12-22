@@ -36,3 +36,12 @@ exceptions are passes the engine creates when another mod is installed:
 
 Everything that patches 3DSS, SSS, Beef's NVG, Boomsticks or GAMMA scripts, and the GAMMA weapon rows
 for PiP's data tables (DLTX `mod_pip_*_gamma_patch.ltx`), belongs in the Bodycam GAMMA Patch.
+
+## No performance regressions
+
+This holds for every feature and every release.
+
+- A feature that costs FPS ships **off** by default. Turning it on is the player's choice, and its menu text says what it costs.
+- A fix must work with the default settings. If it only works with a costly setting on, it is not finished.
+- Before a release, both exes are benchmarked against the previous release: same mods, same settings, same route, warm-up run thrown away. If the new one is slower by more than the difference between repeated runs, it does not ship.
+- The installer test `S87_no_fps_regression` holds the costly settings to their cheap defaults. Do not raise a limit there without a benchmark and the maintainer's approval.
