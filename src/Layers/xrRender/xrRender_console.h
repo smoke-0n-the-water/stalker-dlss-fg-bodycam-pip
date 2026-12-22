@@ -46,6 +46,10 @@ extern ECORE_API bool r_amd_dlss5_use_dlss_dx12();
 extern ECORE_API bool r_amd_dlss5_allow_unsigned_proxy();
 extern ECORE_API bool r_amd_dlss5_allow_local_d3d12();
 #endif
+#if defined(USE_DX11)
+// 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable).
+extern ECORE_API int ps_r_upscaler_no_ads_reset;
+#endif
 extern ECORE_API int trees_branches_cullmode;
 extern ECORE_API int trees_trunk_alphamask;
 extern ECORE_API Fvector3 ps_ssfx_sun_resolution;

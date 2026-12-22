@@ -247,9 +247,10 @@ void CaptureScene()
     // tight gap there or a genuine discontinuity goes undetected and the history is not cut.
     const u32 maxGap = (!Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())
         ? Device.m_SecondViewport.GetSVPFrameDelay() : 1;
+    const float fgFovCutThreshold = ps_r_upscaler_no_ads_reset ? 60.f : 10.f;
     const bool cut = !havePrevious || Device.dwFrame <= previousFrame || Device.dwFrame - previousFrame > maxGap ||
         previousPosition.distance_to_sqr(Device.vCameraPosition) > 64.f ||
-        previousDirection.dotproduct(Device.vCameraDirection) < .25f || _abs(previousFov - Device.fFOV) > 10.f;
+        previousDirection.dotproduct(Device.vCameraDirection) < .25f || _abs(previousFov - Device.fFOV) > fgFovCutThreshold;
     Fmatrix inverseProjection, inverseCurrent, clipToPrevious, previousToClip;
     // Projective matrices: Fmatrix::invert is a 4x3 affine inverse, so use the full 4x4 one.
     D3DXMatrixInverse((D3DXMATRIX*)&inverseProjection, nullptr, (D3DXMATRIX*)&Device.mProject);

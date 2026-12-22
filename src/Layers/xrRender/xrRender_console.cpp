@@ -73,6 +73,10 @@ bool r_amd_dlss5_allow_non_nvidia()
 	return ps_r_dlss_allow_non_nvidia != 0 || ps_r_amd_dlss5_mode != 0;
 }
 #endif
+#if defined(USE_DX11)
+// 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable).
+int ps_r_upscaler_no_ads_reset = 1;
+#endif
 xr_token dlss_preset_token[] = {
     {"default", 0}, {"j", 10}, {"k", 11}, {"l", 12}, {"m", 13}, {nullptr, 0}
 };
@@ -2379,6 +2383,8 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r_dlss_allow_non_nvidia", &ps_r_dlss_allow_non_nvidia, 0, 1);
 	// OS-aware AMD DLSS5 spoofing mode: off, auto (detect Wine/Proton), linux, windows; needs vid_restart
 	CMD3(CCC_Token, "r_amd_dlss5_mode", &ps_r_amd_dlss5_mode, amd_dlss5_mode_token);
+	// 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable)
+	CMD4(CCC_Integer, "r_upscaler_no_ads_reset", &ps_r_upscaler_no_ads_reset, 0, 1);
 	// 1 = upscaler input (render resolution, stretched), 2 = motion vectors
 	CMD4(CCC_UnsavedInteger, "r_upscaler_debug", &ps_r_upscaler_debug, 0, 2);
 	// With the post chain after the upscaler: sunshafts before it (upscaled), or after it with the
