@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<string_table>
+    <string id="ui_mm_menu_smooth_motion">
+        <text>Smooth Motion</text>
+    </string>
+    <string id="ui_mm_title_video_smooth_motion">
+        <text>Smooth Motion Nuclear Automatic Reset</text>
+    </string>
+    <string id="ui_mm_video_smooth_motion_alttab_reset">
+        <text>Smooth Motion Nuclear Automatic Reset</text>
+    </string>
+    <string id="ui_mm_video_smooth_motion_alttab_reset_desc">
+        <text>When ON, automatically runs a full DX11 Nuclear Reset (destroys and recreates the DXGI SwapChain and re-enumerates the display pipeline) when returning to the game after Alt-Tab. This resynchronizes NVIDIA Smooth Motion and clears post-Alt-Tab stuttering or added latency (the screen will briefly blink black for ~1 second). When OFF, does nothing on Alt-Tab. DX11 only (completely inactive in DX12). Console command: r__smooth_motion_reset</text>
+    </string>
+    <string id="ui_mm_desc_video_smooth_motion_alttab_reset">
+        <text>ON: Automatically destroys and recreates the DX11 SwapChain + re-enumerates the display pipeline whenever you return from Alt-Tab (~1s screen blink), forcing NVIDIA Smooth Motion to resynchronize cleanly.\nOFF: Does nothing on Alt-Tab.\n\nManual console command: r__smooth_motion_reset (or r__smooth_motion_reset 1 for fast SwapChain-only rebuild).</text>
+    </string>
+    <string id="ui_mm_lst_sm_reset_off">
+        <text>Off</text>
+    </string>
+    <string id="ui_mm_lst_sm_reset_on">
+        <text>On</text>
+    </string>
+    <string id="ui_mm_video_smooth_motion_run_now">
+        <text>Run Nuclear Reset Now</text>
+    </string>
+    <string id="ui_mm_video_smooth_motion_run_now_desc">
+        <text>Immediately executes a full DX11 SwapChain + Display Nuclear Reset (same as typing r__smooth_motion_reset in the console).</text>
+    </string>
+</string_table>

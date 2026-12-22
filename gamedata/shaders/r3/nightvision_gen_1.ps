@@ -1,0 +1,129 @@
+///////////////////////////////////////////////////////
+//      BEEF'S SHADER BASED NIGHT VISION EFFECT      //
+///////////////////////////////////////////////////////
+// Huge credit TO LVutner from Anomaly Discord, who  //
+// literally taught me everything I know, to Sky4Ace //
+// who's simple_blur function I've adapted for this  //
+// shader, and to Meltac, who provided some advice   //
+// and inspiration for developing this shader.       //
+///////////////////////////////////////////////////////
+// Note: You are free to distribute and adapt this   //
+// Shader and any components, just please provide    //
+// credit to myself and/or the above individuals. I  //
+// have provided credit for individual functions and //
+// their original authors where applicable.	- BEEF   //
+///////////////////////////////////////////////////////
+
+#include "night_vision.h"
+#include "common.h"
+
+float3 bokeh_pass_3 (float image, float2 tc)
+{
+	float Pi = 6.28318530718; float blur_directions = 8.0; float blur_quality = 4.0; float blur_radius = 5; float3 color = 0.0f; float3 color_average = 0.0f;
+	float light_avgs = 0.0f; float weight = 0.0f; float total_weight = 0.0f;
+	for(float i=1.0; i<=blur_quality; i++) { for( float d=0.0; d<Pi; d+=Pi/blur_directions) {
+		color = s_blur_8.SampleLevel(smp_rtlinear, tc + (float2(cos(d),sin(d))*blur_radius*i/screen_res.xy),0).rgb;
+		color += s_blur_4.SampleLevel(smp_rtlinear, tc + (float2(cos(d),sin(d))*blur_radius*i/screen_res.xy),0).rgb;
+		if (color.g > 0.0f) { color.g *= 1.0f; light_avgs += 1.0f;}	else {light_avgs += 0.5;} color_average += color; } } image = color_average.g / light_avgs;
+	return image;
+}
+
+float4 main(p_screen I) : SV_Target
+{
+	float2 corrected_texturecoords = aspect_ratio_correction(I.tc0);
+
+	float3 image = s_image.Sample(smp_rtlinear, I.tc0).xyz;
+	float3 half_res_blur = s_blur_2.Sample(smp_rtlinear, I.tc0).rgb;
+
+	float lua_param_nvg_num_tubes = frac(shader_param_8.x) * 10.0f;
+	if (compute_lens_mask(corrected_texturecoords, lua_param_nvg_num_tubes) == 1)
+	{
+		float3 eighth_res_bloom = s_blur_8.Sample(smp_rtlinear, I.tc0).rgb;
+		float3 quarter_res_bloom = s_blur_4.Sample(smp_rtlinear, I.tc0).rgb;
+
+		float4 jitter = float4(
+			frac(sin(dot(I.tc0, float2(12.0, 78.0) + (timers.x) )) * 12345.0),
+			frac(sin(dot(I.tc0-fmod(I.tc0,float2(3.0,3.0)/screen_res.xy), float2(12.0, 78.0) + (timers.x) )) * 22738.0),
+			frac(sin(dot(I.tc0-fmod(I.tc0,float2(3.0,3.0)/screen_res.xy), float2(12.0, 78.0) + (timers.x) )) * 78372.0),
+			frac(sin(dot(I.tc0, float2(12.0, 78.0) + (timers.x) )) * 37857.0));
+
+		float depth = blurred_depth(I.tc0);
+
+		// Controlled optical near-focus softening: preserves crisp upscaled weapon/arm detail
+		// instead of replacing 100% of near HUD geometry with low-res half_res_blur.
+		float near_blur = clamp((1.0f - smoothstep(0.15f, 3.5f, depth)) * 0.35f, 0.08f, 0.35f);
+		image = lerp(image, half_res_blur, near_blur);
+
+		if (depth < 1000)
+		{
+			float light_att = pow(1.0f-(smoothstep(5,300,depth)),0.5);
+			if ((image.r+image.g) < 0.9f)
+			{
+				image.r *= (light_att+0.1f);
+			}
+		}
+
+		// GLITCH EFFECT
+		float lua_param_glitch_power = fmod(shader_param_8.z,1.0f);
+		if (lua_param_glitch_power > 0.0f)
+		{
+			image = lerp(image, glitchEffect(image, I.tc0, lua_param_glitch_power),0.9);
+		}
+
+		// APPLY BLOOM / WASHOUT
+		float addon = bokeh_pass_3( (eighth_res_bloom.g + quarter_res_bloom.g),I.tc0);
+		float addon_hard = max(addon - 0.7,0.0) * 2.0f;
+		float addon_soft = (max(half_res_blur.g - 0.6,0.0f) / 0.6) / 1.0f;
+		image = image + (float3)addon_soft + (float3)addon_hard;
+
+		// APPLY CRT EFFECT
+		image = lerp(image,make_crt_ified(half_res_blur, I.tc0),gen_1_crt_effect_factor);
+
+		// APPLY NOISE
+		float lua_param_nvg_gain_current = floor(shader_param_8.y) / 10.0f;
+		image.r += jitter.y * (gen_1_nvg_noise_factor * (pow(lua_param_nvg_gain_current,0.5) ));
+
+		// APPLY SCINTILLATION EFFECT
+		if (jitter.z > (gen_1_scintillation_constant - ( (1.0-gen_1_scintillation_constant) * (lua_param_nvg_gain_current - 1.0f) ) ) )
+		{ image.r = 1.0f; }
+
+		// APPLY IMAGE COLOR CORRECTION AND MAKE BRIGHT SPOTS WHITE
+		image.rgb = saturate(image.r) * gen_1_saturation_color;
+		if (image.g >= 0.95)
+		{
+			image.rgb = pow(image.ggg,2);
+		}
+
+		// APPLY VIGNETTE
+		float lua_param_vignette_current = floor(shader_param_8.z) / 100.0f;
+		float vignette = calc_vignette(lua_param_nvg_num_tubes, I.tc0, lua_param_vignette_current);
+		image = clamp(image,0.0,1.0);
+		image *= vignette;
+
+		return float4(image, 1.0);
+	}
+	else
+	{
+		float lua_param_nvg_mode = frac(shader_param_8.w) * 10;
+
+		if (abs(lua_param_nvg_mode-0.0) <= 0.01)
+		{
+			image = half_res_blur;
+			image = clamp(image,0.0,1.0);
+		}
+		else if (abs(lua_param_nvg_mode-1.0) <= 0.01)
+		{
+			image = float3(0.0,0.0,0.0);
+		}
+		else if (abs(lua_param_nvg_mode-2.0) <= 0.01)
+		{
+			image = clamp(image,0.0,1.0);
+		}
+		else if (abs(lua_param_nvg_mode-3.0) <= 0.01)
+		{
+			image = clamp(image,0.0,1.0);
+		}
+
+		return float4(image, 1.0);
+	}
+}

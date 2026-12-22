@@ -1,0 +1,34 @@
+// Exclusive PiP laser impact dot composite (runs after lens-flare / highlight filters).
+// Preserves saturated laser hue, prevents white blowout or lens-flare ghosts at any zoom,
+// and tracks anomaly/poltergeist electrical flicker in lockstep with the laser beam.
+#include "common.h"
+
+Texture2D s_laser_dot;
+uniform float4 svp_laser_dot_params; // x brightness scale, y hdrReference (1 = linear HDR, 0 = LDR), z flickerMult (0..1), w timeSeconds
+
+float4 main(p_screen I, float4 pos2d : SV_POSITION) : SV_Target
+{
+	float flickerMult = saturate(svp_laser_dot_params.z);
+	if (flickerMult <= 0.001f)
+		discard;
+
+	float3 dotRgb = s_laser_dot.Load(int3(pos2d.xy, 0)).rgb;
+	float peak = max(dotRgb.r, max(dotRgb.g, dotRgb.b));
+	if (peak <= 1e-4f)
+		discard;
+
+	// Keep pure saturated laser diode color (red, green, blue, or custom MCM hue)
+	// while smoothly compressing peak intensity so the dot never clips to a white blob.
+	float3 chroma = dotRgb / peak;
+	float compressed = (peak / (1.0f + peak * 0.85f)) * max(svp_laser_dot_params.x, 0.05f);
+
+	// In Reference linear HDR (already past phase_scope_reference_filters), convert gently
+	// into controlled linear radiance so tone mapping keeps a crisp saturated pinpoint dot.
+	float3 outRgb = chroma * compressed;
+	if (svp_laser_dot_params.y > 0.5f)
+		outRgb = pow(saturate(outRgb), 1.35f) * max(svp_laser_dot_params.x, 0.05f) * 1.4f;
+
+	outRgb *= flickerMult;
+
+	return float4(outRgb, 0.0f);
+}

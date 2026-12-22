@@ -536,6 +536,23 @@ extern ECORE_API int ps_r__device_state_interval;
 // 0 scans every constant buffer slot on every draw like today, 1 walks only the bound slots, 2 also runs the full scan and reports misses
 extern ECORE_API int ps_r__cb_dirty_list;
 
+// New Blood Decal Engine (GPU bind-pose wound buffer for permanent zero-stall model decals)
+extern ECORE_API int ps_r__gpu_blood_decals;
+extern ECORE_API int ps_r__gpu_blood_max_wounds_enable;
+extern ECORE_API int ps_r__gpu_blood_max_wounds;
+extern ECORE_API int ps_r__gpu_blood_intensity_enable;
+extern ECORE_API float ps_r__gpu_blood_intensity;
+extern ECORE_API int ps_r__gpu_blood_size_enable;
+extern ECORE_API float ps_r__gpu_blood_size_scale;
+extern ECORE_API int ps_r__blood_particle_throttle;
+extern ECORE_API int ps_r__blood_particle_cooldown_ms;
+extern ECORE_API int ps_r__gpu_blood_style;
+extern ECORE_API float ps_r__gpu_blood_drip;
+extern ECORE_API float ps_r__gpu_blood_depth;
+extern ECORE_API float ps_r__gpu_blood_soak;
+extern ECORE_API float ps_r__gpu_blood_redness;
+extern ECORE_API float ps_r__gpu_blood_hole_size;
+
 
 extern void xrRender_initconsole();
 extern BOOL xrRender_test_hw();

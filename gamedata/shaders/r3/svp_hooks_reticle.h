@@ -3,6 +3,7 @@
 #define SVP_HOOKS_RETICLE_INCLUDED
 
 #include "svp_hooks_common.h"
+#include "scope_lens_chart.h"
 
 bool svp_reticle_kill_chroma()
 {
@@ -24,7 +25,7 @@ float2 svp_reticle_tangent(Scope S, float2 V_tangent)
 		float slope = (svp_optics.z > 0.0001) ? svp_optics.z : svp_optics.x;
 		return -(S.tc0 - 0.5) * slope;
 	}
-	return V_tangent.xy;
+	return scope_lens_bitmap_tangent(S.tc0);
 }
 
 // Sight reticle. true PiP adds a true-scale parallax term (svp_optics.y) on the pip tangent
@@ -38,11 +39,11 @@ float2 svp_reticle_t_field(Scope S, float2 V_tangent)
 }
 
 #ifndef SVP_RETICLE_FLIP_TEST
-#define SVP_RETICLE_FLIP_TEST(S) (ddy(S.tc0.y) < 0.0)
+#define SVP_RETICLE_FLIP_TEST(S) scope_lens_uv_mirrored(S.tc0)
 #endif
 
 // mirror the sample V around the reticle center under true PiP so it matches the auto-flipped world
-// same raw mesh UV test as the image chunk so the two can never disagree
+// same mesh UV test as the image chunk so the two can never disagree
 void svp_reticle_flip(inout float2 reticle_tc, inout float2 reticle_lens_tc, Scope S)
 {
 	if (RETICLE_TYPE != RT_SCREEN && RETICLE_TYPE != RT_FLAT_SCREEN
@@ -59,8 +60,11 @@ void svp_reticle_follow_barrel(
 {
 	if (svp_physical_optics_active() && svp_barrel_alignment.z > 0.5)
 	{
+		// Match svp_reticle_tangent's exact sine slope (svp_optics.z) so reticle alignment
+		// lands directly on the projectile convergence point without linear-tangent over-shift.
+		const float slope = (svp_optics.z > 0.0001) ? svp_optics.z : svp_optics.x;
 		const float projection_slope = 1.0
-			+ projection_distance * svp_effective_mas(mas_scale()) * svp_optics.x;
+			+ projection_distance * svp_effective_mas(mas_scale()) * slope;
 		const float2 correction = svp_barrel_alignment.xy
 			* max(projection_slope, 0.001);
 		reticle_tc -= correction / max(reticle_scale, 0.001);

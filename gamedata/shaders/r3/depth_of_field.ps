@@ -1,0 +1,63 @@
+#include "common.h"
+#include "screenspace_common.h"
+#include "screenspace_dof.h"
+#include "check_screenspace.h"
+
+#ifdef SSFX_BEEFS_NVG
+uniform float4 shader_param_8;
+
+float2x2 nvg_dof_rot(float a)
+{
+	float c, s;
+	sincos(a, s, c);
+	return float2x2(c, s, -s, c);
+}
+
+// When Beef's NVG is active, rt_Generic_0 holds NVG-encoded channels (R=luma, G=lightmap, B=albedo)
+// and s_blur_2 holds NVG depth-blur data (R=luma, G=lightmap, B=depth).
+// Running stock SSFX_DOF here double-blurs close HUD arms/weapons on top of NVG near-focus
+// and leaks s_blur_2 depth + RGB chromatic aberration offsets into the NVG channels.
+float3 SSFX_DOF_NVG_Safe(float2 tc, float3 depth, float3 img)
+{
+	// Preserve far blur (inventory / PDA / reload) without sampling s_blur_2 or applying RGB CA.
+	[branch] if (ssfx_wpn_dof_1.z > 0.0f)
+	{
+		float ratio = screen_res.y / screen_res.x;
+		float2 inv_res = float2(ratio, 1.0f) / 1080.0f;
+		float3 blur_far = img;
+		float r = 1.0f;
+		float2x2 G = nvg_dof_rot(2.399996f);
+		float2 offset = float2(0.55f, 0.55f);
+
+		for (int i = 0; i < 16; ++i)
+		{
+			r += 1.0f / r;
+			offset = mul(offset, G);
+			blur_far += s_image.SampleLevel(smp_rtlinear, tc + offset * (r - 1.0f) * inv_res, 0).rgb;
+		}
+		blur_far /= 17.0f;
+
+		float far_mask = saturate(smoothstep(1.0f, 2.4f, length(depth)) + float(depth.z <= SKY_EPS)) * ssfx_wpn_dof_1.z;
+		img = lerp(img, blur_far, far_mask);
+	}
+
+	return img;
+}
+#endif
+
+float4 main(p_screen I) : SV_TARGET
+{
+	float3 img = s_image.Sample(smp_nofilter, I.tc0).rgb;
+
+	[branch] if (ssfx_wpn_dof_1.w <= 0 && ssfx_wpn_dof_1.z <= 0)
+		return float4(img, 1.0);
+
+	float3 P = SSFX_get_position(I.tc0, 0);
+
+#ifdef SSFX_BEEFS_NVG
+	[branch] if (floor(shader_param_8.x) > 0.0f)
+		return float4(SSFX_DOF_NVG_Safe(I.tc0, P, img), 1.0);
+#endif
+
+	return float4(SSFX_DOF(I.tc0, P, img), 1.0);
+}

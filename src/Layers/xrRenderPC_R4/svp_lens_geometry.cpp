@@ -248,6 +248,14 @@ void CRender::deriveScopeLens()
 		V.box.getcenter(c); // AABB center fits a flat lens disc tighter than the bounding sphere center
 		Fmatrix m_W = lensX;
 		m_W.mulB_43(Fmatrix().translate(c));
+		// Align the eyepiece basis to the lens mesh's bind-pose UV roll (fixes canted/side-mounted
+		// scopes where the weapon rolls in ADS to bring an angled scope mesh upright).
+		if (sk)
+		{
+			Fmatrix uv_basis;
+			if (sk->SVP_LensLocalBasis(uv_basis))
+				m_W.mulB_43(uv_basis);
+		}
 		float radius = V.sphere.R;
 
 		auto* p = &Device.m_SecondViewport;
@@ -337,7 +345,9 @@ void CRender::deriveScopeLens()
 					Fvector proj;
 					proj.mad(eye, axis, fwd);
 					const float perp = wc.distance_to(proj);
-					if (perp < rr * 2.0f && (fwd + g.w) > fr)
+					// Restrict geomscan to scope-sized concentric nodes so barrels, handguards, PEQs,
+					// and suppressors ahead of the scope do not pull the fallback objective to the muzzle.
+					if (perp < rr * 1.5f && g.w < rr * 12.f && (fwd + g.w) > fr)
 						fr = fwd + g.w;
 				}
 				if (fr > 0.f)
@@ -345,8 +355,8 @@ void CRender::deriveScopeLens()
 					geom_front = fr / rr;
 					if (geom_front < 4.f)
 						geom_front = 4.f;
-					else if (geom_front > 30.f)
-						geom_front = 30.f;
+					else if (geom_front > 18.f)
+						geom_front = 18.f;
 				}
 			}
 
@@ -398,6 +408,31 @@ void CRender::deriveScopeLens()
 					p->objective.m_W = p->eyepiece.m_W; // stabilized optical axis
 					p->objective.m_W.c.set(ow); // real front-lens world position
 					p->objective.radius = OV.sphere.R;
+					have_obj = true;
+				}
+			}
+			if (!have_obj && sk)
+			{
+				// Prefer the mesh-detected physical objective lens before falling back to geomscan,
+				// keeping the PiP camera at the real front lens rather than past the barrel/front sight.
+				SLensDetection det;
+				if (sk->SVP_GetLensDetection(det) && det.ok && det.has_objective && det.offset.z > EPS &&
+					!svp_detected_eyepiece_misplaced(det.eye_center.distance_to(c), p->eyepiece.radius))
+				{
+					const float er = p->eyepiece.radius;
+					const float det_z = clampr(det.offset.z, 4.f, 22.f);
+					Fvector fwd, ri, up;
+					fwd.set(p->eyepiece.m_W.k);
+					fwd.normalize();
+					ri.set(p->eyepiece.m_W.i);
+					ri.normalize();
+					up.set(p->eyepiece.m_W.j);
+					up.normalize();
+					p->objective.m_W = p->eyepiece.m_W;
+					p->objective.m_W.c.mad(fwd, det_z * er);
+					p->objective.m_W.c.mad(ri, det.offset.x * er);
+					p->objective.m_W.c.mad(up, det.offset.y * er);
+					p->objective.radius = (det.offset.w > EPS) ? det.offset.w * er : p->eyepiece.radius;
 					have_obj = true;
 				}
 			}

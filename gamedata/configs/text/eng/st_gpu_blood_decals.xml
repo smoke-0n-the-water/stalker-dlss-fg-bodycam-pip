@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<string_table>
+    <string id="ui_mm_menu_gpu_blood">
+        <text>New Blood Engine</text>
+    </string>
+    <string id="ui_mm_title_video_gpu_blood">
+        <text>New Blood Engine</text>
+    </string>
+
+    <string id="ui_mm_lst_nbe_off">
+        <text>Off</text>
+    </string>
+    <string id="ui_mm_lst_nbe_on">
+        <text>On</text>
+    </string>
+
+    <string id="ui_mm_video_gpu_blood_enabled">
+        <text>New Blood Engine</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_enabled_desc">
+        <text>Switches between the new GPU Bind-Pose Wound Buffer and the legacy CPU skeleton wallmark system. When ON, bullet holes and glossy PBR blood splatters stay permanently locked onto NPCs and mutants with zero CPU skinning overhead and no WaitSceneRendered stalls. When OFF, restores the classic CSkeletonWallmark blood decal and particle behavior.</text>
+    </string>
+    <string id="ui_mm_desc_video_gpu_blood_enabled">
+        <text>ON: Uses the permanent GPU Bind-Pose Wound Buffer (zero CPU skinning, no shotgun WaitSceneRendered stalls, glossy wet-to-dried PBR blood wounds).\nOFF: Restores the original legacy CPU skeleton wallmarks and particle behavior.</text>
+    </string>
+
+    <!-- 1. Shotgun Blood Particle Throttle -->
+    <string id="ui_mm_video_gpu_blood_throttle_en">
+        <text>Shotgun Blood Particle Throttle</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_throttle_en_desc">
+        <text>Limits overlapping flesh-hit blood particle bursts, sounds, and background static blood wallmarks when multiple shotgun pellets strike the same target within the cooldown window. Eliminates close-range shotgun stutters while every pellet still leaves a permanent wound on the model. Uncheck to allow unlimited vanilla bursts. (r__blood_particle_throttle)</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_particle_cooldown">
+        <text>Shotgun Particle Cooldown (ms)</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_particle_cooldown_desc">
+        <text>Time window in milliseconds used to throttle redundant overlapping blood particle bursts and static background blood splatters per target (up to 2 bursts per window). Default: 45 ms. Higher values reduce particle density further during rapid fire or buckshot hits. (r__blood_particle_cooldown_ms)</text>
+    </string>
+    <string id="ui_mm_desc_video_gpu_blood_throttle">
+        <text>Prevents close-range shotgun stutters by capping redundant overlapping flesh particles and background wallmarks to 2 bursts per cooldown window (default: 45 ms). Every pellet still leaves a permanent GPU wound.</text>
+    </string>
+
+    <!-- 2. Custom Blood Intensity -->
+    <string id="ui_mm_video_gpu_blood_intensity_en">
+        <text>Custom Blood Intensity</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_intensity_en_desc">
+        <text>Enables custom control over blood wound opacity, color saturation coverage, and wet sheen strength. When unchecked, uses the engine default intensity (1.0). (r__gpu_blood_intensity_enable)</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_intensity">
+        <text>Blood Intensity</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_intensity_desc">
+        <text>Adjusts how prominent and opaque GPU blood wounds and bullet holes appear on NPC and mutant models. Default: 1.00. Range: 0.10 to 2.50. (r__gpu_blood_intensity)</text>
+    </string>
+    <string id="ui_mm_desc_video_gpu_blood_intensity">
+        <text>Controls blood coverage opacity, splatter contrast, and wet gloss strength on wounded models (default: 1.00; uncheck to lock to default).</text>
+    </string>
+
+    <!-- 3. Custom Wound Size Scale -->
+    <string id="ui_mm_video_gpu_blood_size_en">
+        <text>Custom Wound Size Scale</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_size_en_desc">
+        <text>Enables custom scaling for the physical radius of new bullet holes and blood splatters projected onto models. When unchecked, uses the engine default scale (1.0). (r__gpu_blood_size_enable)</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_size_scale">
+        <text>Wound Size Scale</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_size_scale_desc">
+        <text>Multiplies the radius of newly created GPU bullet holes and blood splatters on NPCs and mutants. Default: 1.00. Range: 0.20 to 4.00. (r__gpu_blood_size_scale)</text>
+    </string>
+    <string id="ui_mm_desc_video_gpu_blood_size">
+        <text>Scales the physical size of newly created bullet holes and blood splatters on NPCs and mutants (default: 1.00; uncheck to lock to default).</text>
+    </string>
+
+    <!-- 4. Custom Max Wounds per Model -->
+    <string id="ui_mm_video_gpu_blood_max_wounds_en">
+        <text>Custom Max Wounds per Model</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_max_wounds_en_desc">
+        <text>Enables a custom cap on how many simultaneous permanent GPU wounds can be stored on a single NPC or mutant model. When unchecked, uses the engine maximum (64). (r__gpu_blood_max_wounds_enable)</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_max_wounds">
+        <text>Max Wounds per Model</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_max_wounds_desc">
+        <text>Maximum number of permanent GPU wounds kept per NPC or mutant before the oldest slot is recycled. Tightly clustered shotgun pellets automatically coalesce into shared slots. Default: 32. Safe range: 1 to 64. (r__gpu_blood_max_wounds)</text>
+    </string>
+    <string id="ui_mm_desc_video_gpu_blood_max_wounds">
+        <text>Sets the maximum simultaneous permanent GPU wounds stored per NPC or mutant (default: 32, safe limit: 64; uncheck to use max 64).</text>
+    </string>
+
+    <!-- Reset to Defaults -->
+    <string id="ui_mm_video_gpu_blood_reset_defaults">
+        <text>Reset All to Defaults</text>
+    </string>
+    <string id="ui_mm_video_gpu_blood_reset_defaults_desc">
+        <text>Immediately restores all New Blood Engine settings to their recommended factory defaults (New Blood Engine: On, Shotgun Throttle: On / 45 ms, Blood Intensity: On / 1.00, Wound Size Scale: On / 1.00, Max Wounds per Model: On / 32) and saves user.ltx.</text>
+    </string>
+</string_table>

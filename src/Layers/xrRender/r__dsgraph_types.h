@@ -281,6 +281,8 @@ namespace R_dsgraph
 		// Laser beams, and particles with the post chain, drawn after the upscaler.
 		mapDSGraphItems<float, true> mapDlssEffects;
 		mapDSGraphItems<float, true> mapDlssHudEffects;
+		// PiP eyepiece lens meshes kept until dlss_post_effects so 1x main-view lasers never bleed over the lens.
+		mapDSGraphItems<float, true> mapDlssPipLensMask;
 		// Reflex sight reticles drawn in the scene, copied for frame generation's mask.
 		mapDSGraphItems<float, true> mapFgReticles;
 		mapDSGraphItems<float, false> mapScopeCamAttached;
@@ -380,6 +382,7 @@ namespace R_dsgraph
 #ifdef USE_DX11
 				mapHUDNativeUi.clear_and_free();
 				mapDlssHudEffects.clear_and_free();
+				mapDlssPipLensMask.clear_and_free();
 				mapFgReticles.clear_and_free();
 				mapScopeCamAttached.clear_and_free();
 				mapScopeCamAttachedSorted.clear_and_free();
@@ -416,6 +419,7 @@ namespace R_dsgraph
 #ifdef USE_DX11
 				mapHUDNativeUi.clear();
 				mapDlssHudEffects.clear();
+				mapDlssPipLensMask.clear();
 				mapFgReticles.clear();
 				mapScopeCamAttached.clear();
 				mapScopeCamAttachedSorted.clear();

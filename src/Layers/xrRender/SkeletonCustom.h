@@ -122,8 +122,19 @@ public:
 	}
 #endif
 
+public:
+	static constexpr u32 MAX_GPU_WOUNDS = 64;
+
+	struct SGpuWound
+	{
+		Fvector4 pos_radius; // xyz = model bind-pose position, w = outer wound radius (meters)
+		Fvector4 dir_meta;   // xyz = model bind-pose outward impact direction, w = +time for blood, -time for non-blood
+	};
+
 protected:
 	SkeletonWMVec wallmarks;
+	xr_vector<SGpuWound> m_gpu_wounds;
+	u32 m_gpu_wound_cursor;
 	u32 wm_frame;
 	u32 CurrentFrame;
 	Fmatrix	Matrix_Prev[2]; // per viewport (main, SVP)
@@ -170,6 +181,10 @@ public:
 public:
 	// wallmarks
 	void AddWallmark(const Fmatrix* parent, const Fvector3& start, const Fvector3& dir, ref_shader shader, float size, float ttl = 0.f);
+	void AddGpuWound(const Fmatrix* parent, const Fvector3& start, const Fvector3& dir, float size, bool is_blood);
+	void ClearGpuWounds();
+	IC bool HasGpuWounds() const { return !m_gpu_wounds.empty(); }
+	u32 CopyGpuWounds(SGpuWound* out_wounds, u32 max_count) const;
 	void CalculateWallmarks();
 	void RenderWallmark(intrusive_ptr<CSkeletonWallmark> wm, FVF::LIT* & verts, FVF::LIT* verts_end);
 	void ClearWallmarks();

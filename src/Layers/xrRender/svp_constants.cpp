@@ -8,6 +8,7 @@
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
 #include "../../xrEngine/shader_bus.h"
+#include "../../xrEngine/svp_gameplay_cvars.h"
 
 #include "dxRenderDeviceRender.h"
 
@@ -155,10 +156,13 @@ static class svp_glass_binder : public R_constant_setup
 	}
 } binder_svp_glass;
 
-// near-blur composite selector, x = scatter mode (0 gather default, 1 scatter accumulator)
+// near-blur composite selector, x = legacy scatter mode (0/1), y = physical aperture translucency (0..1)
 static class svp_nearblur_binder : public R_constant_setup
 {
-	virtual void setup(R_constant* C) { RCache.set_c(C, ps_r__svp_nearblur_scatter ? 1.f : 0.f, 0.f, 0.f, 0.f); }
+	virtual void setup(R_constant* C)
+	{
+		RCache.set_c(C, ps_r__svp_nearblur_scatter ? 1.f : 0.f, ps_r__svp_near_blur_translucency, 0.f, 0.f);
+	}
 } binder_svp_nearblur;
 
 // glass environment data, x = veiling glare (retired, always 0), y = rain, z = r__svp_uv_debug, w = auto lens flip
@@ -172,9 +176,9 @@ static class svp_env_binder : public R_constant_setup
 			return;
 		}
 		CEnvDescriptor& desc = *g_pGamePersistent->Environment().CurrentEnv;
-		float rain = (ps_r__svp_rain_optic > 0.f) ? desc.rain_density * ps_r__svp_rain_optic : 0.f;
+		float rain = (g_svp_rain_in_scope && ps_r__svp_rain_optic > 0.f) ? desc.rain_density * ps_r__svp_rain_optic : 0.f;
 		// debug forces the droplets in any weather, the value stands in for the density product
-		if (ps_r__svp_rain_debug > 0.f)
+		if (g_svp_rain_in_scope && ps_r__svp_rain_debug > 0.f)
 			rain = ps_r__svp_rain_debug;
 		RCache.set_c(C, 0.f, rain, (float)ps_r__svp_uv_debug, 1.f);
 	}

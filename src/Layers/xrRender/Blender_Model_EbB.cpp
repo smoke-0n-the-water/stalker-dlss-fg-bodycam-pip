@@ -244,7 +244,14 @@ void CBlender_Model_EbB::Compile(CBlender_Compile& C)
 				C.r_dx10Texture("s_hud_rain", "fx\\hud_rain");
 			}
 			else
+			{
 				uber_deffer(C, true, "model", "base", false, 0, true);
+				if (FS.exist("$game_textures$", "fx\\gpu_wound_atlas.dds"))
+				{
+					C.r_dx10Texture("s_gpu_wound_atlas", "fx\\gpu_wound_atlas");
+					C.r_dx10Texture("s_gpu_wound_pbr", "fx\\gpu_wound_atlas_pbr");
+				}
+			}
 
 			C.r_Stencil(TRUE, D3DCMP_ALWAYS, 0xff, 0x7f, D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
 			C.r_StencilRef(0x01);
@@ -252,6 +259,11 @@ void CBlender_Model_EbB::Compile(CBlender_Compile& C)
 			break;
 		case SE_R2_NORMAL_LQ: // deffer
 			uber_deffer(C, false, "model", "base", false, 0, true);
+			if (FS.exist("$game_textures$", "fx\\gpu_wound_atlas.dds"))
+			{
+				C.r_dx10Texture("s_gpu_wound_atlas", "fx\\gpu_wound_atlas");
+				C.r_dx10Texture("s_gpu_wound_pbr", "fx\\gpu_wound_atlas_pbr");
+			}
 			C.r_Stencil(TRUE, D3DCMP_ALWAYS, 0xff, 0x7f, D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
 			C.r_StencilRef(0x01);
 			C.r_End();

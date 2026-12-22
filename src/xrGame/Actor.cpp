@@ -2331,8 +2331,8 @@ static bool legs_shadow_item_xform(CActor* actor, const player_legs_controller& 
 	if (L < 0 || R < 0 || R2 < 0)
 		return false;
 
-	// Same bone mapping as CKinematics::CopyBonesFrom: same ids when the skeletons match, names otherwise
-	const bool same_skeleton = K->LL_BoneCount() == actor_K->LL_BoneCount();
+	// Same bone mapping as CKinematics::CopyBonesFrom: same ids when the skeleton definition is shared, names otherwise
+	const bool same_skeleton = K->LL_Bones() == actor_K->LL_Bones();
 	auto map_bone = [&](int id) -> u16
 	{
 		return same_skeleton ? u16(id) : K->LL_BoneID(actor_K->LL_BoneName_dbg(u16(id)));

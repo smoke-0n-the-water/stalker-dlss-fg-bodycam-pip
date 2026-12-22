@@ -1,0 +1,381 @@
+-- Additive Settings -> Video -> New Blood Engine page.
+-- Reads/writes directly from engine console variables (user.ltx), dynamically shows/hides
+-- options when "New Blood Engine" or individual checkboxes are toggled, and provides a
+-- "Reset All to Defaults" button that restores factory defaults live.
+local installed = false
+local active_ui = nil
+
+local PAGE_PATH = "video/gpu_blood"
+
+local DEFAULTS = {
+    enabled           = "1",
+    throttle_en       = true,
+    particle_cooldown = 45,
+    intensity_en      = true,
+    intensity         = 1.0,
+    size_en           = true,
+    size_scale        = 1.0,
+    max_wounds_en     = true,
+    max_wounds        = 32,
+}
+
+local function has_new_blood_engine()
+    local bounds = get_console():get_variable_bounds("r__gpu_blood_decals")
+    return bounds and bounds.max ~= nil
+end
+
+local function read_str_cmd(cmd, def_val)
+    local v = get_console_cmd(0, cmd)
+    if v == nil or v == "" then
+        return def_val or "0"
+    end
+    return tostring(v)
+end
+
+local function read_bool_cmd(cmd, def_val)
+    local v = get_console_cmd(0, cmd)
+    if v == nil or v == "" then
+        return def_val == true
+    end
+    local s = string.lower(tostring(v))
+    return s ~= "0" and s ~= "off" and s ~= "false"
+end
+
+local function read_num_cmd(cmd, def_val)
+    local v = tonumber(get_console_cmd(0, cmd))
+    if v == nil then
+        return def_val or 0
+    end
+    return v
+end
+
+local function find_row(tree, id)
+    for _, row in ipairs(tree.gr or {}) do
+        if row.id == id then
+            return row
+        end
+    end
+    return nil
+end
+
+local function is_checked(val)
+    if type(val) == "boolean" then
+        return val
+    end
+    if val == nil then
+        return false
+    end
+    local s = string.lower(tostring(val))
+    return s ~= "0" and s ~= "off" and s ~= "false"
+end
+
+local function reset_all_to_defaults()
+    exec_console_cmd("r__gpu_blood_decals " .. DEFAULTS.enabled)
+    exec_console_cmd("r__blood_particle_throttle " .. (DEFAULTS.throttle_en and "1" or "0"))
+    exec_console_cmd("r__blood_particle_cooldown_ms " .. tostring(DEFAULTS.particle_cooldown))
+    exec_console_cmd("r__gpu_blood_intensity_enable " .. (DEFAULTS.intensity_en and "1" or "0"))
+    exec_console_cmd("r__gpu_blood_intensity " .. tostring(DEFAULTS.intensity))
+    exec_console_cmd("r__gpu_blood_size_enable " .. (DEFAULTS.size_en and "1" or "0"))
+    exec_console_cmd("r__gpu_blood_size_scale " .. tostring(DEFAULTS.size_scale))
+    exec_console_cmd("r__gpu_blood_max_wounds_enable " .. (DEFAULTS.max_wounds_en and "1" or "0"))
+    exec_console_cmd("r__gpu_blood_max_wounds " .. tostring(DEFAULTS.max_wounds))
+    exec_console_cmd("cfg_save")
+
+    if active_ui and active_ui.last_path == PAGE_PATH and active_ui.last_curr_tree then
+        -- Stage default values through CacheValue so pending state clears cleanly
+        for opt_id, def_val in pairs(DEFAULTS) do
+            local row = find_row(active_ui.last_curr_tree, opt_id)
+            if row then
+                active_ui:CacheValue(PAGE_PATH, opt_id, def_val, row)
+            end
+        end
+        active_ui._gpu_blood_refresh = true
+    end
+end
+
+local function install_dynamic_options()
+    local class = ui_options.UIOptions
+    local reset, cache, update = class.Reset_opt, class.CacheValue, class.Update
+
+    class.Reset_opt = function(self, tree, path, flags)
+        self._gpu_blood_refresh = nil
+        if path ~= PAGE_PATH then
+            return reset(self, tree, path, flags)
+        end
+
+        active_ui = self
+
+        local master = find_row(tree, "enabled")
+        if not master then
+            return reset(self, tree, path, flags)
+        end
+
+        local engine_on = tostring(self:GetCurrentValue(path, master.id, master)) == "1"
+
+        local function check_on(row_id)
+            local r = find_row(tree, row_id)
+            if not r then
+                return false
+            end
+            return is_checked(self:GetCurrentValue(path, r.id, r))
+        end
+
+        local visible = {}
+        for key, value in pairs(tree) do
+            visible[key] = value
+        end
+        visible.gr = {}
+
+        for _, row in ipairs(tree.gr) do
+            local show = true
+            if row.require_nbe and not engine_on then
+                show = false
+            elseif row.require_check then
+                if not engine_on or not check_on(row.require_check) then
+                    show = false
+                end
+            end
+            if show then
+                visible.gr[#visible.gr + 1] = row
+            end
+        end
+
+        return reset(self, visible, path, flags)
+    end
+
+    class.CacheValue = function(self, path, opt, value, row)
+        cache(self, path, opt, value, row)
+        if path == PAGE_PATH and (
+            opt == "enabled"
+            or opt == "throttle_en"
+            or opt == "intensity_en"
+            or opt == "size_en"
+            or opt == "max_wounds_en"
+        ) then
+            -- Defer rebuild to next Update() so we never destroy an active combo/checkbox callback
+            self._gpu_blood_refresh = true
+        end
+    end
+
+    class.Update = function(self, ...)
+        update(self, ...)
+        if self._gpu_blood_refresh then
+            self._gpu_blood_refresh = nil
+            if self.last_path == PAGE_PATH and self.last_curr_tree then
+                self:Reset_opt(self.last_curr_tree, self.last_path)
+            end
+        end
+    end
+end
+
+local function add_new_blood_engine_page()
+    if not has_new_blood_engine() then
+        return
+    end
+
+    for _, top in ipairs(ui_options.options) do
+        if top.id == "video" and top.gr then
+            for _, group in ipairs(top.gr) do
+                if group.id == "gpu_blood" then
+                    return
+                end
+            end
+
+            top.gr[#top.gr + 1] = {
+                id = "gpu_blood",
+                sh = true,
+                gr = {
+                    {
+                        id = "slide_gpu_blood",
+                        type = "slide",
+                        link = "ui_options_slider_video",
+                        text = "ui_mm_title_video_gpu_blood",
+                        size = { 512, 50 },
+                    },
+                    {
+                        id = "enabled",
+                        type = "list",
+                        val = 0,
+                        def = DEFAULTS.enabled,
+                        cmd = "r__gpu_blood_decals",
+                        curr = { read_str_cmd, "r__gpu_blood_decals", DEFAULTS.enabled },
+                        content = {
+                            { "0", "nbe_off" },
+                            { "1", "nbe_on" },
+                        },
+                    },
+                    {
+                        id = "enabled_info",
+                        type = "desc",
+                        text = "ui_mm_desc_video_gpu_blood_enabled",
+                        clr = { 255, 200, 200, 200 },
+                    },
+                    {
+                        id = "line_nbe_1",
+                        type = "line",
+                        require_nbe = true,
+                    },
+                    -- 1. Shotgun Blood Particle Throttle
+                    {
+                        id = "throttle_en",
+                        type = "check",
+                        val = 1,
+                        def = DEFAULTS.throttle_en,
+                        bool_to_num = true,
+                        cmd = "r__blood_particle_throttle",
+                        curr = { read_bool_cmd, "r__blood_particle_throttle", DEFAULTS.throttle_en },
+                        require_nbe = true,
+                    },
+                    {
+                        id = "particle_cooldown",
+                        type = "track",
+                        val = 2,
+                        def = DEFAULTS.particle_cooldown,
+                        min = 5,
+                        max = 500,
+                        step = 5,
+                        cmd = "r__blood_particle_cooldown_ms",
+                        curr = { read_num_cmd, "r__blood_particle_cooldown_ms", DEFAULTS.particle_cooldown },
+                        require_check = "throttle_en",
+                    },
+                    {
+                        id = "throttle_desc",
+                        type = "desc",
+                        text = "ui_mm_desc_video_gpu_blood_throttle",
+                        clr = { 255, 170, 170, 170 },
+                        require_nbe = true,
+                    },
+                    {
+                        id = "line_nbe_2",
+                        type = "line",
+                        require_nbe = true,
+                    },
+                    -- 2. Custom Blood Intensity
+                    {
+                        id = "intensity_en",
+                        type = "check",
+                        val = 1,
+                        def = DEFAULTS.intensity_en,
+                        bool_to_num = true,
+                        cmd = "r__gpu_blood_intensity_enable",
+                        curr = { read_bool_cmd, "r__gpu_blood_intensity_enable", DEFAULTS.intensity_en },
+                        require_nbe = true,
+                    },
+                    {
+                        id = "intensity",
+                        type = "track",
+                        val = 2,
+                        def = DEFAULTS.intensity,
+                        min = 0.1,
+                        max = 2.5,
+                        step = 0.05,
+                        cmd = "r__gpu_blood_intensity",
+                        curr = { read_num_cmd, "r__gpu_blood_intensity", DEFAULTS.intensity },
+                        require_check = "intensity_en",
+                    },
+                    {
+                        id = "intensity_desc",
+                        type = "desc",
+                        text = "ui_mm_desc_video_gpu_blood_intensity",
+                        clr = { 255, 170, 170, 170 },
+                        require_nbe = true,
+                    },
+                    {
+                        id = "line_nbe_3",
+                        type = "line",
+                        require_nbe = true,
+                    },
+                    -- 3. Custom Wound Size Scale
+                    {
+                        id = "size_en",
+                        type = "check",
+                        val = 1,
+                        def = DEFAULTS.size_en,
+                        bool_to_num = true,
+                        cmd = "r__gpu_blood_size_enable",
+                        curr = { read_bool_cmd, "r__gpu_blood_size_enable", DEFAULTS.size_en },
+                        require_nbe = true,
+                    },
+                    {
+                        id = "size_scale",
+                        type = "track",
+                        val = 2,
+                        def = DEFAULTS.size_scale,
+                        min = 0.20,
+                        max = 4.0,
+                        step = 0.05,
+                        cmd = "r__gpu_blood_size_scale",
+                        curr = { read_num_cmd, "r__gpu_blood_size_scale", DEFAULTS.size_scale },
+                        require_check = "size_en",
+                    },
+                    {
+                        id = "size_desc",
+                        type = "desc",
+                        text = "ui_mm_desc_video_gpu_blood_size",
+                        clr = { 255, 170, 170, 170 },
+                        require_nbe = true,
+                    },
+                    {
+                        id = "line_nbe_4",
+                        type = "line",
+                        require_nbe = true,
+                    },
+                    -- 4. Custom Max Wounds per Model
+                    {
+                        id = "max_wounds_en",
+                        type = "check",
+                        val = 1,
+                        def = DEFAULTS.max_wounds_en,
+                        bool_to_num = true,
+                        cmd = "r__gpu_blood_max_wounds_enable",
+                        curr = { read_bool_cmd, "r__gpu_blood_max_wounds_enable", DEFAULTS.max_wounds_en },
+                        require_nbe = true,
+                    },
+                    {
+                        id = "max_wounds",
+                        type = "track",
+                        val = 2,
+                        def = DEFAULTS.max_wounds,
+                        min = 1,
+                        max = 64,
+                        step = 1,
+                        cmd = "r__gpu_blood_max_wounds",
+                        curr = { read_num_cmd, "r__gpu_blood_max_wounds", DEFAULTS.max_wounds },
+                        require_check = "max_wounds_en",
+                    },
+                    {
+                        id = "max_wounds_desc",
+                        type = "desc",
+                        text = "ui_mm_desc_video_gpu_blood_max_wounds",
+                        clr = { 255, 170, 170, 170 },
+                        require_nbe = true,
+                    },
+                    {
+                        id = "line_nbe_reset",
+                        type = "line",
+                    },
+                    {
+                        id = "reset_defaults",
+                        type = "button",
+                        functor_ui = { reset_all_to_defaults },
+                    },
+                },
+            }
+            return
+        end
+    end
+end
+
+function on_xml_read()
+    if installed then
+        return
+    end
+    installed = true
+    install_dynamic_options()
+    local original = ui_options.init_opt_coder
+    ui_options.init_opt_coder = function(...)
+        add_new_blood_engine_page()
+        return original(...)
+    end
+    ui_options.init_opt_base()
+end

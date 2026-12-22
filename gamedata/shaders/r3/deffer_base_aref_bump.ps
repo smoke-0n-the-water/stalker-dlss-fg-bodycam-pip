@@ -1,0 +1,114 @@
+// Used by a lot of alpha mask surfaces like railway tracks, rusty metals, piles of leaves, trees ( "Low quality" ), etc.
+
+#if ( defined(MSAA_ALPHATEST_DX10_1_ATOC) || defined(MSAA_ALPHATEST_DX10_1) ) 
+	#define EXTEND_F_DEFFER
+#endif
+
+#include "common.h"
+#include "sload.h"
+#include "atmos_hud_mtl.h"
+#include "screenspace_mvectors.h"
+#include "hashed_alpha.h"
+#include "gpu_blood_wounds.h"
+
+#ifdef ATOC
+
+	float4 	main( p_bumped I ) : SV_Target
+	{
+		surface_bumped S = sload(I);
+		S.base.w = (S.base.w-def_aref*0.5f)/(1-def_aref*0.5f);
+		return S.base;
+	}
+
+#else // ATOC
+
+	#ifdef	MSAA_ALPHATEST_DX10_1_ATOC
+		f_deffer main( p_bumped I, float4 pos2d : SV_Position )
+	#else	// MSAA_ALPHATEST_DX10_1_ATOC
+		f_deffer main( p_bumped I )
+	#endif	// MSAA_ALPHATEST_DX10_1_ATOC
+	{
+		f_deffer O;
+
+	#if !defined(MSAA_ALPHATEST_DX10_1)
+		surface_bumped S = sload(I);
+
+		#if	!( defined(MSAA_ALPHATEST_DX10_1_ATOC) || defined(MSAA_ALPHATEST_DX10_0_ATOC) )
+			clip(S.base.w - HASHED_AREF_OBJECT(I));
+		#endif	//	!( defined(MSAA_ALPHATEST_DX10_1_ATOC) || defined(MSAA_ALPHATEST_DX10_1_ATOC) )
+		#ifdef 	MSAA_ALPHATEST_DX10_1_ATOC
+			float alpha = (S.base.w-def_aref * 0.5f) / ( 1 - def_aref * 0.5f);
+			uint mask = alpha_to_coverage ( alpha, pos2d );
+		#endif	//	MSAA_ALPHATEST_DX10_1_ATOC
+
+	#else	//	!defined(MSAA_ALPHATEST_DX10_1)
+		uint mask = 0x0;
+		float hashed_aref = HASHED_AREF_OBJECT(I);
+		
+		surface_bumped S = sload(I, MSAAOffsets[0] * 0.0625f); // 1.0 / 16.0
+		
+		if( S.base.w - hashed_aref >= 0 ) mask |= 0x1;
+		
+		[unroll] for( int i = 1; i < MSAA_SAMPLES; ++i )
+		{
+			surface_bumped SI = sload(I,MSAAOffsets[i] * 0.0625f); // 1.0 / 16.0
+			if( SI.base.w - hashed_aref >= 0 ) mask |= ( uint(0x1) << i );
+		}
+		
+		if( mask == 0x0 )
+			discard;
+	#endif	//	!defined(MSAA_ALPHATEST_DX10_1)
+
+		float wound_mask = apply_gpu_blood_wounds(I.RDrops, S.base.rgb, S.gloss, S.normal);
+
+		// Sample normal, rotate it by matrix, encode position 
+		float3	Ne = mul(float3x3(I.M1, I.M2, I.M3), S.normal);
+				Ne = normalize(Ne);
+
+		// hemi,sun,material
+		float ms = xmaterial;
+
+	#ifdef USE_LM_HEMI
+		float4 lm = s_hemi.Sample( smp_rtlinear, I.lmh );
+		float h = get_hemi(lm);
+
+		#ifdef USE_R2_STATIC_SUN
+			ms 	= get_sun(lm);
+		#endif
+	#else
+		float h = I.position.w;
+
+		#ifdef USE_R2_STATIC_SUN
+			ms	= I.tcdh.w;
+		#endif
+	#endif
+		h *= S.ao;
+
+#if !defined(USE_R2_STATIC_SUN)
+		if (atmos_hud_pbr())
+		{
+			float w_damp = 1.0f - wound_mask * 0.85f;
+			atmos_world_encode_pbr(S.base.rgb, atmos_px(I.position.xyz), S.metal * w_damp, atmos_mat_sss() ? S.sss : 0.0f, 1.0f - S.thick, atmos_cloth_w(S.cloth * w_damp), ms);
+		}
+#endif
+
+	#ifndef EXTEND_F_DEFFER
+		O = pack_gbuffer(
+						float4	(Ne, h),
+						float4 	(I.position.xyz + Ne*S.height*def_virtualh, ms),
+						float4	(S.base.rgb, S.gloss));
+	#else
+		O = pack_gbuffer(
+						float4	(Ne, h),
+						float4 	(I.position.xyz + Ne*S.height*def_virtualh, ms),
+						float4	(S.base.rgb, S.gloss),
+						mask );
+	#endif
+
+		// Motion vectors
+		O.velocity = ssfx_mv_calc(I.vel_curr, I.vel_prev, atmos_skinned_tag(I.vel_curr), 0);
+
+		return O;
+	}
+
+#endif // ATOC

@@ -307,15 +307,18 @@ class ENGINE_API CCC_Float : public IConsole_Command
 protected:
 	float* value;
 	float min, max;
+	float default_value;
 public:
 	CCC_Float(LPCSTR N, float* V, float _min = 0, float _max = 1) :
 		IConsole_Command(N),
 		value(V),
 		min(_min),
-		max(_max)
+		max(_max),
+		default_value(V ? *V : _min)
 	{
 	};
 	const float GetValue() const { return *value; };
+	float GetDefault() const { return default_value; }
 
 	void GetBounds(float& fmin, float& fmax) const
 	{
@@ -634,8 +637,10 @@ class ENGINE_API CCC_Integer : public IConsole_Command
 protected:
 	int* value;
 	int min, max;
+	int default_value;
 public:
 	const int GetValue() const { return *value; };
+	int GetDefault() const { return default_value; }
 
 	void GetBounds(int& imin, int& imax) const
 	{
@@ -647,7 +652,8 @@ public:
 		IConsole_Command(N),
 		value(V),
 		min(_min),
-		max(_max)
+		max(_max),
+		default_value(V ? *V : _min)
 	{
 	};
 

@@ -1,0 +1,215 @@
+-- Unstable / electrical flickering weapon laser near poltergeists, electrical anomalies,
+-- emissions, and psy-storms (matching GAMMA's headlamp interference feel).
+-- Controlled via PiP Settings -> LENS -> Laser Optics:
+--   r__svp_laser_flicker_enable   (0/1)
+--   r__svp_laser_flicker_strength (0.0..2.0)
+-- Drives volatile engine cvar r__svp_laser_flicker_live (0.0..1.0).
+
+local SCAN_INTERVAL_MS = 120
+local POLTER_RADIUS = 28.0
+local ELECTRO_RADIUS = 18.0
+local SCAN_RADIUS = 28.0
+
+local last_scan_ms = 0
+local cached_threat = 0.0
+local last_written_live = 1.0
+local burst_until_ms = 0
+local burst_dip = 1.0
+local next_step_ms = 0
+local current_live = 1.0
+local console_ref = nil
+
+local function get_con()
+    console_ref = console_ref or get_console()
+    return console_ref
+end
+
+local function write_live(val)
+    if val < 0.0 then val = 0.0 elseif val > 1.0 then val = 1.0 end
+    if math.abs(val - last_written_live) >= 0.015 or (val == 1.0 and last_written_live ~= 1.0) or (val == 0.0 and last_written_live ~= 0.0) then
+        last_written_live = val
+        get_con():execute(string.format("r__svp_laser_flicker_live %.3f", val))
+    end
+end
+
+local function is_electrical_section(sec)
+    if not sec then return false end
+    local s = string.lower(sec)
+    return s:find("electric", 1, true) ~= nil
+        or s:find("electro", 1, true) ~= nil
+        or s:find("tesla", 1, true) ~= nil
+        or s:find("witches_galantine", 1, true) ~= nil
+        or s:find("zharka_static", 1, true) == nil and s:find("galantine", 1, true) ~= nil
+end
+
+local function is_poltergeist_obj(obj, sec)
+    if not obj then return false end
+    local ok_alive, alive = pcall(function() return obj:alive() end)
+    if not ok_alive or not alive then
+        return false
+    end
+    local ok_clsid, cid = pcall(function() return obj:clsid() end)
+    if ok_clsid and clsid and cid == clsid.poltergeist_s then
+        return true
+    end
+    if sec then
+        local s = string.lower(sec)
+        if s:find("poltergeist", 1, true) or s:find("pyrogeist", 1, true) or s:find("polter", 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function sample_zone_threat()
+    local actor = db and db.actor
+    if not actor then
+        return 0.0
+    end
+
+    local threat = 0.0
+
+    -- 1. GAMMA Dynamic Anomalies Overhaul (DAO) live electrical glitch signal.
+    local dao = rawget(_G, "drx_da_main")
+    if type(dao) == "table" and type(dao.pda_glitch_value) == "number" and dao.pda_glitch_value > 0 then
+        local g = dao.pda_glitch_value
+        if g > threat then threat = g end
+    end
+
+    -- 2. Emissions & psy-storms (same event source as headlamp/NVG glitch).
+    local get_event = rawget(_G, "GetEvent")
+    if type(get_event) == "function" then
+        if get_event("surge", "state") then
+            local surge_t = get_event("surge", "time") or 0
+            local sg = 0.35
+            if surge_t > 20 and surge_t < 220 then
+                sg = math.min(0.95, 0.25 + 0.70 * (1.0 - math.abs(surge_t - 168) / 148.0))
+            end
+            if sg > threat then threat = sg end
+        elseif get_event("psi_storm", "state") then
+            local pg = get_event("psi_storm", "vortex") and 0.90 or 0.30
+            if pg > threat then threat = pg end
+        end
+    end
+
+    -- 3. Direct proximity scan for poltergeists (strongest) and electrical anomalies.
+    if level and type(level.iterate_nearest) == "function" then
+        local actor_pos = actor:position()
+        local best_polter = 0.0
+        local best_electro = 0.0
+
+        level.iterate_nearest(actor_pos, SCAN_RADIUS, function(obj)
+            if not obj or obj:id() == actor:id() then
+                return
+            end
+            local ok_sec, sec = pcall(function() return obj:section() end)
+            if not ok_sec or not sec then
+                return
+            end
+            local ok_pos, opos = pcall(function() return obj:position() end)
+            if not ok_pos or not opos then
+                return
+            end
+            local dist = actor_pos:distance_to(opos)
+
+            if is_poltergeist_obj(obj, sec) then
+                if dist < POLTER_RADIUS then
+                    -- Strong interference around poltergeists, ramping sharply under 20m.
+                    local f = 1.0 - (dist / POLTER_RADIUS)
+                    local score = math.min(1.0, (f ^ 0.75) * 1.15)
+                    if score > best_polter then
+                        best_polter = score
+                    end
+                end
+            elseif dist < ELECTRO_RADIUS and is_electrical_section(sec) then
+                local f = 1.0 - (dist / ELECTRO_RADIUS)
+                local score = math.min(1.0, (f ^ 0.85) * 1.05)
+                if score > best_electro then
+                    best_electro = score
+                end
+            end
+        end)
+
+        if best_polter > threat then threat = best_polter end
+        if best_electro > threat then threat = best_electro end
+    end
+
+    return math.min(1.0, math.max(0.0, threat))
+end
+
+local function actor_on_update()
+    local con = get_con()
+    if not con then return end
+
+    if not con:get_bool("r__svp_laser_flicker_enable") then
+        current_live = 1.0
+        write_live(1.0)
+        return
+    end
+
+    local strength = con:get_float("r__svp_laser_flicker_strength")
+    if not strength or strength <= 0.001 then
+        current_live = 1.0
+        write_live(1.0)
+        return
+    end
+
+    local now = time_global()
+    if now - last_scan_ms >= SCAN_INTERVAL_MS then
+        last_scan_ms = now
+        cached_threat = sample_zone_threat()
+    end
+
+    local intensity = math.min(1.0, cached_threat * strength)
+    if intensity <= 0.02 then
+        current_live = 1.0
+        write_live(1.0)
+        return
+    end
+
+    -- Headlamp-like electrical stutter: irregular voltage dips punctuated by brief
+    -- rapid dropout bursts when intensity is high (close to a poltergeist or electro).
+    if now >= next_step_ms then
+        local step_ms = math.floor(28 + (1.0 - intensity) * 75 + math.random() * 45)
+        next_step_ms = now + step_ms
+
+        if now < burst_until_ms then
+            -- Inside an active electrical stutter burst: toggle harshly between off/dim and bright.
+            if math.random() < (0.45 + 0.35 * intensity) then
+                current_live = (math.random() < 0.65) and 0.0 or (0.12 + math.random() * 0.25)
+            else
+                current_live = 0.65 + math.random() * 0.35
+            end
+        else
+            -- Chance to trigger a new rapid stutter burst scales strongly with threat.
+            local burst_chance = 0.06 + 0.42 * (intensity * intensity)
+            if math.random() < burst_chance then
+                burst_until_ms = now + math.floor(90 + intensity * 260 + math.random() * 140)
+                burst_dip = (math.random() < (0.35 + 0.50 * intensity)) and 0.0 or (0.10 + math.random() * 0.30)
+                current_live = burst_dip
+            else
+                -- Subtle unstable voltage sag between bursts.
+                local jitter = intensity * (0.18 + math.random() * 0.32)
+                current_live = math.max(0.15, 1.0 - jitter)
+            end
+        end
+    end
+
+    write_live(current_live)
+end
+
+local function reset_state()
+    last_scan_ms = 0
+    cached_threat = 0.0
+    burst_until_ms = 0
+    next_step_ms = 0
+    current_live = 1.0
+    last_written_live = -1.0
+    write_live(1.0)
+end
+
+function on_game_start()
+    RegisterScriptCallback("actor_on_first_update", reset_state)
+    RegisterScriptCallback("actor_on_update", actor_on_update)
+    RegisterScriptCallback("actor_on_net_destroy", reset_state)
+end

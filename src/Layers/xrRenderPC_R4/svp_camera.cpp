@@ -233,7 +233,11 @@ bool svpCamera()
 		params.svp_clipon_axial = svp_hud_clipon_extent(RImplementation.GMBase);
 		params.svp_hud_extent_frame = Device.dwFrame;
 		params.svp_hud_extent_session = camera_session;
-		if (SvpReferenceCapture::UseInferredClipOn(referenceEffects, ps_r__svp_clipon != 0, params.svp_clipon_axial, front_use))
+		// Eye-coupled scopes (including live thermal/NV overlays and non-Reference PiP modes)
+		// keep the registered objective entrance so forward weapon geometry (PEQ boxes, front
+		// sights, suppressors, barrels) stays in front of the SVP camera identically to optical mode.
+		const bool keepObjectiveEntrance = referenceEffects || params.RenderOpticConfig().eye_coupling;
+		if (SvpReferenceCapture::UseInferredClipOn(keepObjectiveEntrance, ps_r__svp_clipon != 0, params.svp_clipon_axial, front_use))
 			front_use = params.svp_clipon_axial + R_VIEWPORT_NEAR;
 		params.svp_front_use_m = (_valid(front_use) && front_use > EPS) ? front_use : 0.f;
 		if (params.svp_front_use_m > EPS)
@@ -324,6 +328,14 @@ bool svpCamera()
 		}
 		Fmatrix cone_view;
 		svp_objective_hud_view(Fmatrix(cone_project), m_W_svpcam.c, cone_view, cone_project);
+		// Match svp_objective_hud_prepare's reticle-scale FOV expansion so front weapon geometry
+		// visible in the objective HUD draw is always included in the near-plane clearance cone.
+		const float reticle_scale = (imageTangent > EPS) ? (chartTangent / imageTangent) : 1.f;
+		if (_valid(reticle_scale) && reticle_scale > EPS)
+		{
+			cone_project._11 /= reticle_scale;
+			cone_project._22 /= reticle_scale;
+		}
 		// the measure runs from the camera plane, a clip-on front sits past the objective
 		const float tube = params.objective.m_W.c.distance_to(params.eyepiece.m_W.c);
 		near_min_axial = svp_hud_near_clearance(RImplementation.GMBase, cone_view, cone_project, _max(tube, params.svp_front_use_m),

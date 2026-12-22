@@ -748,6 +748,9 @@ int ps_r__tex_res_swap_mb         = 16; // most texture memory one frame's batch
 
 int ps_r__swapchain_buffers = 3;
 int ps_r__max_frame_latency = 3;
+#if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
+int ps_r__smooth_motion_alttab_reset = 0;
+#endif
 int ps_r__sun_minmax_lean = 1;
 int ps_r__dsgraph_sort_memo = 1;
 int ps_r__dx11_layout_memo = 1;
@@ -795,6 +798,23 @@ float ps_r2_gloss_min = 0.0f;
 // demonized
 BOOL occq_debug = FALSE;
 BOOL r_blood_decals_on_objects = FALSE;
+
+// New Blood Decal Engine (GPU bind-pose wound buffer and shotgun flesh-impact burst throttling)
+int ps_r__gpu_blood_decals = 1;
+int ps_r__gpu_blood_max_wounds_enable = 1;
+int ps_r__gpu_blood_max_wounds = 64;
+int ps_r__gpu_blood_intensity_enable = 1;
+float ps_r__gpu_blood_intensity = 0.6f;
+int ps_r__gpu_blood_size_enable = 1;
+float ps_r__gpu_blood_size_scale = 0.2f;
+int ps_r__blood_particle_throttle = 1;
+int ps_r__blood_particle_cooldown_ms = 60;
+int ps_r__gpu_blood_style = 0; // 0 = Realistic/Tactical, 1 = Visceral/Heavy Gore
+float ps_r__gpu_blood_drip = 2.0f;
+float ps_r__gpu_blood_depth = 2.0f;
+float ps_r__gpu_blood_soak = 2.0f;
+float ps_r__gpu_blood_redness = 0.55f;
+float ps_r__gpu_blood_hole_size = 0.5f;
 
 int opt_static = 2;
 int opt_dynamic = 2;
@@ -1975,6 +1995,43 @@ public:
 };
 
 //-----------------------------------------------------------------------
+class CCC_SmoothMotionReset : public IConsole_Command
+{
+public:
+	CCC_SmoothMotionReset(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+
+	virtual void Execute(LPCSTR args)
+	{
+#if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
+		const bool fastOnly = (args && atoi(args) == 1);
+		HW.RequestSwapChainNuclearReset(!fastOnly);
+		Msg("[SmoothMotion] Scheduled %s reset.", fastOnly ? "fast SwapChain" : "Nuclear (SwapChain + Display)");
+#else
+		Msg("[SmoothMotion] Nuclear Reset is DX11-only (inactive in DX12).");
+#endif
+	}
+};
+
+class CCC_BoolInt : public CCC_Integer
+{
+public:
+	CCC_BoolInt(LPCSTR N, int* V) : CCC_Integer(N, V, 0, 1) {}
+	virtual void Execute(LPCSTR args) override
+	{
+		if (args && (_stricmp(args, "on") == 0 || _stricmp(args, "true") == 0))
+		{
+			*value = 1;
+			return;
+		}
+		if (args && (_stricmp(args, "off") == 0 || _stricmp(args, "false") == 0))
+		{
+			*value = 0;
+			return;
+		}
+		CCC_Integer::Execute(args);
+	}
+};
+
 void xrRender_initconsole()
 {
 	CMD3(CCC_Preset, "_preset", &ps_Preset, qpreset_token);
@@ -2058,6 +2115,21 @@ void xrRender_initconsole()
 	CMD2(CCC_tf_MipBias, "r__tf_mipbias", &ps_r__tf_Mipbias); // {-3 +3}
 
 	CMD4(CCC_Integer, "r__blood_decals_on_objects", &r_blood_decals_on_objects, 0, 1);
+	CMD2(CCC_BoolInt, "r__gpu_blood_decals", &ps_r__gpu_blood_decals);
+	CMD2(CCC_BoolInt, "r__gpu_blood_max_wounds_enable", &ps_r__gpu_blood_max_wounds_enable);
+	CMD4(CCC_Integer, "r__gpu_blood_max_wounds", &ps_r__gpu_blood_max_wounds, 1, 64);
+	CMD2(CCC_BoolInt, "r__gpu_blood_intensity_enable", &ps_r__gpu_blood_intensity_enable);
+	CMD4(CCC_Float, "r__gpu_blood_intensity", &ps_r__gpu_blood_intensity, 0.1f, 2.5f);
+	CMD2(CCC_BoolInt, "r__gpu_blood_size_enable", &ps_r__gpu_blood_size_enable);
+	CMD4(CCC_Float, "r__gpu_blood_size_scale", &ps_r__gpu_blood_size_scale, 0.20f, 4.0f);
+	CMD2(CCC_BoolInt, "r__blood_particle_throttle", &ps_r__blood_particle_throttle);
+	CMD4(CCC_Integer, "r__blood_particle_cooldown_ms", &ps_r__blood_particle_cooldown_ms, 0, 500);
+	CMD4(CCC_Integer, "r__gpu_blood_style", &ps_r__gpu_blood_style, 0, 1);
+	CMD4(CCC_Float, "r__gpu_blood_drip", &ps_r__gpu_blood_drip, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r__gpu_blood_depth", &ps_r__gpu_blood_depth, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r__gpu_blood_soak", &ps_r__gpu_blood_soak, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r__gpu_blood_redness", &ps_r__gpu_blood_redness, 0.35f, 2.5f);
+	CMD4(CCC_Float, "r__gpu_blood_hole_size", &ps_r__gpu_blood_hole_size, 0.25f, 3.5f);
 
 	// R1
 	CMD4(CCC_Float, "r1_ssa_lod_a", &ps_r1_ssaLOD_A, 16, 96);
@@ -2631,6 +2703,10 @@ void xrRender_initconsole()
 	CMD1(CCC_TexResDump, "tex_res_dump");
 	CMD4(CCC_Integer, "r__swapchain_buffers", &ps_r__swapchain_buffers, 2, 3);
 	CMD4(CCC_Integer, "r__max_frame_latency", &ps_r__max_frame_latency, 0, 4);
+#if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
+	CMD4(CCC_Integer, "r__smooth_motion_alttab_reset", &ps_r__smooth_motion_alttab_reset, 0, 1);
+#endif
+	CMD1(CCC_SmoothMotionReset, "r__smooth_motion_reset");
 	CMD4(CCC_Integer, "r__sun_minmax_lean", &ps_r__sun_minmax_lean, 0, 1);
 	CMD4(CCC_Integer, "r__dsgraph_sort_memo", &ps_r__dsgraph_sort_memo, 0, 1);
 	CMD4(CCC_Integer, "r__dx11_layout_memo", &ps_r__dx11_layout_memo, 0, 1);

@@ -158,9 +158,21 @@ public:
 	virtual void	OnAppDeactivate();
 #endif	//	USE_DX10
 
+#if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
+	void RequestSwapChainNuclearReset(bool resetDisplay);
+	void ProcessPendingSwapChainReset();
+#endif
+
 private:
 #ifdef XR_DX12_BRIDGE
     D3D12PresentBridge* m_presentBridge = nullptr;
+#endif
+#if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
+	volatile LONG m_pendingSwapChainReset = 0; // 0 = none, 1 = fast swapchain rebuild, 2 = nuclear (swapchain + display re-enum)
+	bool          m_wasDeactivatedForAltTab = false;
+	ULONGLONG     m_deactivatedAtMs = 0;
+	ULONGLONG     m_lastResetCompletedMs = 0;
+	bool          m_resetInProgress = false;
 #endif
 #if defined(USE_DX10) || defined(USE_DX11)
 	void AcquireDefaultOutput();

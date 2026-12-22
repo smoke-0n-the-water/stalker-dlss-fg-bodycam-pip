@@ -338,7 +338,7 @@ static SSvpLensAlignment svp_project_weapon_to_lens()
 	}
 
 	CSecondVPParams::WeaponPoseSnapshot pose;
-	if (!viewport.ReadWeaponPose(pose) || !viewport.SnapshotExact(pose.frame, pose.session, Device.dwFrame))
+	if (!viewport.ReadWeaponPose(pose) || !viewport.SnapshotRecent(pose.frame, pose.session, Device.dwFrame))
 	{
 		result.status = ESvpLensAlignmentStatus::pose_stale;
 		return result;
@@ -349,18 +349,6 @@ static SSvpLensAlignment svp_project_weapon_to_lens()
 		pose.camera_forward.square_magnitude() <= EPS)
 	{
 		result.status = ESvpLensAlignmentStatus::ray_invalid;
-		return result;
-	}
-
-	const CSecondVPParams::OpticStamp optic = CSecondVPParams::StampOf(viewport.RenderOpticConfig());
-	if (pose.optic.typed != optic.typed)
-	{
-		result.status = ESvpLensAlignmentStatus::route_mismatch;
-		return result;
-	}
-	if (!pose.optic.Matches(optic))
-	{
-		result.status = ESvpLensAlignmentStatus::config_mismatch;
 		return result;
 	}
 
@@ -381,16 +369,15 @@ static SSvpLensAlignment svp_project_weapon_to_lens()
 		return result;
 	}
 
-	// Use the sight published by deriveScopeLens() for this render frame.
+	// Keep reticle-to-projectile alignment active even if the sight snapshot lags by a frame
+	// or a third-party scope has an unmatched optic profile generation.
+	result.projectile = projectile_alignment;
+
+	// Use the sight published by deriveScopeLens() for this render frame (or recent fallback).
 	CSecondVPParams::SightSnapshot sight;
-	if (!viewport.ReadSight(sight) || !viewport.SnapshotExact(sight.frame, sight.session, Device.dwFrame))
+	if (!viewport.ReadSight(sight) || !viewport.SnapshotRecent(sight.frame, sight.session, Device.dwFrame))
 	{
 		result.status = ESvpLensAlignmentStatus::sight_stale;
-		return result;
-	}
-	if (!sight.optic.Matches(optic))
-	{
-		result.status = ESvpLensAlignmentStatus::sight_config_mismatch;
 		return result;
 	}
 	if (!_valid(sight.direction) || sight.direction.square_magnitude() <= EPS)
@@ -407,7 +394,6 @@ static SSvpLensAlignment svp_project_weapon_to_lens()
 		return result;
 	}
 
-	result.projectile = projectile_alignment;
 	result.scope = scope_alignment;
 	result.status = ESvpLensAlignmentStatus::valid;
 	return result;

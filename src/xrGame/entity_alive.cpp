@@ -380,12 +380,66 @@ void CEntityAlive::PHFreeze()
 
 //////////////////////////////////////////////////////////////////////
 
+extern int ps_r__gpu_blood_decals;
+extern int ps_r__blood_particle_throttle;
+extern int ps_r__blood_particle_cooldown_ms;
+
+namespace
+{
+	struct SBloodWallmarkSlot
+	{
+		u16 obj_id = u16(-1);
+		u32 window_start_ms = 0;
+		u8 count = 0;
+	};
+
+	bool AllowStaticBloodWallmark(u16 obj_id, u32 now_ms, u32 cooldown_ms, u8 max_per_window)
+	{
+		if (cooldown_ms == 0)
+			return true;
+
+		static SBloodWallmarkSlot s_slots[16];
+		static u32 s_next_evict = 0;
+
+		for (SBloodWallmarkSlot& slot : s_slots)
+		{
+			if (slot.obj_id == obj_id)
+			{
+				if (now_ms < slot.window_start_ms || (now_ms - slot.window_start_ms) >= cooldown_ms)
+				{
+					slot.window_start_ms = now_ms;
+					slot.count = 1;
+					return true;
+				}
+				if (slot.count < max_per_window)
+				{
+					++slot.count;
+					return true;
+				}
+				return false;
+			}
+		}
+
+		SBloodWallmarkSlot& slot = s_slots[s_next_evict++ & 15];
+		slot.obj_id = obj_id;
+		slot.window_start_ms = now_ms;
+		slot.count = 1;
+		return true;
+	}
+}
+
 //добавление кровавых отметок на стенах, после получения хита
 void CEntityAlive::BloodyWallmarks(float P, const Fvector& dir, s16 element,
                                    const Fvector& position_in_object_space)
 {
 	if (BI_NONE == (u16)element)
 		return;
+
+	if (ps_r__gpu_blood_decals && ps_r__blood_particle_throttle && ps_r__blood_particle_cooldown_ms > 0)
+	{
+		if (!AllowStaticBloodWallmark(ID(), Device.dwTimeGlobal, u32(ps_r__blood_particle_cooldown_ms), 2))
+			return;
+	}
 
 	//вычислить координаты попадания
 	IKinematics* V = smart_cast<IKinematics*>(Visual());
@@ -440,6 +494,7 @@ void CEntityAlive::PlaceBloodWallmark(const Fvector& dir, const Fvector& start_p
 
 		if (pMaterial->Flags.is(SGameMtl::flBloodmark))
 			::Render->add_SkeletonWallmark(&result.O->renderable.xform, pK, pwallmarks_vector, end_point, dir, wallmark_size);
+		return;
 	}
 
 	//если кровь долетела до статического объекта

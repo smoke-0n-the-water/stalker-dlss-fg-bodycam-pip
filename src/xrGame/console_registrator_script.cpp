@@ -82,6 +82,7 @@ static void console_execute(lua_State* L, CConsole* c, LPCSTR cmd)
 			float_command->GetBounds(min, max);
 			table["min"] = min;
 			table["max"] = max;
+			table["default"] = float_command->GetDefault();
 			return table;
 		}
 
@@ -91,6 +92,7 @@ static void console_execute(lua_State* L, CConsole* c, LPCSTR cmd)
 			integer_command->GetBounds(min, max);
 			table["min"] = min;
 			table["max"] = max;
+			table["default"] = integer_command->GetDefault();
 			return table;
 		}
 	}

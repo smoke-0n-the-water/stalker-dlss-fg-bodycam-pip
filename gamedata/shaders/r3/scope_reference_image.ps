@@ -93,7 +93,8 @@ ScopeReferenceImageOut main(ScopeReferenceCompositeVertex input)
     float effectDistance=length(sourceEye-reference_source_socket.xyz)*100;
     float3 color=scope_reference_optics(input.uv,reference_source_tangent.xyz,reference_source_bitangent.xyz,
         sourceView,effectDistance,scope_reference_active.x);
-    color=scope_reference_lens_rain(input.uv,color);
+    // Rain droplets are applied post-tonemap in scope_reference_tonemap.ps (matching svp_hooks_image.h)
+    // so the specular highlight (+mask * 0.06) is not blown out to white by pre-tonemap pow(1/2.2) + exposure.
     ScopeReferenceImageOut output;
     const float twilight=svp_exposure.y>0 ? svp_exposure.y : 1;
     output.color=float4(color*scope_glass_transmission_tint()*twilight,

@@ -635,6 +635,9 @@ void dxRenderDeviceRender::End()
 #if defined(USE_DX11)
 	bus_readback_poll();
 	shader_compile_screen_frame(false);
+#ifndef XR_DX12_BRIDGE
+	HW.ProcessPendingSwapChainReset();
+#endif
 #endif
 	//HRESULT _hr		= HW.pDevice->Present( NULL, NULL, NULL, NULL );
 	//if				(D3DERR_DEVICELOST==_hr)	return;			// we will handle this later

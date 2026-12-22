@@ -170,7 +170,11 @@ void Publish(CWeapon& weapon, std::optional<std::uint64_t>& failedRequest)
 	const auto request = Bodycam::GetMotionSelection().Requests();
 	if (failedRequest == request && Device.dwTimeGlobal - failedAt >= retryMs)
 		failedRequest.reset();
-	if (!g_svp_scope_effects || failedRequest == request || !g_player_hud ||
+	const bool scopeEffectsEnabled = !g_svp_turn_off_pip && Device.true_pip_on &&
+		(g_svp_scope_effects_outside_only
+			? !Device.m_SecondViewport.IsSVPActive()
+			: (g_svp_scope_effects != 0));
+	if (!scopeEffectsEnabled || failedRequest == request || !g_player_hud ||
 		!pSettings->section_exist(kEffectsSection))
 	{
 		svp_reference_optics_clear();

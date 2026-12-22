@@ -69,6 +69,9 @@ void CRenderTarget::scope_reference_capture_particles()
     graph.r_dsgraph_render_sorted(false);
     g_svp_reference_particle_replay = false;
     RCache.set_ColorWriteEnable();
+    // Laser beams and impact dots do not declare scope_reference_particle_transfer, so replay them
+    // here right before resolve while rt_secondVP and the SVP depth buffer are still bound.
+    graph.r_dsgraph_render_svp_lasers(true);
     draw(rt_scope_reference_scene_temp,s_scope_reference_particle_resolve);
     svp_reference_unbind();
     HW.pContext->CopyResource(rt_scope_reference_raw->pSurface,rt_scope_reference_scene_temp->pSurface);

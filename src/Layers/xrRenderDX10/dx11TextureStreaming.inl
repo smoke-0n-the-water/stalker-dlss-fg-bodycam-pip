@@ -431,6 +431,18 @@ bool create_product(input_file& file, const dds_layout& layout, u32 first, produ
 				const auto& sub = initial[a * mips + m - first];
 				const u32 rows = (span.height + block_height - 1) / block_height;
 				const u32 batch_rows = (std::max)(1u, (2u * 1024u * 1024u) / span.pitch);
+				// Pass nullptr for whole-subresource uploads: D3D11 silently drops UpdateSubresource1
+				// with a non-null box on block-compressed mips smaller than 4x4 (e.g. 2x8, 1x4, 2x2, 1x1).
+				if (span.depth == 1 && rows <= batch_rows)
+				{
+					if (queued_bytes + span.bytes > 2u * 1024u * 1024u)
+						finish();
+					if (FAILED(record_hr))
+						break;
+					deferred->UpdateSubresource1(out.texture, a * mips + m - first, nullptr, sub.pSysMem, span.pitch, span.slice, 0);
+					queued_bytes += span.bytes;
+					continue;
+				}
 				for (u32 z = 0; z < span.depth && SUCCEEDED(record_hr); ++z)
 					for (u32 y = 0; y < rows && SUCCEEDED(record_hr);)
 					{
@@ -440,8 +452,9 @@ bool create_product(input_file& file, const dds_layout& layout, u32 first, produ
 							finish();
 						if (FAILED(record_hr))
 							break;
-						const D3D11_BOX box = { 0, y * block_height, z, span.width, (std::min)(span.height, (y + n) * block_height),
-							z + 1 };
+						const u32 box_right = (span.width + block_height - 1) & ~(block_height - 1);
+						const u32 box_bottom = ((std::min)(span.height, (y + n) * block_height) + block_height - 1) & ~(block_height - 1);
+						const D3D11_BOX box = { 0, y * block_height, z, box_right, box_bottom, z + 1 };
 						const auto* source = static_cast<const u8*>(sub.pSysMem) + size_t(z) * span.slice + size_t(y) * span.pitch;
 						deferred->UpdateSubresource1(out.texture, a * mips + m - first, &box, source, span.pitch, span.slice, 0);
 						queued_bytes += part;
@@ -578,6 +591,17 @@ bool decoder_product(LPCSTR name, LPCSTR path, u32 requested, product& out, dds_
 				const u32 d = (std::max)(1u, depth >> m);
 				// At most 2 MiB even for 128-bit formats; block-compressed boxes stay aligned.
 				const u32 rows = (std::max)(4u, ((2u * 1024u * 1024u) / (w * 16u)) & ~3u);
+				if (d == 1 && h <= rows)
+				{
+					copy->CopySubresourceRegion(out.texture, a * mips + m, 0, 0, 0, source, a * mips + m, nullptr);
+					ID3D11CommandList* command = nullptr;
+					hr = copy->FinishCommandList(FALSE, &command);
+					if (SUCCEEDED(hr))
+						out.uploads.push_back(command);
+					else
+						_RELEASE(command);
+					continue;
+				}
 				for (u32 z = 0; z < d && SUCCEEDED(hr); ++z)
 					for (u32 y = 0; y < h && SUCCEEDED(hr); y += rows)
 					{

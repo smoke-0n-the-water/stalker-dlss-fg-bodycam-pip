@@ -303,8 +303,12 @@ void CRenderTarget::scope_reference_capture_end()
 	const auto& p = RImplementation.TargetMain->scope_reference_packet;
 	scope_reference_raw_frame = Device.dwFrame;
 	scope_reference_raw_stamp = p.Stamp();
+	phase_scope_reference_nearblur();
 	phase_scope_reference_weapon_dof();
 	phase_scope_reference_filters(scope_reference_image(), p.threshold, p.range, p.contrast);
+	// Composite the isolated pinpoint laser impact dot AFTER highlight/lens-flare filters
+	// so the dot never triggers lens-flare ghosts or white bloom blowout.
+	svp_laser_dot_composite(scope_reference_image()->pRT, true);
 	svp_reference_unbind();
 	SetActive(true);
 	u_setrt(rt_Generic_0, rt_Generic_1, rt_Heat, baseZB);

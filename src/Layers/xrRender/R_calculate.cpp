@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "../../xrEngine/customhud.h"
+#include "../../xrEngine/svp_gameplay_cvars.h"
 
 float g_fSCREEN;
 
@@ -18,7 +19,20 @@ void CRender::Calculate()
 	// would divert the lens meshes into PiP maps those renderers never render or clear
 	// pip off under MSAA, the late composite binds single-sample scene targets with the MSAA position
 #if defined(USE_DX11)
-	Device.true_pip_on = (scope_svp_enabled != 0) && !RImplementation.o.dx10_msaa;
+	if (g_svp_turn_off_pip)
+	{
+		if (scope_svp_enabled != 0)
+		{
+			scope_svp_enabled = 0;
+			Device.m_SecondViewport.SetOpticScopeMode(0);
+			Device.m_SecondViewport.SetSVPActive(false);
+		}
+		Device.true_pip_on = false;
+	}
+	else
+	{
+		Device.true_pip_on = (scope_svp_enabled != 0) && !RImplementation.o.dx10_msaa;
+	}
 #else
 	Device.true_pip_on = false;
 #endif

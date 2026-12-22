@@ -154,8 +154,13 @@ public:
 	ref_rt rt_secondVP;	// 32bit		(r,g,b,a) --//#SM+#-- +SecondVP+
 	ID3DTexture2D* m_svp_nb_mip_surf = nullptr; // pip mip-prefiltered svp color for near-blur
 	ref_texture m_svp_nb_mip_tex; // pip holds the all-mip srv for GenerateMips
+	ID3DTexture2D* m_svp_nb_ref_mip_surf = nullptr; // pip FP16 mip-prefiltered surface for Reference HDR near-blur
+	ref_texture m_svp_nb_ref_mip_tex; // pip holds the all-mip srv for Reference HDR GenerateMips
 	ref_rt rt_svp_nb_reach[2]; // pip near-blur per-tile CoC reach, ping-pong for the dilation
 	ref_rt rt_svp_nb_z; // pip near-blur depth, the exact fp16 z of rt_Position
+	ref_rt rt_svp_laser_beam; // isolated PiP weapon laser beam target for exclusive edge-to-center blur
+	ref_rt rt_svp_laser_dot; // isolated PiP laser impact dot target for magnification sizing + anti-flare composite
+	u32 svp_laser_dot_frame = u32(-1);
 
 
 	ref_rt rt_fakescope;	// crookr fakescope
@@ -360,6 +365,8 @@ public:
 	ref_shader s_scope_debug; // pip r__scope_debug on-screen multi-view inspector overlay
 	ref_shader s_svp_nearblur; // pip near-field defocus on the scope image (svpscope 2)
 	ref_shader s_svp_nb_z, s_svp_nb_tile, s_svp_nb_dilate; // pip near-blur tile CoC and reach dilation
+	ref_shader s_svp_laser_blur; // exclusive PiP edge-to-center laser beam blur composite
+	ref_shader s_svp_laser_dot_composite; // exclusive PiP pinpoint anti-flare laser impact dot composite
 	ref_shader s_svp_distort_stamp; // pip neutral distort-mask stamp over the composited lens
 	ref_shader s_svp_taa_stamp; // pip raw taa skip mask over the composited lens
 	ref_shader s_svp_lens_motion; // frame generation: the scope image's motion over the lens mesh
@@ -749,7 +756,13 @@ public:
 	bool phase_scope_reference_ocular();
 	bool phase_scope_reference_composite(
 		const ref_rt& destination, ID3DDepthStencilView* depth, const Fvector4 (&constants)[SvpReferenceOpticsFrame::ConstantCount]);
+	bool svp_nearblur_run(ID3DTexture2D* srcSurface, ID3DRenderTargetView* dstRT, bool hdrReference);
 	bool svp_nearblur_pass(); // pip near-field defocus dispatch, true when it ran else the caller copies
+	void phase_scope_reference_nearblur(); // pip near-field defocus on Reference HDR capture
+	bool svp_ensure_laser_beam_rt();
+	bool svp_ensure_laser_dot_rt();
+	void svp_laser_beam_blur_composite(ID3DRenderTargetView* dstRT);
+	void svp_laser_dot_composite(ID3DRenderTargetView* dstRT, bool hdrReference);
 	void draw_scope(const ref_shader& se, const std::function<void()>& bind, bool objective = false); // pip render the ocular or physical objective lens
 	void svp_objective_hud_prepare(bool svp_follows); // pip validate one native objective weapon draw
 	void svp_objective_hud_report(); // pip report the native objective draw

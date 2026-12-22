@@ -1047,6 +1047,13 @@ void CRenderTarget::phase_combine()
 		dlss_post_scope_seen = !lensGraph.mapScopeHUDSorted.empty() || !lensGraph.mapScopeHUDObjective.empty()
 			|| !lensGraph.mapPhysicalScopeGlass.empty() || !lensGraph.mapReflexHUDSorted.empty()
 			|| !lensGraph.mapScopeHUDOverlay.empty();
+		// Keep a copy of PiP eyepiece lens meshes for dlss_post_effects so the 1x main-view laser
+		// depth-occludes cleanly behind the already-composited PiP lens instead of bleeding over it.
+		if (!postAfterUpscale && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive()
+			&& DlssEffectsAfterUpscale() && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
+			RImplementation.GMBase.RGraph.mapDlssPipLensMask = RImplementation.GMBase.RGraph.mapScopeHUDSorted;
+		else
+			RImplementation.GMBase.RGraph.mapDlssPipLensMask.clear();
 		// lenses left for phase_dlss_scope survive until it draws them
 		if (dlss_scope_frame != Device.dwFrame)
 			RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();

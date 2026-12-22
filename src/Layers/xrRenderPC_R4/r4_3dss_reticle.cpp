@@ -20,8 +20,8 @@ float ps_r__reticle_glow_tint = 0.5f;
 float ps_r__reticle_holo_level = 1.0f;
 float ps_r__reticle_grain = 1.0f;
 float ps_r__reticle_line_weight = 0.0f;
-float ps_r__reticle_softness = 1.f;
-float ps_r__reticle_offaxis = 1.f;
+float ps_r__reticle_softness = 1.55f;
+float ps_r__reticle_offaxis = 0.f;
 int ps_r__reticle_debug = 0;
 
 float g_reticle_reflex_glow = 0.f;

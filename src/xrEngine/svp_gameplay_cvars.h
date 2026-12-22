@@ -15,6 +15,9 @@ extern float g_svp_ads_position_multiplier;
 extern float g_svp_sens;
 extern float g_svp_sens_curve;
 extern int g_svp_scope_effects;
+extern int g_svp_scope_effects_outside_only;
+extern int g_svp_rain_in_scope;
+extern int g_svp_turn_off_pip;
 
 // authored zoom factor convention base, a factor f renders mag (SVP_ZOOM_BASE_FOV / 0.75) / f
 constexpr float SVP_ZOOM_BASE_FOV = 75.f;

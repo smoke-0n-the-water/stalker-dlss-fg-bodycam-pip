@@ -101,6 +101,7 @@ CKinematics::CKinematics()
 
 	m_is_original_lod = false;
 	UCalc_ThisFrame = false;
+	m_gpu_wound_cursor = 0;
 }
 
 CKinematics::~CKinematics()
@@ -439,6 +440,8 @@ void CKinematics::Copy(dxRender_Visual* P)
 	bone_map_P = pFrom->bone_map_P;
 	visimask = pFrom->visimask;
 	hidden_bones = pFrom->hidden_bones;
+	m_gpu_wounds.clear();
+	m_gpu_wound_cursor = 0;
 
 	IBoneInstances_Create();
 
@@ -596,11 +599,11 @@ bool CKinematics::CopyBonesFrom(IKinematics* _from)
 		if (LL_GetBoneVisible(dst_id))
 		{
 			dst.mTransform = pose;
-			dst.mRenderTransform = from->bone_instances[src_id].mRenderTransform;
+			dst.mRenderTransform.mul_43(pose, (*bones)[dst_id]->m2b_transform);
 		}
 	};
 
-	if (LL_BoneCount() == from->LL_BoneCount())
+	if (bones == from->bones)
 	{
 		for (u16 i = 0; i < LL_BoneCount(); ++i)
 			copy_bone(i, i);
@@ -992,6 +995,235 @@ void CKinematics::ClearWallmarks()
 	//	for (SkeletonWMVecIt it=wallmarks.begin(); it!=wallmarks.end(); it++)
 	//		xr_delete	(*it);
 	wallmarks.clear();
+	m_gpu_wounds.clear();
+	m_gpu_wound_cursor = 0;
+}
+
+static bool RayIntersectOBBSlab(const Fvector& ray_origin, const Fvector& ray_dir, const Fobb& obb, float& out_t)
+{
+	if (fis_zero(obb.m_halfsize.square_magnitude()))
+		return false;
+
+	Fmatrix m_box, inv_box;
+	obb.xform_get(m_box);
+	inv_box.invert(m_box);
+
+	Fvector s_loc, d_loc;
+	inv_box.transform_tiny(s_loc, ray_origin);
+	inv_box.transform_dir(d_loc, ray_dir);
+
+	float t_min = -flt_max;
+	float t_max = flt_max;
+
+	const float s_arr[3] = { s_loc.x, s_loc.y, s_loc.z };
+	const float d_arr[3] = { d_loc.x, d_loc.y, d_loc.z };
+	const float h_arr[3] = { obb.m_halfsize.x, obb.m_halfsize.y, obb.m_halfsize.z };
+
+	for (int axis = 0; axis < 3; ++axis)
+	{
+		if (_abs(d_arr[axis]) < 1e-6f)
+		{
+			if (s_arr[axis] < -h_arr[axis] || s_arr[axis] > h_arr[axis])
+				return false;
+		}
+		else
+		{
+			const float inv_d = 1.0f / d_arr[axis];
+			float t1 = (-h_arr[axis] - s_arr[axis]) * inv_d;
+			float t2 = (h_arr[axis] - s_arr[axis]) * inv_d;
+			if (t1 > t2) std::swap(t1, t2);
+			if (t1 > t_min) t_min = t1;
+			if (t2 < t_max) t_max = t2;
+			if (t_min > t_max)
+				return false;
+		}
+	}
+
+	if (t_max < 0.0f)
+		return false;
+
+	out_t = (t_min > 0.0f) ? t_min : 0.0f;
+	return true;
+}
+
+void CKinematics::AddGpuWound(const Fmatrix* parent_xform, const Fvector3& start, const Fvector3& dir, float size, bool is_blood)
+{
+	if (!parent_xform || !bones || !bone_instances || bones->empty())
+		return;
+
+	Fmatrix inv_parent;
+	inv_parent.invert(*parent_xform);
+
+	Fvector S, D;
+	inv_parent.transform_tiny(S, start);
+	inv_parent.transform_dir(D, dir);
+	if (D.square_magnitude() < 1e-8f)
+		return;
+	D.normalize();
+
+	// FireShotmark passes start slightly in front of the physics hit point (range - 0.01f).
+	// Step back slightly so OBB slab intersection cleanly hits the front entry face even if S is just inside the OBB.
+	const float back_offset = 0.08f;
+	Fvector S_back;
+	S_back.mad(S, D, -back_offset);
+
+	Fvector nominal_cp;
+	nominal_cp.mad(S, D, 0.01f);
+
+	u16 best_bone = BI_NONE;
+	float best_score = flt_max;
+	float best_t = 0.0f;
+	bool found_ray_hit = false;
+
+	u16 nearest_bone = BI_NONE;
+	float nearest_dist_sq = flt_max;
+
+	Fmatrix best_mRT;
+	best_mRT.identity();
+
+	{
+		xrCriticalSectionGuard bone_guard(&UCalc_Mutex);
+		const u16 bone_count = LL_BoneCount();
+
+		for (u16 k = 0; k < bone_count; ++k)
+		{
+			if (!LL_GetBoneVisible(k))
+				continue;
+
+			CBoneData& BD = LL_GetData(k);
+			if (BD.shape.flags.is(SBoneShape::sfNoPickable))
+				continue;
+
+			const Fmatrix& mRT = bone_instances[k].mRenderTransform;
+			if (mRT.i.square_magnitude() < 1e-6f)
+				continue;
+
+			Fobb obb;
+			obb.transform(BD.obb, bone_instances[k].mTransform);
+
+			float t_hit = 0.0f;
+			if (RayIntersectOBBSlab(S_back, D, obb, t_hit))
+			{
+				// Prefer OBB entry closest to the expected impact distance (~back_offset + 0.01f)
+				const float score = _abs(t_hit - (back_offset + 0.01f));
+				if (score < best_score && t_hit <= 2.5f)
+				{
+					best_score = score;
+					best_t = t_hit;
+					best_bone = k;
+					found_ray_hit = true;
+				}
+			}
+
+			const float dist_sq = nominal_cp.distance_to_sqr(obb.m_translate);
+			if (dist_sq < nearest_dist_sq)
+			{
+				nearest_dist_sq = dist_sq;
+				nearest_bone = k;
+			}
+		}
+
+		if (!found_ray_hit)
+			best_bone = nearest_bone;
+
+		if (best_bone == BI_NONE || best_bone >= bone_count)
+			return;
+
+		best_mRT = bone_instances[best_bone].mRenderTransform;
+	}
+
+	Fvector cp = nominal_cp;
+	if (found_ray_hit && best_t > 0.0f && best_t < 0.35f)
+		cp.mad(S_back, D, best_t);
+
+	// Invert mRenderTransform (= mTransform * m2b_transform) to map posed model space -> model bind-pose space.
+	// Skinning shaders receive v.P in model bind-pose space, so wounds stay permanently locked across all animations & ragdolls.
+	Fmatrix inv_mRT;
+	inv_mRT.invert(best_mRT);
+
+	Fvector bind_pos, bind_dir;
+	Fvector outward_dir;
+	outward_dir.invert(D);
+	inv_mRT.transform_tiny(bind_pos, cp);
+	inv_mRT.transform_dir(bind_dir, outward_dir);
+	if (bind_dir.square_magnitude() < 1e-8f)
+		bind_dir.set(0.0f, 1.0f, 0.0f);
+	else
+		bind_dir.normalize();
+
+	const bool visceral = (ps_r__gpu_blood_style != 0);
+	const float raw_scale = ps_r__gpu_blood_size_enable ? clampr(ps_r__gpu_blood_size_scale, 0.20f, 4.0f) : 0.2f;
+	const float size_scale = raw_scale * (visceral && is_blood ? 1.38f : 1.0f);
+	const float cap_boost = _max(1.0f, raw_scale * 0.72f);
+	const float max_radius = is_blood ? _min((visceral ? 0.44f : 0.32f) * cap_boost, 0.75f) : _min(0.16f * cap_boost, 0.42f);
+	const float min_radius = is_blood ? _max(0.025f, (visceral ? 0.095f : 0.075f) * _min(raw_scale, 1.0f)) : _max(0.015f, 0.035f * _min(raw_scale, 1.0f));
+	const float radius = clampr(size * (is_blood ? 2.15f : 1.05f) * size_scale, min_radius, max_radius);
+	const float created_time = _max(RDEVICE.fTimeGlobal, 0.001f);
+	const float time_meta = is_blood ? created_time : -created_time;
+
+	const u32 max_wounds = ps_r__gpu_blood_max_wounds_enable
+		? u32(clampr(ps_r__gpu_blood_max_wounds, 1, int(MAX_GPU_WOUNDS)))
+		: MAX_GPU_WOUNDS;
+	const float coalesce_dist_sq = is_blood ? (0.045f * 0.045f) : (0.025f * 0.025f);
+
+	xrCriticalSectionGuard guard(wallmarks_cs);
+
+	// Coalesce tightly clustered impacts (e.g. close-range shotgun buckshot) to preserve wound slots and enrich the cluster
+	for (SGpuWound& existing : m_gpu_wounds)
+	{
+		const bool existing_is_blood = (existing.dir_meta.w > 0.0f);
+		if (existing_is_blood != is_blood)
+			continue;
+
+		const float dx = existing.pos_radius.x - bind_pos.x;
+		const float dy = existing.pos_radius.y - bind_pos.y;
+		const float dz = existing.pos_radius.z - bind_pos.z;
+		if ((dx * dx + dy * dy + dz * dz) < coalesce_dist_sq)
+		{
+			existing.pos_radius.x = existing.pos_radius.x * 0.75f + bind_pos.x * 0.25f;
+			existing.pos_radius.y = existing.pos_radius.y * 0.75f + bind_pos.y * 0.25f;
+			existing.pos_radius.z = existing.pos_radius.z * 0.75f + bind_pos.z * 0.25f;
+			existing.pos_radius.w = _min(existing.pos_radius.w + radius * 0.25f, max_radius);
+			existing.dir_meta.set(bind_dir.x, bind_dir.y, bind_dir.z, time_meta);
+			return;
+		}
+	}
+
+	SGpuWound wound;
+	wound.pos_radius.set(bind_pos.x, bind_pos.y, bind_pos.z, radius);
+	wound.dir_meta.set(bind_dir.x, bind_dir.y, bind_dir.z, time_meta);
+
+	if (m_gpu_wounds.size() < max_wounds)
+	{
+		if (m_gpu_wounds.capacity() < max_wounds)
+			m_gpu_wounds.reserve(max_wounds);
+		m_gpu_wounds.push_back(wound);
+	}
+	else
+	{
+		const u32 slot = m_gpu_wound_cursor % max_wounds;
+		m_gpu_wounds[slot] = wound;
+		++m_gpu_wound_cursor;
+	}
+}
+
+void CKinematics::ClearGpuWounds()
+{
+	xrCriticalSectionGuard guard(wallmarks_cs);
+	m_gpu_wounds.clear();
+	m_gpu_wound_cursor = 0;
+}
+
+u32 CKinematics::CopyGpuWounds(SGpuWound* out_wounds, u32 max_count) const
+{
+	if (!out_wounds || max_count == 0)
+		return 0;
+
+	xrCriticalSectionGuard guard(wallmarks_cs);
+	const u32 count = _min(u32(m_gpu_wounds.size()), max_count);
+	if (count > 0)
+		CopyMemory(out_wounds, m_gpu_wounds.data(), count * sizeof(SGpuWound));
+	return count;
 }
 
 u64 CKinematics::ScopeGlassBoneSubtree(u16 bone)

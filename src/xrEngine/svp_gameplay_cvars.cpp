@@ -3,6 +3,7 @@
 #include "xr_ioconsole.h"
 #include "xr_ioc_cmd.h"
 #include "device.h"
+#include "svp_reference_optics.h"
 
 float g_zoom_smooth = 12.f; // pip dynamic-scope zoom smoothing rate (lerp per second), 0 = instant stepped feel
 float g_zoom_analog = 0.f; // pip dynamic-scope analog zoom, 0 = discrete config steps, >0 = fine steps across the range
@@ -12,10 +13,13 @@ int g_svp_authored_mags = 1; // pip svp scopes read authored magnifications from
 // ours: V0.4 dropped these two, our device/camera/3DSS binding still read them (both fixed at 0 = off, no console command, as V0.4)
 int g_svp_hud_true_fov = 0; // pip the hud weapon renders at the true scene fov while a PiP scope is aimed (0 = stock viewmodel fov)
 int g_svp_crescent = 0; // pip swing crescent master switch, 0 hides the parallax crescent under a pip scope
-float g_svp_ads_position_multiplier = 1.7f; // 1 = authored placement, >1 brings an aimed PiP rig closer
+float g_svp_ads_position_multiplier = 1.1f; // 1 = authored placement, >1 brings an aimed PiP rig closer
 float g_svp_sens = 1.f; // pip scoped mouse sensitivity multiplier, applies only while the svp renders
 float g_svp_sens_curve = 1.f; // pip zoom sens response exponent, 1 = proportional to magnification, 0 = flat
 int g_svp_scope_effects = 1; // scope lens, tunnel, exit pupil, reflections and ghosts (svp_scope_effects.cpp), 0 = off
+int g_svp_scope_effects_outside_only = 0; // when 1, disable all Scope Effects inside PiP while keeping physical glass reflections outside PiP
+int g_svp_rain_in_scope = 1; // master toggle for rain droplets on PiP scope glass across all Scope Effects modes
+int g_svp_turn_off_pip = 0; // when 1, completely disables PiP and restores stock 3DSS aiming
 
 static LPCSTR svp_optic_source(const CSecondVPParams::OpticConfig& config, CSecondVPParams::EOpticConfigValue field)
 {
@@ -95,6 +99,31 @@ public:
 	}
 };
 
+class CCC_SvpTurnOffPip final : public CCC_Integer
+{
+public:
+	CCC_SvpTurnOffPip(LPCSTR name, int* value, int minimum, int maximum) : CCC_Integer(name, value, minimum, maximum) {}
+
+	void Execute(LPCSTR args) override
+	{
+		const int previous = *value;
+		CCC_Integer::Execute(args);
+		if (*value)
+		{
+			Device.m_SecondViewport.SetOpticScopeMode(0);
+			Device.m_SecondViewport.SetSVPActive(false);
+			svp_reference_optics_clear();
+			if (Console && Console->GetCommand("r__svpscope"))
+				Console->Execute("r__svpscope 0");
+		}
+		else if (previous != 0)
+		{
+			if (Console && Console->GetCommand("r__svpscope"))
+				Console->Execute("r__svpscope 2");
+		}
+	}
+};
+
 void svp_gameplay_cvars_init()
 {
 	CMD4(CCC_Float, "g_zoom_smooth", &g_zoom_smooth, 0.f, 60.f);
@@ -106,5 +135,8 @@ void svp_gameplay_cvars_init()
 	CMD4(CCC_Float, "g_svp_sens", &g_svp_sens, 0.1f, 3.f);
 	CMD4(CCC_Float, "g_svp_sens_curve", &g_svp_sens_curve, 0.f, 2.f);
 	CMD4(CCC_Integer, "g_svp_scope_effects", &g_svp_scope_effects, 0, 1);
+	CMD4(CCC_Integer, "g_svp_scope_effects_outside_only", &g_svp_scope_effects_outside_only, 0, 1);
+	CMD4(CCC_Integer, "g_svp_rain_in_scope", &g_svp_rain_in_scope, 0, 1);
+	CMD4(CCC_SvpTurnOffPip, "g_svp_turn_off_pip", &g_svp_turn_off_pip, 0, 1);
 	CMD1(CCC_SvpDumpOptic, "svp_dump_optic");
 }

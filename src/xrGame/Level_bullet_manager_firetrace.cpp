@@ -167,6 +167,54 @@ BOOL CBulletManager::test_callback(const collide::ray_defs& rd, CObject* object,
 //	Device.Statistic.TEST0.End();
 //return TRUE-продолжить трассировку / FALSE-закончить трассировку
 
+extern int ps_r__gpu_blood_decals;
+extern int ps_r__blood_particle_throttle;
+extern int ps_r__blood_particle_cooldown_ms;
+
+namespace
+{
+	struct SFleshBurstSlot
+	{
+		u16 obj_id = u16(-1);
+		u32 window_start_ms = 0;
+		u8 count = 0;
+	};
+
+	bool AllowFleshImpactBurst(u16 obj_id, u32 now_ms, u32 cooldown_ms, u8 max_bursts_per_window)
+	{
+		if (cooldown_ms == 0)
+			return true;
+
+		static SFleshBurstSlot s_slots[16];
+		static u32 s_next_evict = 0;
+
+		for (SFleshBurstSlot& slot : s_slots)
+		{
+			if (slot.obj_id == obj_id)
+			{
+				if (now_ms < slot.window_start_ms || (now_ms - slot.window_start_ms) >= cooldown_ms)
+				{
+					slot.window_start_ms = now_ms;
+					slot.count = 1;
+					return true;
+				}
+				if (slot.count < max_bursts_per_window)
+				{
+					++slot.count;
+					return true;
+				}
+				return false;
+			}
+		}
+
+		SFleshBurstSlot& slot = s_slots[s_next_evict++ & 15];
+		slot.obj_id = obj_id;
+		slot.window_start_ms = now_ms;
+		slot.count = 1;
+		return true;
+	}
+}
+
 void CBulletManager::FireShotmark(SBullet* bullet, const Fvector& vDir, const Fvector& vEnd, collide::rq_result& R,
                                   u16 target_material, const Fvector& vNormal, bool ShowMark)
 {
@@ -209,12 +257,23 @@ void CBulletManager::FireShotmark(SBullet* bullet, const Fvector& vDir, const Fv
 		}
 	}
 
+	SGameMtl* tgt_mtl = GMLib.GetMaterialByIdx(target_material);
+	BOOL bStatic = !tgt_mtl->Flags.test(SGameMtl::flDynamic);
+
+	// Throttle overlapping flesh particle bursts and impact sounds from multi-pellet shotgun blasts
+	bool allow_flesh_fx = true;
+	if (ShowMark && R.O && tgt_mtl && tgt_mtl->Flags.is(SGameMtl::flBloodmark)
+		&& ps_r__gpu_blood_decals && ps_r__blood_particle_throttle && ps_r__blood_particle_cooldown_ms > 0)
+	{
+		allow_flesh_fx = AllowFleshImpactBurst(R.O->ID(), Device.dwTimeGlobal, u32(ps_r__blood_particle_cooldown_ms), 2);
+	}
+
 	ref_sound* pSound = (!mtl_pair || mtl_pair->CollideSounds.empty())
 		                    ? NULL
 		                    : &mtl_pair->CollideSounds[::Random.randI(0, mtl_pair->CollideSounds.size())];
 
 	//проиграть звук
-	if (pSound && ShowMark)
+	if (pSound && ShowMark && allow_flesh_fx)
 	{
 		CObject* O = Level().Objects.net_Find(bullet->parent_id);
 		bullet->m_mtl_snd = *pSound;
@@ -225,10 +284,7 @@ void CBulletManager::FireShotmark(SBullet* bullet, const Fvector& vDir, const Fv
 		                 ? NULL
 		                 : *mtl_pair->CollideParticles[::Random.randI(0, mtl_pair->CollideParticles.size())];
 
-	SGameMtl* tgt_mtl = GMLib.GetMaterialByIdx(target_material);
-	BOOL bStatic = !tgt_mtl->Flags.test(SGameMtl::flDynamic);
-
-	if ((ps_name && ShowMark) || (bullet->flags.explosive && bStatic))
+	if ((ps_name && ShowMark && allow_flesh_fx) || (bullet->flags.explosive && bStatic))
 	{
 		VERIFY2(
 			(particle_dir.x*particle_dir.x+particle_dir.y*particle_dir.y+particle_dir.z*particle_dir.z) > flt_zero,
@@ -238,7 +294,7 @@ void CBulletManager::FireShotmark(SBullet* bullet, const Fvector& vDir, const Fv
 		pos.k.normalize(particle_dir);
 		Fvector::generate_orthonormal_basis(pos.k, pos.j, pos.i);
 		pos.c.set(vEnd);
-		if (ps_name && ShowMark)
+		if (ps_name && ShowMark && allow_flesh_fx)
 		{
 			//отыграть партиклы попадания в материал
 			intrusive_ptr<CParticlesObject> ps = Particles::Details::Create(ps_name,TRUE);

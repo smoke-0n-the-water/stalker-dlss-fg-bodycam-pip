@@ -298,3 +298,112 @@ bool CSkeletonX::IsPhysicalScopeGlass()
 #endif
 	return false;
 }
+
+// Recover the bind-pose in-plane UV roll of a scope ocular lens mesh so canted/side-mounted
+// scopes (e.g. 45-deg offset mounts whose weapon bone rolls in ADS to bring the lens upright)
+// align their SVP camera and optical-kernel basis (right/up) with the reticle's UV chart.
+bool CSkeletonX::SVP_LensLocalBasis(Fmatrix& out)
+{
+#if defined(USE_DX10) || defined(USE_DX11)
+	if (svp_lens_basis_cached)
+	{
+		if (!svp_lens_basis_valid)
+			return false;
+		out = svp_lens_local_basis;
+		return true;
+	}
+
+	svp_lens_basis_cached = true;
+	svp_lens_basis_valid = false;
+	svp_lens_local_basis.identity();
+
+	if (!*m_Indices || m_Indices.size() < 3)
+		return false;
+
+	auto accumulate_tris = [&](auto* verts, u32 vcount, Fvector& sum_u, Fvector& sum_v)
+	{
+		const u16* idx = *m_Indices;
+		const u32 icount = m_Indices.size();
+		for (u32 t = 0; t + 2 < icount; t += 3)
+		{
+			const u16 i0 = idx[t];
+			const u16 i1 = idx[t + 1];
+			const u16 i2 = idx[t + 2];
+			if (i0 >= vcount || i1 >= vcount || i2 >= vcount)
+				continue;
+			const auto& v0 = verts[i0];
+			const auto& v1 = verts[i1];
+			const auto& v2 = verts[i2];
+			Fvector e1, e2;
+			e1.sub(v1.P, v0.P);
+			e2.sub(v2.P, v0.P);
+			const float du1 = v1.u - v0.u;
+			const float dv1 = v1.v - v0.v;
+			const float du2 = v2.u - v0.u;
+			const float dv2 = v2.v - v0.v;
+			const float det = du1 * dv2 - du2 * dv1;
+			if (_abs(det) < 1e-10f)
+				continue;
+			const float s = (det > 0.f) ? 1.f : -1.f;
+			sum_u.x += s * (e1.x * dv2 - e2.x * dv1);
+			sum_u.y += s * (e1.y * dv2 - e2.y * dv1);
+			sum_u.z += s * (e1.z * dv2 - e2.z * dv1);
+			sum_v.x += s * (e2.x * du1 - e1.x * du2);
+			sum_v.y += s * (e2.y * du1 - e1.y * du2);
+			sum_v.z += s * (e2.z * du1 - e1.z * du2);
+		}
+	};
+
+	Fvector sum_u = { 0.f, 0.f, 0.f };
+	Fvector sum_v = { 0.f, 0.f, 0.f };
+	if (*Vertices1W)
+		accumulate_tris(*Vertices1W, Vertices1W.size(), sum_u, sum_v);
+	else if (*Vertices2W)
+		accumulate_tris(*Vertices2W, Vertices2W.size(), sum_u, sum_v);
+	else if (*Vertices3W)
+		accumulate_tris(*Vertices3W, Vertices3W.size(), sum_u, sum_v);
+	else if (*Vertices4W)
+		accumulate_tris(*Vertices4W, Vertices4W.size(), sum_u, sum_v);
+	else
+		return false;
+
+	// Extract pure in-plane roll around bind-pose forward +Z so pitch/yaw are untouched.
+	Fvector right;
+	right.set(sum_u.x, sum_u.y, 0.f);
+	const float len_r = right.magnitude();
+	if (!_valid(len_r) || len_r < 1e-6f)
+		return false;
+	right.div(len_r);
+
+	// Skip trivial angles (< ~1 deg) so standard upright scopes stay bit-identical.
+	if (right.x > 0.99985f)
+		return false;
+
+	Fvector up_uv;
+	up_uv.set(-sum_v.x, -sum_v.y, 0.f);
+	const float len_u = up_uv.magnitude();
+	if (!_valid(len_u) || len_u < 1e-6f)
+		return false;
+	up_uv.div(len_u);
+
+	// Orthonormal Up = cross(Forward(0,0,1), Right(rx,ry,0)) = (-ry, rx, 0).
+	Fvector up;
+	up.set(-right.y, right.x, 0.f);
+	// Reject degenerate / non-orthogonal or 180-deg U-mirrored charts; accept standard right-handed
+	// UV charts at any cant angle and mirrored-V canted charts within +/-85 deg.
+	const float handed = up.dotproduct(up_uv);
+	if (handed < 0.80f && !(handed < -0.80f && right.x > 0.08f))
+		return false;
+
+	Fvector fwd;
+	fwd.set(0.f, 0.f, 1.f);
+	Fvector zero;
+	zero.set(0.f, 0.f, 0.f);
+	svp_lens_local_basis.set(right, up, fwd, zero);
+	svp_lens_basis_valid = true;
+	out = svp_lens_local_basis;
+	return true;
+#else
+	return false;
+#endif
+}

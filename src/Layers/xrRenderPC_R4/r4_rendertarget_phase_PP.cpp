@@ -678,6 +678,35 @@ void CRenderTarget::dlss_post_effects(float jitterX, float jitterY)
 	}
 
 	phase_dlss_native_depth(jitterX, jitterY);
+	// When the PiP lens was already composited before reconstruction, SCOPE_PHASE_CUSTOM_DEPTH
+	// wrote depth=1.0 over the glass for DOF. Stamp the eyepiece's true rmNear depth into the
+	// scratch native depth buffer (color writes off) so 1x main-view HUD lasers and dots depth-reject
+	// over the PiP glass while continuing to draw normally everywhere outside the scope disc.
+	auto& pipLensMask = RImplementation.GMBase.RGraph.mapDlssPipLensMask;
+	if (!withPostChain && this == RImplementation.TargetMain && !pipLensMask.empty()
+		&& Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())
+	{
+		EnsureScopeShaders();
+		auto& scopeMap = RImplementation.GMBase.RGraph.mapScopeHUDSorted;
+		auto savedScopeMap = std::move(scopeMap);
+		scopeMap = std::move(pipLensMask);
+		u_setrt(rt_dlss_post_source, nullptr, nullptr, HW.pBaseZB);
+		RCache.set_CullMode(CULL_CCW);
+		RCache.set_Stencil(FALSE);
+		draw_scope(s_scope_depth_write, []()
+		{
+			RCache.set_c("scope_phase", 0);
+			RCache.set_c("scope_depth_value", 0.f);
+			RCache.set_Z(TRUE);
+			RCache.set_ZFunc(D3DCMP_LESSEQUAL);
+			RCache.set_ColorWriteEnable(0);
+		});
+		scopeMap = std::move(savedScopeMap);
+		pipLensMask.clear();
+		RCache.set_ColorWriteEnable();
+		RCache.set_Z(TRUE);
+		RCache.set_ZFunc(D3DCMP_LESSEQUAL);
+	}
 #ifdef XR_DX12_BRIDGE
 	// The beams again over black, for frame generation's HUD-less image.
 	if (fg_mask_begin())
@@ -876,6 +905,7 @@ void CRenderTarget::phase_dlss_postprocess()
 	// Before the scope lenses, which magnify them with the rest of the frame.
 	if (effectsAfterPost)
 		dlss_post_effects(sceneJitter.x, sceneJitter.y);
+	RImplementation.GMBase.RGraph.mapDlssPipLensMask.clear();
 
 	// 3D scope lenses magnify the frame around them. In the scene the zoom also
 	// magnified the jitter and was reconstructed with the world's motion vectors.

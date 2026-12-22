@@ -1960,6 +1960,9 @@ CRenderTarget::~CRenderTarget()
 	if (m_svp_nb_mip_tex)
 		m_svp_nb_mip_tex->surface_set(nullptr);
 	_RELEASE(m_svp_nb_mip_surf);
+	if (m_svp_nb_ref_mip_tex)
+		m_svp_nb_ref_mip_tex->surface_set(nullptr);
+	_RELEASE(m_svp_nb_ref_mip_surf);
 
 	// Textures
 	if (t_material)

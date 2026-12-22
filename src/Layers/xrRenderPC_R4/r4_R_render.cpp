@@ -859,7 +859,10 @@ void CRender::render_forward()
 		GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
 		// pip the scope view has no pass after an upscaler: it draws the main view's held effects here
 		if (Target != TargetMain && Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
+		{
 			GMBase.r_dsgraph_render_dlss_effects_scope();
+			GMBase.r_dsgraph_render_svp_lasers(false);
+		}
 		// Effects held for after the upscaler, if this frame is not reconstructed after all
 		if (Target == TargetMain && !Target->DlssEffectsAfterUpscale())
 			GMBase.r_dsgraph_render_dlss_effects();

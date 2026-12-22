@@ -43,13 +43,16 @@
       <PreprocessorDefinitions>_VC80_UPGRADE=0x0710;_SILENCE_STDEXT_HASH_DEPRECATION_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
       <DebugInformationFormat>None</DebugInformationFormat>
-      <!-- Let /OPT:REF and /OPT:ICF remove or fold unreferenced global data at LTCG. -->
-      <AdditionalOptions>/Gw %(AdditionalOptions)</AdditionalOptions>
+      <!-- Let /OPT:REF and /OPT:ICF remove or fold unreferenced global data at LTCG.
+           Trim local build root from __FILE__ macros for public release privacy. -->
+      <AdditionalOptions>/Gw "/d1trimfile:$([System.String]::Copy('$(xrSourceRootDir)').TrimEnd('\'))" %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <LargeAddressAware>true</LargeAddressAware>
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
       <GenerateDebugInformation>false</GenerateDebugInformation>
+      <!-- Strip absolute local PDB paths from PE debug directory for public builds. -->
+      <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(QuarkTracy)'=='true'">

@@ -1,0 +1,81 @@
+-- Additive Settings menu page for DX11 Smooth Motion Nuclear Automatic Reset.
+-- Automatically hidden on DX12 builds (r__smooth_motion_alttab_reset is DX11-only).
+local installed = false
+
+local function has_dx11_smooth_motion_reset()
+    -- Hidden on DX12 bridge builds (r_frame_generation is DX12-only) and older builds without the cvar.
+    local fg = get_console():get_token_list("r_frame_generation")
+    if fg and #fg > 0 then
+        return false
+    end
+    local bounds = get_console():get_variable_bounds("r__smooth_motion_alttab_reset")
+    return bounds and bounds.max ~= nil
+end
+
+local function run_nuclear_reset()
+    exec_console_cmd("r__smooth_motion_reset")
+end
+
+local function add_smooth_motion_page()
+    if not has_dx11_smooth_motion_reset() then
+        return
+    end
+    for _, top in ipairs(ui_options.options) do
+        if top.id == "video" and top.gr then
+            for _, group in ipairs(top.gr) do
+                if group.id == "smooth_motion" then
+                    return
+                end
+            end
+            top.gr[#top.gr + 1] = {
+                id = "smooth_motion",
+                sh = true,
+                gr = {
+                    {
+                        id = "slide_smooth_motion",
+                        type = "slide",
+                        link = "ui_options_slider_video",
+                        text = "ui_mm_title_video_smooth_motion",
+                        size = { 512, 50 },
+                    },
+                    {
+                        id = "alttab_reset",
+                        type = "list",
+                        val = 0,
+                        cmd = "r__smooth_motion_alttab_reset",
+                        content = {
+                            { "0", "sm_reset_off" },
+                            { "1", "sm_reset_on" },
+                        },
+                    },
+                    {
+                        id = "alttab_reset_info",
+                        type = "desc",
+                        text = "ui_mm_desc_video_smooth_motion_alttab_reset",
+                        clr = { 255, 200, 200, 200 },
+                    },
+                    { id = "line_sm", type = "line" },
+                    {
+                        id = "run_now",
+                        type = "button",
+                        functor_ui = { run_nuclear_reset },
+                    },
+                },
+            }
+            return
+        end
+    end
+end
+
+function on_xml_read()
+    if installed then
+        return
+    end
+    installed = true
+    local original = ui_options.init_opt_coder
+    ui_options.init_opt_coder = function(...)
+        add_smooth_motion_page()
+        return original(...)
+    end
+    ui_options.init_opt_base()
+end

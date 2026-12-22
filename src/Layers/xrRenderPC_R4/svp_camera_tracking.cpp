@@ -26,7 +26,9 @@ float svp_auto_near(float cap, float min_axial, float hybrid_front, bool& out_ma
 		return ps_r__svp_near;
 	if (!(cap > R_VIEWPORT_NEAR))
 		return R_VIEWPORT_NEAR;
-	float target = (min_axial < 0.f) ? cap : _max(min_axial, (float)R_VIEWPORT_NEAR);
+	// Pull back 1.5 cm from the nearest front-weapon vertex so front sights/PEQs/barrels
+	// are not sliced by the near clip plane under minor aim sway.
+	float target = (min_axial < 0.f) ? cap : _max(min_axial - 0.015f, (float)R_VIEWPORT_NEAR);
 	if (hybrid_front >= 0.f)
 		target = _min(target, _max(hybrid_front, (float)R_VIEWPORT_NEAR));
 	clamp(target, (float)R_VIEWPORT_NEAR, cap);

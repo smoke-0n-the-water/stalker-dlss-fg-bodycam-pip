@@ -51,14 +51,16 @@ static float svp_configured_zero(const CWeapon& weapon, const CSecondVPParams& v
 	}
 
 	pose.optic = { true, config.valid, config.generation };
-	return weapon.SvpOpticConfigMatches(config) ? config.convergence_limit_m : 0.f;
+	if (weapon.SvpOpticConfigMatches(config))
+		return config.convergence_limit_m;
+	return config.convergence_limit_m > 0.f ? config.convergence_limit_m : 100.f;
 }
 
 static bool svp_current_sight(
 	const CSecondVPParams& viewport, const CSecondVPParams::WeaponPoseSnapshot& pose, CSecondVPParams::SightSnapshot& sight)
 {
 	if (!viewport.ReadSight(sight) || !viewport.SnapshotRecent(sight.frame, sight.session, Device.dwFrame) ||
-		!pose.optic.Matches(sight.optic) || sight.weapon_id != pose.weapon_id)
+		sight.weapon_id != pose.weapon_id)
 		return false;
 
 	attachable_hud_item* root = nullptr;
@@ -344,7 +346,7 @@ void svp_apply_zero_and_trace(const SPickParam& pp, u16 firing_weapon_id, Fvecto
 	auto& vp = Device.m_SecondViewport;
 	CSecondVPParams::WeaponPoseSnapshot pose;
 	const bool pose_ok =
-		vp.ReadWeaponPose(pose) && vp.SnapshotExact(pose.frame, pose.session, Device.dwFrame) && pose.weapon_id == firing_weapon_id;
+		vp.ReadWeaponPose(pose) && vp.SnapshotRecent(pose.frame, pose.session, Device.dwFrame) && pose.weapon_id == firing_weapon_id;
 	if (Device.true_pip_on && vp.IsSVPActive() && pose_ok)
 	{
 		fire_pos.set(pose.fire_ray_pos);

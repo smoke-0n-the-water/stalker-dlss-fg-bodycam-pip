@@ -337,14 +337,45 @@ void CWallmarksEngine::AddStaticWallmark(CDB::TRI* pTri, const Fvector* pVerts, 
 	lock.Leave();
 }
 
+static bool IsBloodWallmarkShader(const ref_shader& sh)
+{
+	if (!sh || !sh->E[0] || sh->E[0]->passes.empty() || !sh->E[0]->passes[0] || !sh->E[0]->passes[0]->T)
+		return true;
+
+	const STextureList& tex_list = *sh->E[0]->passes[0]->T;
+	for (const auto& entry : tex_list)
+	{
+		if (!entry.second || !entry.second->cName.size())
+			continue;
+
+		string256 lower_name;
+		xr_strcpy(lower_name, sizeof(lower_name), entry.second->cName.c_str());
+		xr_strlwr(lower_name);
+		if (strstr(lower_name, "blood") || strstr(lower_name, "flesh") || strstr(lower_name, "wound"))
+			return true;
+	}
+	return false;
+}
+
 void CWallmarksEngine::AddSkeletonWallmark(const Fmatrix* xf, CKinematics* obj, ref_shader& sh, const Fvector& start,
                                            const Fvector& dir, float size, float ttl, bool ignore_opt)
 {
-	RDEVICE.WaitSceneRendered(); // GameThread changes this only outside the scene render
-    if (!r_wallmarks_dynamic)
-        return;
+	if (!r_wallmarks_dynamic)
+		return;
 
 	VERIFY(obj&&xf&&(size>EPS_L));
+	if (!obj || !xf || size <= EPS_L)
+		return;
+
+	if (ps_r__gpu_blood_decals)
+	{
+		// Lock-free of WaitSceneRendered(): record directly into the skeleton's GPU bind-pose wound buffer
+		const bool is_blood = IsBloodWallmarkShader(sh);
+		obj->AddGpuWound(xf, start, dir, size, is_blood);
+		return;
+	}
+
+	RDEVICE.WaitSceneRendered(); // GameThread changes this only outside the scene render
 	lock.Enter();
 	obj->AddWallmark(xf, start, dir, sh, size, ttl);
 	lock.Leave();

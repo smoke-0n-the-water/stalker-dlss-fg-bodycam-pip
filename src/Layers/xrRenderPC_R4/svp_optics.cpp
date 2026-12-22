@@ -227,6 +227,10 @@ void CRenderTarget::EnsureScopeShaders()
 		Msg("* [SVP] 3D Shader Scopes framework not installed, scope lens glue disabled");
 		return;
 	}
+	if (shader_file("svp_laser_blur.ps") && shader_file("svp_laser_blur.s"))
+		s_svp_laser_blur.create("svp_laser_blur");
+	if (shader_file("svp_laser_dot_composite.ps") && shader_file("svp_laser_dot_composite.s"))
+		s_svp_laser_dot_composite.create("svp_laser_dot_composite");
 	s_scope_color_write.create("scope_color_write");
 	s_scope_depth_write.create("scope_depth_write");
 	s_svp_distort_stamp.create("svp_distort_stamp");
@@ -389,11 +393,15 @@ void CRenderTarget::phase_svp_capture()
 {
 	PIX_EVENT(PHASE_SCOPE_SVP_CAPTURE);
 	// pip near-field defocus, thermal falls through to the plain copy
-	if (svp_nearblur_pass())
-		return;
-	// rt_secondVP alpha is garbage (nothing writes it) and must stay UNREAD, the scope shaders sample
-	// .rgb only and the lens composite blends srcalpha with its OWN forced o.a, never the source alpha
-	HW.pContext->CopyResource(rt_secondVP->pSurface, rt_Generic_0->pSurface);
+	if (!svp_nearblur_pass())
+	{
+		// rt_secondVP alpha is garbage (nothing writes it) and must stay UNREAD, the scope shaders sample
+		// .rgb only and the lens composite blends srcalpha with its OWN forced o.a, never the source alpha
+		HW.pContext->CopyResource(rt_secondVP->pSurface, rt_Generic_0->pSurface);
+	}
+	// Composite the isolated pinpoint laser impact dot after near-blur and bloom so it stays crisp and flare-free.
+	if (rt_secondVP && rt_secondVP->pRT)
+		svp_laser_dot_composite(rt_secondVP->pRT, false);
 }
 
 void CRenderTarget::phase_scope_glass_deferred()
@@ -421,10 +429,10 @@ void CRenderTarget::phase_scope_glass_deferred()
 
 bool CRenderTarget::prepare_scope_physical_glass()
 {
-	// Chromba: an NV/thermal scope's electronic image only replaces the optical one while its PiP view is
-	// active; otherwise the Bodycam scope effect coating still belongs on its glass
+	// Keep physical scope glass reflections/glare active in hipfire and non-PiP sights (e.g. canted),
+	// and suppress them immediately whenever the primary PiP viewport is active so the ocular renders clean.
 	if (!ps_r__svp_reference_coating || !scope_reference_material_current() ||
-		(svp_electronic_image_active() && Device.m_SecondViewport.IsSVPActive()))
+		Device.m_SecondViewport.IsSVPActive())
 		return false;
 	const char* aliases[] = { "$user$svp_reference_glass_spots", "$user$svp_reference_glass_surface" };
 	for (unsigned i = 0; i < 2; ++i)
@@ -971,6 +979,15 @@ void CRenderTarget::draw_pip_image(const ref_shader& scope_image_shader)
 				up.normalize_safe();
 				float angle = acosf(clampr(up.dotproduct({ 0, 1, 0 }), -1.f, 1.f)) * (up.x > 0 ? 1.0f : -1.0f);
 				RCache.set_c("hack_tex_angle", angle);
+				float thermal_nb_range = 1.5f;
+				CSecondVPParams::WeaponPoseSnapshot thermal_pose;
+				if (Device.m_SecondViewport.ReadWeaponPose(thermal_pose) &&
+					Device.m_SecondViewport.SnapshotExact(thermal_pose.frame, thermal_pose.session, Device.dwFrame) &&
+					thermal_pose.muzzle_pos.square_magnitude() > EPS)
+					thermal_nb_range = clampr(thermal_pose.muzzle_pos.distance_to(Device.vCameraPosition), 0.5f, 3.f);
+				thermal_nb_range = clampr(thermal_nb_range * ps_r__svp_near_blur_range, 0.25f, 6.f);
+				RCache.set_c("svp_thermal_nearblur", ps_r__svp_near_blur_enable ? ps_r__svp_near_blur : 0.f,
+					thermal_nb_range, 0.f, 0.f);
 			});
 	}
 }

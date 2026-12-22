@@ -352,8 +352,10 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
             && item.pSE->passes[0]->constants->get(physical_glass_constant());
         const bool enhancedGlass = physicalGlass && !Device.m_SecondViewport.m_render_pass_is_svp
             && RImplementation.Target->prepare_scope_physical_glass();
-        // Defer only admitted HUD glass; world glass still renders normally.
-        if (enhancedGlass && item.b_hud_mode && !s_physical_glass_replay) continue;
+        // Defer admitted HUD glass, and suppress HUD physical glass overlays while the primary PiP viewport is active.
+        if (physicalGlass && item.b_hud_mode && !s_physical_glass_replay &&
+            (enhancedGlass || (!Device.m_SecondViewport.m_render_pass_is_svp && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())))
+            continue;
 #endif
 #if RENDER == R_R4
         if (physicalGlass && s_physical_glass_pass != ScopeGlassPass::forward)
@@ -1230,6 +1232,220 @@ void CDSGraphManager::r_dsgraph_render_dlss_effects_scope()
 	r_dsgraph_render_graph_sorted(RGraph.mapDlssEffects, false);
 }
 
+template<typename Item>
+static bool classify_svp_laser_item(const Item& item, bool& is_dot)
+{
+	is_dot = false;
+	if (!item.pSE)
+		return false;
+	for (const auto& pass : item.pSE->passes)
+	{
+		const char* name = pass->ps ? pass->ps->cName.c_str() : nullptr;
+		if (!name)
+			continue;
+		if (!strncmp(name, "models_laserbeam", 16) || !strncmp(name, "models_scope_laserbeam", 22))
+		{
+			is_dot = (strstr(name, "_dot") != nullptr);
+			return true;
+		}
+		if (!strcmp(name, "base_lplanes") && item.pVisual)
+		{
+			auto tx = item.pVisual->GetTexture();
+			const char* tname = tx ? tx->cName.c_str() : nullptr;
+			if (tname && strstr(tname, "laser"))
+			{
+				is_dot = (strstr(tname, "dot") != nullptr);
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// Render player weapon lasers (and optionally NPC world lasers for the Reference capture replay)
+// directly into TargetSVP using the magnified scope camera and latched HUD weapon pose.
+void CDSGraphManager::r_dsgraph_render_svp_lasers(bool include_world_lasers)
+{
+	PROF_EVENT("r_dsgraph_render_svp_lasers");
+	if (include_world_lasers)
+	{
+		R_dsgraph::mapDSGraphItems<float, true> world_lasers;
+		auto collect_world = [&](const auto& list)
+		{
+			for (const auto& item : list)
+			{
+				bool is_dot = false;
+				if (classify_svp_laser_item(item, is_dot))
+					world_lasers.push_back(item);
+			}
+		};
+		collect_world(RGraph.mapDlssEffects);
+		collect_world(RGraph.mapDynamicSorted.Sorted);
+		if (!world_lasers.empty())
+		{
+			RImplementation.rmNormal();
+			r_dsgraph_render_graph_sorted(world_lasers, true);
+		}
+	}
+
+	if (!svp_objective_hud_window())
+		return;
+
+	R_dsgraph::mapDSGraphItems<float, true> hud_laser_beams;
+	R_dsgraph::mapDSGraphItems<float, true> hud_laser_dots;
+	auto collect_hud = [&](const auto& list)
+	{
+		for (const auto& item : list)
+		{
+			bool is_dot = false;
+			if (!classify_svp_laser_item(item, is_dot))
+				continue;
+			if (is_dot)
+				hud_laser_dots.push_back(item);
+			else
+				hud_laser_beams.push_back(item);
+		}
+	};
+	collect_hud(RGraph.mapDlssHudEffects);
+	collect_hud(RGraph.mapHUDSorted.Sorted);
+	if (hud_laser_beams.empty() && hud_laser_dots.empty())
+		return;
+
+	const bool frozen_hud = svp_exact_hud_pose_window();
+	CRenderTarget* T = RImplementation.Target;
+
+#if RENDER == R_R4
+	// Real LWIR thermal sensors cannot see visible/NIR weapon lasers; skip laser rendering in thermal mode.
+	extern bool svp_thermal_overlay_active();
+	if (svp_thermal_overlay_active())
+	{
+		if (T)
+			T->svp_laser_dot_frame = u32(-1);
+		return;
+	}
+#endif
+
+	// Hard electrical blackout pulse from anomaly/poltergeist interference.
+	if (ps_r__svp_laser_flicker_enable && ps_r__svp_laser_flicker_live < 0.02f)
+	{
+		if (T)
+			T->svp_laser_dot_frame = u32(-1);
+		return;
+	}
+
+	CHudInitializer initializer(CHudInitializer::SvpWeapon);
+	SSvpHudPosePass pose(frozen_hud, true);
+
+	// Save active RTVs/DSV so isolated laser passes restore the exact caller bindings.
+	ID3DRenderTargetView* savedRT0 = RCache.get_RT(0);
+	ID3DRenderTargetView* savedRT1 = RCache.get_RT(1);
+	ID3DRenderTargetView* savedRT2 = RCache.get_RT(2);
+	ID3DDepthStencilView* savedZB = RCache.get_ZB();
+	const float clearZero[4] = { 0.f, 0.f, 0.f, 0.f };
+
+	if (!hud_laser_beams.empty())
+	{
+		const bool need_beam_blur = ps_r__svp_laser_blur_enable && ps_r__svp_laser_blur_strength > 0.1f;
+		const bool need_beam_dust = ps_r__svp_laser_dust_enable && ps_r__svp_laser_dust_strength > 0.001f;
+		const bool need_beam_flicker = ps_r__svp_laser_flicker_enable && ps_r__svp_laser_flicker_live < 0.999f;
+		const bool use_beam_blur = T && savedRT0 && (need_beam_blur || need_beam_dust || need_beam_flicker)
+			&& T->svp_ensure_laser_beam_rt();
+		if (use_beam_blur)
+		{
+			HW.pContext->ClearRenderTargetView(T->rt_svp_laser_beam->pRT, clearZero);
+			T->u_setrt(T->Width, T->Height, T->rt_svp_laser_beam->pRT, nullptr, nullptr, savedZB);
+			RImplementation.rmNormal();
+			RCache.set_CullMode(CULL_CCW);
+			RCache.set_Stencil(FALSE);
+			RCache.set_ColorWriteEnable();
+			r_dsgraph_render_graph_sorted(hud_laser_beams, true);
+			// Composite the isolated beam additively with exclusive edge-to-center optical blur.
+			T->svp_laser_beam_blur_composite(savedRT0);
+			T->u_setrt(T->Width, T->Height, savedRT0, savedRT1, savedRT2, savedZB);
+		}
+		else
+		{
+			RImplementation.rmNormal();
+			r_dsgraph_render_graph_sorted(hud_laser_beams, true);
+		}
+	}
+	if (!hud_laser_dots.empty())
+	{
+		const bool use_dot_fix = T && ps_r__svp_laser_dot_fix && T->svp_ensure_laser_dot_rt();
+		if (use_dot_fix)
+		{
+			extern float g_pip_scope_magnification;
+			const float mag = _max(g_pip_scope_magnification, 1.0f);
+			const float dot_scale = clampr(ps_r__svp_laser_dot_size / powf(mag, 0.85f), 0.03f, 2.5f);
+
+			HW.pContext->ClearRenderTargetView(T->rt_svp_laser_dot->pRT, clearZero);
+			T->u_setrt(T->Width, T->Height, T->rt_svp_laser_dot->pRT, nullptr, nullptr, savedZB);
+			RImplementation.rmNear();
+			RCache.set_CullMode(CULL_CCW);
+			RCache.set_Stencil(FALSE);
+			RCache.set_ColorWriteEnable();
+
+			const Fmatrix saved_proj = Device.mProject;
+			const Fmatrix saved_ft = Device.mFullTransform;
+			for (const auto& item : hud_laser_dots)
+			{
+				Fmatrix dot_proj = saved_proj;
+				if (item.pVisual && item.pMatrix)
+				{
+					Fmatrix W = *svp_pose_of(item.pMatrix);
+					if (CSkeletonX* sk = fast_dynamic_cast<CSkeletonX*>(item.pVisual))
+					{
+						Fmatrix bone;
+						if (sk->SVP_LensBoneXform(bone))
+							W.mulB_43(bone);
+					}
+					Fvector c_hud;
+					W.transform_tiny(c_hud, item.pVisual->vis.sphere.P);
+					Fvector c_view;
+					Device.mView.transform_tiny(c_view, c_hud);
+					if (_valid(c_view) && c_view.z > EPS_S)
+					{
+						const float cx = (c_view.x * saved_proj._11 + c_view.z * saved_proj._31) / c_view.z;
+						const float cy = (c_view.y * saved_proj._22 + c_view.z * saved_proj._32) / c_view.z;
+						if (_valid(cx) && _valid(cy) && _abs(cx) < 2.0f && _abs(cy) < 2.0f)
+						{
+							// Shrink the dot quad around its exact projected NDC center (0 px drift).
+							dot_proj._11 = dot_scale * saved_proj._11;
+							dot_proj._22 = dot_scale * saved_proj._22;
+							dot_proj._31 = dot_scale * saved_proj._31 + (1.f - dot_scale) * cx;
+							dot_proj._32 = dot_scale * saved_proj._32 + (1.f - dot_scale) * cy;
+						}
+					}
+				}
+				Device.mProject = dot_proj;
+				Device.mFullTransform.mul(dot_proj, Device.mView);
+				Device.m_pRender->SetCacheXform(Device.mView, dot_proj);
+
+				R_dsgraph::mapDSGraphItems<float, true> single_dot;
+				single_dot.push_back(item);
+				r_dsgraph_render_graph_sorted(single_dot, true);
+			}
+			Device.mProject = saved_proj;
+			Device.mFullTransform = saved_ft;
+			Device.m_pRender->SetCacheXform(Device.mView, Device.mProject);
+			T->svp_laser_dot_frame = Device.dwFrame;
+			T->u_setrt(T->Width, T->Height, savedRT0, savedRT1, savedRT2, savedZB);
+		}
+		else
+		{
+			if (T)
+				T->svp_laser_dot_frame = u32(-1);
+			RImplementation.rmNear();
+			r_dsgraph_render_graph_sorted(hud_laser_dots, true);
+		}
+	}
+	else if (T)
+	{
+		T->svp_laser_dot_frame = u32(-1);
+	}
+	RImplementation.rmNormal();
+}
+
 void CDSGraphManager::r_dsgraph_render_dlss_effects()
 {
 	PROF_EVENT("r_dsgraph_render_dlss_effects");
@@ -1237,7 +1453,24 @@ void CDSGraphManager::r_dsgraph_render_dlss_effects()
 	if (RGraph.mapDlssHudEffects.empty()) return;
 	CHudInitializer initializer(true);
 	RImplementation.rmNear();
-	r_dsgraph_render_graph_sorted(RGraph.mapDlssHudEffects, true);
+	// Mirror anomaly/poltergeist electrical flicker cutouts onto 1x hipfire weapon lasers
+	// without interfering with reflex reticles or third-party laser shader parameters.
+	if (ps_r__svp_laser_flicker_enable && ps_r__svp_laser_flicker_live < 0.35f)
+	{
+		R_dsgraph::mapDSGraphItems<float, true> filtered;
+		for (const auto& item : RGraph.mapDlssHudEffects)
+		{
+			bool is_dot = false;
+			if (!classify_svp_laser_item(item, is_dot))
+				filtered.push_back(item);
+		}
+		if (!filtered.empty())
+			r_dsgraph_render_graph_sorted(filtered, true);
+	}
+	else
+	{
+		r_dsgraph_render_graph_sorted(RGraph.mapDlssHudEffects, true);
+	}
 	RImplementation.rmNormal();
 }
 
@@ -1342,6 +1575,25 @@ void CDSGraphManager::r_dsgraph_render_sorted_hud()
 	// combine order, main clears last so hud-sorted overlays survive the scope pass
 	s_svp_objective_suppress_wpnfx = objective_hud;
 	s_svp_objective_hud_bucket = objective_hud ? "sorted" : nullptr;
+#if RENDER == R_R4
+	if (objective_hud && !RGraph.mapHUDSorted.Sorted.empty())
+	{
+		// Lasers are already rendered by r_dsgraph_render_svp_lasers() with SvpWeapon; skip them here
+		// so non-Reference PiP without DLSS does not double-draw them with the world camera.
+		R_dsgraph::mapDSGraphItems<float, true> non_laser_hud;
+		non_laser_hud.reserve(RGraph.mapHUDSorted.Sorted.size());
+		for (const auto& item : RGraph.mapHUDSorted.Sorted)
+		{
+			bool is_dot = false;
+			if (!classify_svp_laser_item(item, is_dot))
+				non_laser_hud.push_back(item);
+		}
+		r_dsgraph_render_graph_sorted(non_laser_hud, true);
+		if (clear_hud)
+			RGraph.mapHUDSorted.Sorted.clear();
+	}
+	else
+#endif
 	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Sorted, clear_hud);
 	s_svp_objective_suppress_wpnfx = false;
 	s_svp_objective_hud_bucket = nullptr;

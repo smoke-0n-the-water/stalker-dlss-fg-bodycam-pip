@@ -3,6 +3,8 @@
 #define SVP_HOOKS_IMAGE_INCLUDED
 
 #include "svp_hooks_common.h"
+#include "scope_glass_tint.h"
+#include "scope_lens_chart.h"
 
 // contrast-adaptive sharpen delta (FidelityFX CAS core, cross taps), added onto the composited
 // sample so chroma and blur stay intact, amp backs off at local contrast so nothing rings
@@ -65,8 +67,8 @@ void svp_img_flat_window(inout float2 scope_tc, Scope s)
 void svp_img_fix_flipped_lens(inout float2 scope_tc, Scope s)
 {
 	// auto-correct a mesh-inverted lens: some scope models author the lens V flipped so the world renders
-	// upside down. test the raw mesh UV gradient so the image and reticle always agree
-	if (SVP_TRUE_PIP && svp_env.w > 0.5 && ddy(s.tc0.y) < 0.0)
+	// upside down. the same mesh test as the reticle so the image and reticle always agree
+	if (SVP_TRUE_PIP && svp_env.w > 0.5 && scope_lens_uv_mirrored(s.tc0))
 		scope_tc.y = 1.0 - scope_tc.y;
 }
 
@@ -74,12 +76,16 @@ static float2 svp_thermal_probe_tc = float2(0.0, 0.0);
 
 void svp_img_thermal_fill(inout float2 scope_tc, Scope s)
 {
-	// true PiP panel fill, tc0 spans the panel exactly, svp_glass2.w = the engine V-crop
-	// (1 = no crop when the SVP is sized to the panel aspect)
+	// Only flat rectangular display panels replace ocular UV with raw panel tc0; round eye-coupled
+	// scopes with thermal mode (e.g. uh1_voodoo, clip-ons) keep their exact ocular s.sfp chart UV
+	// so the world FOV, weapon barrel tip, reticle BDC marks, and weapon laser match optical mode 1:1.
 	if (SVP_TRUE_PIP)
 	{
-		float hw = (svp_glass2.w > 0.0001) ? svp_glass2.w : 1.0;
-		scope_tc = float2(s.tc0.x, 0.5 + (s.tc0.y - 0.5) * hw);
+		if (RETICLE_TYPE == RT_SCREEN || RETICLE_TYPE == RT_FLAT_SCREEN)
+		{
+			float hw = (svp_glass2.w > 0.0001) ? svp_glass2.w : 1.0;
+			scope_tc = float2(s.tc0.x, 0.5 + (s.tc0.y - 0.5) * hw);
+		}
 		// authored pixelation on the filled frame at the optical mag (engine curMag is
 		// ratio*optical), the fixed sensor grid is the fallback when the MCM toggle is off
 		if (SETTING(SETTINGS, ST_THERMAL_PIXELATION)) {
@@ -103,11 +109,6 @@ void svp_img_sensor_noise(inout float3 back, float2 scope_tc)
 	}
 }
 
-void svp_img_thermal_veil(inout float3 back, gbuffer_data gbd)
-{
-	// the chunked path keeps the legacy depth veil disabled
-}
-
 void svp_img_lcd_mask(inout float3 back)
 {
 	// the uv probe reaches the thermal branch, r__svp_uv_debug drives svp_env.z
@@ -128,7 +129,12 @@ void svp_img_lcd_mask(inout float3 back)
 		int2 px = int2(scope.hpos.xy);
 		float3 m = float3(0.4, 0.4, 0.4);
 		int c = px.x % 3;
-		if (c == 1) m.r = 1; else if (c == 2) m.g = 1; else m.b = 1;
+		if (c == 1)
+			m.r = 1;
+		else if (c == 2)
+			m.g = 1;
+		else
+			m.b = 1;
 		if (px.y % 3 == 0) m = float3(0.25, 0.25, 0.25);
 		back *= lerp(float3(1, 1, 1), m * 2.0, 0.6);
 	}
@@ -137,27 +143,8 @@ void svp_img_lcd_mask(inout float3 back)
 void svp_image_glass_fx(inout float3 back, float2 scope_tc, Scope s)
 {
 	// true PiP contrast-adaptive sharpen, recovers upscale/TAA softness without ringing
-	// svp_glass3.z tapers the sharpen from the disc center to the rim, .w holds an inner crisp zone
 	if (SVP_TRUE_PIP && svp_glass3.x > 0.001)
-	{
-		float sharp_r = length((s.tc0.xy - 0.5) * 2.0);
-		float sharp_knee = saturate((sharp_r - svp_glass3.w) / max(1.0 - svp_glass3.w, 1e-3));
-		float sharp_taper = 1.0 - svp_glass3.z * smoothstep(0.0, 1.0, sharp_knee);
-		back += cas_delta(scope_tc, svp_glass3.x * sharp_taper) * LENS_COLOR;
-	}
-	// true PiP heat mirage, hot distant ground shimmers, engine gates strength by sun heat + magnification
-	if (SVP_TRUE_PIP && svp_glass2.y > 0.001)
-	{
-		gbuffer_data mgb = gbuffer_load_data(scope_tc, scope_tc * screen_res.xy, 0);
-		float farg = smoothstep(35.0, 120.0, mgb.P.z);
-		float ground = saturate((s.tc0.y - 0.45) * 2.2);
-		float amp = svp_glass2.y * farg * ground * 0.006;
-		if (amp > 0.0001)
-		{
-			float wob = sin(s.tc0.x * 34.0 + timers.x * 7.0) * sin(s.tc0.y * 21.0 + timers.x * 5.0);
-			back = sampleScopeTex(scope_tc + float2(0.0, wob * amp)).rgb * LENS_COLOR;
-		}
-	}
+		back += cas_delta(scope_tc, svp_glass3.x) * LENS_COLOR;
 	// true PiP field curvature, the outer field softens like a real non-flat-field scope
 	// flat screens have no eyepiece field, the UV radius would draw an ellipse on the wide panel
 	if (SVP_TRUE_PIP && !svp_physical_optics_active() && svp_glass.y > 0.001 && RETICLE_TYPE != RT_FLAT_SCREEN)
@@ -185,35 +172,9 @@ void svp_image_glass_fx(inout float3 back, float2 scope_tc, Scope s)
 			back = lerp(back, refr, saturate(mask * 3.5)) + mask * 0.06;
 		}
 	}
-	// true PiP scope-local eye adaptation, the capture is pre-tonemap and the main pass grades
-	// it with the MAIN exposure, rescale by the scope's own measured exposure
-	if (SVP_TRUE_PIP && svp_exposure.x > 0)
-	{
-		float lm = s_tonemap.Load(int3(0, 0, 0)).x;
-		float ls = s_tonemap_svp.Load(int3(0, 0, 0)).x;
-		// s_tonemap_svp is bound by our packed scope_color_write.s, guard the 0 read so a
-		// foreign loose scope_color_write.s (if one ever wins the VFS) can't floor the image
-		if (lm > 0.0001 && ls > 0.0001)
-			back *= clamp(svp_exposure.x * ls / lm, 0.25, 4.0);
-	}
-	// true PiP exit-pupil twilight dimming, engine-bound (zoom shrinks the exit pupil below the dark-adapted eye)
-	if (SVP_TRUE_PIP && svp_exposure.y > 0)
-		back *= svp_exposure.y;
-	// true PiP veiling glare, off-axis sun scatters off the coatings and washes the image near the sun
-	if (SVP_TRUE_PIP && svp_env.x > 0.001)
-	{
-		float g = saturate(svp_env.x);
-		// the scatter carries the live sun chroma at the calibrated energy, neutral warm when the sun is dark
-		float sun_l = dot(L_sun_color.rgb, float3(0.299, 0.587, 0.114));
-		float3 scat = sun_l > 0.001 ? L_sun_color.rgb * (0.55 / sun_l) : float3(0.6, 0.55, 0.45);
-		back = back * (1.0 - 0.5 * g) + scat * g * 0.85;
-	}
-	// true PiP lens coating, typical multi-coated glass transmission with a faint warm tint (AR reflects blue)
-	if (SVP_TRUE_PIP && svp_glass2.x > 0.001)
-	{
-		float ct = saturate(svp_glass2.x);
-		back *= lerp(float3(1.0, 1.0, 1.0), float3(0.93, 0.915, 0.888), ct);
-	}
+	// true PiP scope-local eye adaptation and exit-pupil twilight dimming
+	back *= svp_scope_exposure_scale();
+	if (SVP_TRUE_PIP) back *= scope_glass_transmission_tint();
 	// mode 2 paints final U green to red and marks a negative local X derivative in blue
 	if (SVP_TRUE_PIP && svp_env.z > 1.5)
 		back = float3(scope_tc.x, 1.0 - scope_tc.x, ddx(scope_tc.x) < 0.0 ? 1.0 : 0.0);

@@ -1,0 +1,132 @@
+// Exclusive edge-to-center optical defocus, airborne particulate interference, and
+// anomaly electrical flicker for weapon laser beams inside PiP scopes.
+// Samples only the isolated laser-beam buffer so world, barrel, and reticle pixels are untouched.
+#include "common.h"
+
+Texture2D s_laser_beam;
+uniform float4 svp_laser_blur_params; // x maxRadiusPx, y innerRadius (0..0.95), z falloff, w visibility boost
+uniform float4 svp_laser_fx_params;   // x dustStrength (0..2), y flickerMult (0..1), z timeSeconds, w reserved
+
+#define LASER_BLUR_TAPS 48
+#define LASER_GOLDEN_ANGLE 2.39996323f
+
+float svp_laser_hash21(float2 p)
+{
+	p = frac(p * float2(123.34f, 456.21f));
+	p += dot(p, p + 45.32f);
+	return frac(p.x * p.y);
+}
+
+float svp_laser_vnoise(float2 p)
+{
+	float2 i = floor(p);
+	float2 f = frac(p);
+	f = f * f * (3.0f - 2.0f * f);
+	float a = svp_laser_hash21(i);
+	float b = svp_laser_hash21(i + float2(1.0f, 0.0f));
+	float c = svp_laser_hash21(i + float2(0.0f, 1.0f));
+	float d = svp_laser_hash21(i + float2(1.0f, 1.0f));
+	return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+// Subtle occasional airborne dust / spore collisions along the laser beam shaft.
+float svp_laser_air_interference(float2 uv, float timeSec, float dustStrength)
+{
+	if (dustStrength <= 0.001f)
+		return 1.0f;
+
+	// Layer 1: Gentle drifting atmospheric particulate pockets along the beam.
+	float2 driftA = float2(timeSec * 0.22f, -timeSec * 0.38f);
+	float2 driftB = float2(-timeSec * 0.17f, timeSec * 0.29f);
+	float n1 = svp_laser_vnoise(uv * 28.0f + driftA);
+	float n2 = svp_laser_vnoise(uv * 64.0f + driftB);
+	float pocket = (n1 * 0.6f + n2 * 0.4f) - 0.5f;
+
+	// Layer 2: Occasional crisp airborne dust-mote scintillation glints crossing the beam.
+	float2 moteUV = uv * 115.0f + float2(timeSec * 0.85f, -timeSec * 1.15f);
+	float moteField = svp_laser_vnoise(moteUV);
+	float pulse = 0.5f + 0.5f * sin(timeSec * 11.3f + svp_laser_vnoise(uv * 16.0f + timeSec * 0.4f) * 18.0f);
+	float glint = pow(saturate(moteField), 11.0f) * smoothstep(0.55f, 1.0f, pulse) * 2.4f;
+
+	// Layer 3: Brief tiny attenuation dips when a larger speck crosses the ray.
+	float dipField = svp_laser_vnoise(uv * 88.0f + float2(-timeSec * 0.65f, timeSec * 0.92f));
+	float dip = smoothstep(0.82f, 0.97f, dipField) * 0.42f;
+
+	float mod = 1.0f + (pocket * 0.42f + glint - dip) * dustStrength;
+	return clamp(mod, 0.22f, 2.35f);
+}
+
+float4 main(p_screen I, float4 pos2d : SV_POSITION) : SV_Target
+{
+	float flickerMult = saturate(svp_laser_fx_params.y);
+	if (flickerMult <= 0.001f)
+		discard;
+
+	float2 uv = pos2d.xy * screen_res.zw;
+	float rad = length((uv - 0.5f) * 2.0f);
+
+	float maxR = svp_laser_blur_params.x;
+	float innerR = saturate(svp_laser_blur_params.y);
+	float falloff = max(svp_laser_blur_params.z, 0.1f);
+	float boost = max(svp_laser_blur_params.w, 0.1f);
+	float dustStrength = max(svp_laser_fx_params.x, 0.0f);
+	float timeSec = svp_laser_fx_params.z;
+
+	float edgeT = saturate((rad - innerR) / max(1.0f - innerR, 0.001f));
+	float blurR = maxR * pow(edgeT, falloff);
+
+	float3 beamRgb;
+	if (blurR < 0.75f)
+	{
+		// Razor-sharp center zone (or blur disabled): single sample, still receives dust & flicker.
+		beamRgb = s_laser_beam.SampleLevel(smp_base, uv, 0).rgb;
+	}
+	else
+	{
+		// Per-pixel interleaved gradient noise rotation decorrelates the Vogel disk for TAA.
+		float ign = frac(52.9829189f * frac(dot(pos2d.xy, float2(0.06711056f, 0.00583715f))));
+		float rot = ign * 6.2831853f;
+
+		float3 accum = float3(0.0f, 0.0f, 0.0f);
+		float weightSum = 0.0f;
+
+		[loop]
+		for (int i = 0; i < LASER_BLUR_TAPS; ++i)
+		{
+			float rn = sqrt((float(i) + 0.5f) / float(LASER_BLUR_TAPS));
+			float ang = rot + float(i) * LASER_GOLDEN_ANGLE;
+			float2 offset = float2(cos(ang), sin(ang)) * (rn * blurR) * screen_res.zw;
+			float2 tc = saturate(uv + offset);
+
+			float w = exp(-2.25f * rn * rn);
+			accum += s_laser_beam.SampleLevel(smp_base, tc, 0).rgb * w;
+			weightSum += w;
+		}
+
+		beamRgb = accum / max(weightSum, 1e-5f);
+
+		// Compensate 1D-beam-in-2D-disk energy dilution as the beam widens near the scope rim.
+		float energyGain = lerp(1.0f, boost * (1.0f + 0.09f * sqrt(blurR)), edgeT);
+		beamRgb *= energyGain;
+	}
+
+	float peak = max(beamRgb.r, max(beamRgb.g, beamRgb.b));
+	if (peak <= 1e-5f)
+		discard;
+
+	// Apply airborne dust/particle interference strictly to illuminated laser pixels.
+	beamRgb *= svp_laser_air_interference(uv, timeSec, dustStrength);
+
+	// Soft shoulder prevents clipping in the Reference tone-inverse pass while keeping vivid color.
+	peak = max(beamRgb.r, max(beamRgb.g, beamRgb.b));
+	if (peak > 0.85f)
+	{
+		float softPeak = 0.85f + 0.12f * ((peak - 0.85f) / (1.0f + (peak - 0.85f)));
+		beamRgb *= softPeak / peak;
+	}
+
+	// Apply anomaly / poltergeist electrical flicker multiplier.
+	beamRgb *= flickerMult;
+
+	return float4(beamRgb, 0.0f);
+}

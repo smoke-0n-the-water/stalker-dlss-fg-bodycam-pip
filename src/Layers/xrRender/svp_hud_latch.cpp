@@ -181,6 +181,10 @@ void CDSGraphManager::svp_latch_hud_poses()
 		for (auto& n : RGraph.mapScopeHUDOverlay)
 			visit(n);
 #endif
+#if RENDER == R_R4
+		for (auto& n : RGraph.mapDlssHudEffects)
+			visit(n);
+#endif
 	};
 	each_hud_node(
 		[this](auto& n)
@@ -423,25 +427,35 @@ static void svp_classify_objective_core(
 	admission.radial = on_axis.distance_to(center);
 	admission.radius = visual->vis.sphere.R;
 	// screen frame lateral offsets name each candidate clock direction in the dump
+	Fvector sr = { 0.f, 0.f, 0.f };
+	Fvector su = { 0.f, 0.f, 0.f };
+	bool lateral_basis_ok = false;
 	{
-		Fvector sr;
 		sr.crossproduct(Device.vCameraTop, axis);
+		if (sr.square_magnitude() <= EPS_S)
+		{
+			Fvector fallback_up;
+			fallback_up.set(_abs(axis.y) < 0.9f ? 0.f : 1.f, _abs(axis.y) < 0.9f ? 1.f : 0.f, 0.f);
+			sr.crossproduct(fallback_up, axis);
+		}
 		if (sr.square_magnitude() > EPS_S)
 		{
 			sr.normalize();
-			Fvector su;
 			su.crossproduct(axis, sr);
 			su.normalize_safe();
 			Fvector lat;
 			lat.sub(center, on_axis);
 			admission.dir_right = lat.dotproduct(sr);
 			admission.dir_up = lat.dotproduct(su);
+			lateral_basis_ok = true;
 		}
 	}
 
 	const bool role_ok = role == IDSGraphManager::hud_primary_item || role == IDSGraphManager::hud_optic;
 	const bool size_ok = _valid(admission.radius) && admission.radius > EPS && admission.radius < tube * 1.75f;
-	const float body_radius = std::max(vp.eyepiece.radius, vp.objective.radius) * 1.75f + 0.01f;
+	// Tighten body_radius so barrels/handguards sitting ~4-5 cm below the optic axis are not
+	// misclassified as the concentric scope tube housing.
+	const float body_radius = std::max(vp.eyepiece.radius, vp.objective.radius) * 1.25f + 0.008f;
 	const bool wrap = admission.radial < admission.radius * 0.6f && admission.radius < tube * 0.3f;
 	const bool axis_overlap = _valid(admission.radial) && (admission.radial < body_radius || wrap);
 	const bool bounds_ok = svp_axial_bounds(
@@ -449,13 +463,51 @@ static void svp_classify_objective_core(
 	admission.box_valid = bounds_ok;
 	const float plane_epsilon = 0.001f;
 	const bool contains_objective = bounds_ok && admission.axial_lo <= tube + plane_epsilon && admission.axial_hi >= tube - plane_epsilon;
+	// A scope housing ends near the objective lens; a mesh extending well past the objective lens
+	// (e.g. a rifle barrel, handguard, top rail, or front sight assembly) must be retained so the
+	// hardware near plane clips its rear portion while keeping the front weapon visible in PiP.
+	const float housing_overhang_cap = std::max(0.06f, tube * 0.25f);
+	const bool within_housing_end = bounds_ok && admission.axial_hi <= tube + housing_overhang_cap;
 	const bool local = admission.axial > -0.6f * tube && admission.axial < 1.4f * tube;
 
+	// When a flip-to-side thermal clip-on (e.g. Voodoo-S) is active in front of an eye-coupled day
+	// optic, its hollow circular bezel surrounds the optical axis directly ahead of the objective lens.
+	// Suppress concentric 360-degree axis-enclosing forward housings while keeping lower weapon parts
+	// (PEQ boxes, front sights, handguards, suppressors, barrels) untouched.
+	bool thermal_clipon_housing = false;
+#if defined(USE_DX11)
+	extern bool svp_thermal_overlay_active();
+	if (svp_thermal_overlay_active() && role_ok && size_ok && bounds_ok && lateral_basis_ok &&
+		admission.axial_hi >= tube - plane_epsilon && admission.axial_lo <= tube + 0.22f && admission.axial_hi <= tube + 0.35f)
+	{
+		const float lens_r = std::max(vp.eyepiece.radius, vp.objective.radius);
+		const float ring_r = lens_r * 0.35f;
+		const float max_radial = lens_r * 1.6f + 0.015f;
+		if (_valid(admission.radial) && admission.radial < max_radial)
+		{
+			float min_r = 1e9f, max_r = -1e9f, min_u = 1e9f, max_u = -1e9f;
+			for (u32 c = 0; c < 8; ++c)
+			{
+				Fvector rel;
+				rel.sub(admission.corners_w[c], origin);
+				const float r_coord = rel.dotproduct(sr);
+				const float u_coord = rel.dotproduct(su);
+				min_r = _min(min_r, r_coord);
+				max_r = _max(max_r, r_coord);
+				min_u = _min(min_u, u_coord);
+				max_u = _max(max_u, u_coord);
+			}
+			if (min_r < -ring_r && max_r > ring_r && min_u < -ring_r && max_u > ring_r)
+				thermal_clipon_housing = true;
+		}
+	}
+#endif
+
 	admission.candidate = role_ok && size_ok && axis_overlap && bounds_ok;
-	admission.reject = admission.candidate && local && contains_objective;
+	admission.reject = (admission.candidate && local && contains_objective && within_housing_end) || thermal_clipon_housing;
 	admission.forward = admission.candidate && admission.axial_lo > tube + plane_epsilon;
 	if (admission.reject)
-		admission.reason = "objective-body";
+		admission.reason = thermal_clipon_housing ? "thermal-clipon-housing" : "objective-body";
 	else if (admission.forward)
 		admission.reason = "forward";
 	else if (!role_ok)

@@ -6,12 +6,53 @@ struct ScopeReferenceToneMapped
     float4 low : SV_Target0;
     float4 high : SV_Target1;
 };
+
+float3 scope_ref_tonemap_rgb(float3 raw, float exposure)
+{
+    float3 toneInput = pow(max(raw, 0), 1.0 / scope_reference_transfer.x);
+    float4 lo, hi;
+    tonemap(lo, hi, toneInput, exposure);
+    return lo.rgb;
+}
+
 ScopeReferenceToneMapped main(v_out input)
 {
     ScopeReferenceToneMapped output;
-    float3 raw = scope_reference_ocular.Load(int3(input.hpos.xy, 0)).rgb;
+    const float exposure = s_tonemap.Load(int3(0, 0, 0)).x;
+    const float4 ocular = scope_reference_ocular.Load(int3(input.hpos.xy, 0));
+    float3 raw = ocular.rgb;
     float3 toneInput = pow(max(raw, 0), 1.0 / scope_reference_transfer.x);
-    tonemap(output.low, output.high, toneInput, s_tonemap.Load(int3(0, 0, 0)).x);
+    tonemap(output.low, output.high, toneInput, exposure);
+
+    // Compute screen-to-lens derivatives outside dynamic branches (2x2 quad-safe).
+    uint ow, oh;
+    scope_reference_ocular.GetDimensions(ow, oh);
+    float2 uv = input.hpos.xy / float2(max(ow, 1u), max(oh, 1u));
+    float2 luv = input.tc0.xy;
+    float2 lensScale = min(float2(
+        length(ddx(uv)) / max(length(ddx(luv)), 1e-5),
+        length(ddy(uv)) / max(length(ddy(luv)), 1e-5)), float2(1.0, 1.0));
+
+    // Objective rain droplets in post-tonemap display space (matching svp_hooks_image.h)
+    // so droplets refract cleanly and never blow out to solid white or smear under DLSS/bloom.
+    if (svp_env.y > 0.001 && ocular.a > 0.001)
+    {
+        float rain = saturate(svp_env.y * 4.0);
+        float4 l0 = s_svp_rain.SampleLevel(smp_base, luv * 1.8 + float2(0.0, -timers.x * 0.005), 0);
+        float4 l1 = s_svp_rain.SampleLevel(smp_base, luv * 2.6 + 0.5, 0);
+        float4 d = max(l0, l1);
+        float mask = saturate((1.0 - frac(d.w + timers.x * 0.35)) * d.x - (1.0 - rain) * 0.85);
+        if (mask > 0.001)
+        {
+            float2 nrm = (float2(d.z, d.y) - 0.5) * 2.0;
+            float2 refrUV = clamp(uv + nrm * 0.07 * mask * lensScale, float2(0.0, 0.0), float2(1.0, 1.0));
+            float4 refrOcular = scope_reference_ocular.SampleLevel(smp_rtlinear, refrUV, 0);
+            float3 refrRaw = refrOcular.a > 0.01 ? refrOcular.rgb : raw;
+            float3 refr = scope_ref_tonemap_rgb(refrRaw, exposure);
+            output.low.rgb = lerp(output.low.rgb, refr, saturate(mask * 3.5)) + mask * 0.06 * ocular.a;
+        }
+    }
+
     output.low.a = 1;
     output.high.a = 1;
     return output;

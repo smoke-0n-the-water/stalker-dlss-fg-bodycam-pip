@@ -24,6 +24,67 @@
 shared_str s_bones_array_const;
 shared_str s_bones_array_prev_const;
 
+static bool BindSkeletonGpuWounds(CKinematics* parent, R_constant*& out_meta_const)
+{
+	out_meta_const = nullptr;
+	if (RImplementation.phase != RImplementation.PHASE_NORMAL)
+		return false;
+
+	// Function-local statics: initialized lazily after g_pStringContainer is created
+	static shared_str s_gpu_wound_meta_const("gpu_wound_meta");
+	static shared_str s_gpu_wound_style_const("gpu_wound_style");
+	static shared_str s_gpu_wound_extra_const("gpu_wound_extra");
+	static shared_str s_gpu_wound_pos_const("gpu_wound_pos");
+	static shared_str s_gpu_wound_dir_const("gpu_wound_dir");
+
+	R_constant* c_meta = RCache.get_c(s_gpu_wound_meta_const);
+	if (!c_meta)
+		return false;
+
+	if (ps_r__gpu_blood_decals && parent && parent->HasGpuWounds())
+	{
+		CKinematics::SGpuWound wounds[CKinematics::MAX_GPU_WOUNDS];
+		const u32 max_wounds = ps_r__gpu_blood_max_wounds_enable
+			? u32(clampr(ps_r__gpu_blood_max_wounds, 1, int(CKinematics::MAX_GPU_WOUNDS)))
+			: CKinematics::MAX_GPU_WOUNDS;
+		const u32 count = parent->CopyGpuWounds(wounds, max_wounds);
+		if (count > 0)
+		{
+			const float intensity = ps_r__gpu_blood_intensity_enable ? ps_r__gpu_blood_intensity : 0.6f;
+			RCache.set_c(c_meta, float(count), RDEVICE.fTimeGlobal, intensity, ps_r__gpu_blood_redness);
+			if (R_constant* c_style = RCache.get_c(s_gpu_wound_style_const))
+			{
+				RCache.set_c(c_style, float(ps_r__gpu_blood_style), ps_r__gpu_blood_drip, ps_r__gpu_blood_depth, ps_r__gpu_blood_soak);
+			}
+			if (R_constant* c_extra = RCache.get_c(s_gpu_wound_extra_const))
+			{
+				RCache.set_c(c_extra, ps_r__gpu_blood_hole_size, 0.0f, 0.0f, 0.0f);
+			}
+			if (R_constant* c_pos = RCache.get_c(s_gpu_wound_pos_const))
+			{
+				for (u32 w = 0; w < count; ++w)
+				{
+					const Fvector4& p = wounds[w].pos_radius;
+					RCache.set_ca(c_pos, w, p.x, p.y, p.z, p.w);
+				}
+			}
+			if (R_constant* c_dir = RCache.get_c(s_gpu_wound_dir_const))
+			{
+				for (u32 w = 0; w < count; ++w)
+				{
+					const Fvector4& d = wounds[w].dir_meta;
+					RCache.set_ca(c_dir, w, d.x, d.y, d.z, d.w);
+				}
+			}
+			out_meta_const = c_meta;
+			return true;
+		}
+	}
+
+	RCache.set_c(c_meta, 0.0f, 0.0f, 0.0f, 0.0f);
+	return false;
+}
+
 #include "SkeletonX_svp.inl"
 
 //////////////////////////////////////////////////////////////////////
@@ -41,6 +102,9 @@ void CSkeletonX::_Copy(CSkeletonX* B)
 	ChildIDX = B->ChildIDX;
 	scope_surface_cached = B->scope_surface_cached;
 	scope_surface_frames = B->scope_surface_frames;
+	svp_lens_basis_cached = B->svp_lens_basis_cached;
+	svp_lens_basis_valid = B->svp_lens_basis_valid;
+	svp_lens_local_basis = B->svp_lens_local_basis;
 	Vertices1W = B->Vertices1W;
 	Vertices2W = B->Vertices2W;
 	Vertices3W = B->Vertices3W;
@@ -136,9 +200,13 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 			Fmatrix W;
 			W.mul_43(RCache.xforms.m_w, render_bones[u16(RMS_boneid)].mRenderTransform);
 			RCache.set_xform_world(W);
+			R_constant* c_wound_meta = nullptr;
+			const bool bound_wounds = BindSkeletonGpuWounds(Parent, c_wound_meta);
 			//
 			RCache.set_Geometry(hGeom);
 			RCache.Render(D3DPT_TRIANGLELIST, 0, 0, vCount, iOffset, pCount);
+			if (bound_wounds && c_wound_meta)
+				RCache.set_c(c_wound_meta, 0.0f, 0.0f, 0.0f, 0.0f);
 			RCache.stat.r.s_dynamic_inst.add(vCount);
 		}
 		break;
@@ -179,9 +247,14 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 				}
 			}
 
+			R_constant* c_wound_meta = nullptr;
+			const bool bound_wounds = BindSkeletonGpuWounds(Parent, c_wound_meta);
+
 			// render
 			RCache.set_Geometry(hGeom);
 			RCache.Render(D3DPT_TRIANGLELIST, 0, 0, vCount, iOffset, pCount);
+			if (bound_wounds && c_wound_meta)
+				RCache.set_c(c_wound_meta, 0.0f, 0.0f, 0.0f, 0.0f);
 			if (RM_SKINNING_1B == RenderMode)
 				RCache.stat.r.s_dynamic_1B.add(vCount);
 			else if (RM_SKINNING_2B == RenderMode)
