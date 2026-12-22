@@ -37,6 +37,42 @@ xr_token upscaler_sunshafts_token[] = {
     {"raw", UPSCALER_SUNSHAFTS_RAW}, {nullptr, 0}
 };
 int ps_r_dlss_hdr_input = 1;
+#if defined(USE_DX11)
+// 1 = allow probing NGX/DLSS/DLSS-G on non-NVIDIA GPUs when a proxy/reimplementation is installed; needs vid_restart.
+int ps_r_dlss_allow_non_nvidia = 0;
+// 0=off, 1=auto (detect Wine/Proton), 2=linux, 3=windows; needs vid_restart.
+u32 ps_r_amd_dlss5_mode = 0;
+xr_token amd_dlss5_mode_token[] = {
+	{"off", 0},
+	{"auto", 1},
+	{"linux", 2},
+	{"windows", 3},
+	{nullptr, 0}
+};
+
+bool r_amd_dlss5_is_wine_proton()
+{
+	static const bool isWine = []() {
+		HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+		return ntdll != nullptr && GetProcAddress(ntdll, "wine_get_version") != nullptr;
+	}();
+	return isWine;
+}
+
+u32 r_amd_dlss5_effective_os()
+{
+	if (ps_r_amd_dlss5_mode == 1u)
+		return r_amd_dlss5_is_wine_proton() ? 2u : 3u;
+	if (ps_r_amd_dlss5_mode == 2u || ps_r_amd_dlss5_mode == 3u)
+		return ps_r_amd_dlss5_mode;
+	return 0u;
+}
+
+bool r_amd_dlss5_allow_non_nvidia()
+{
+	return ps_r_dlss_allow_non_nvidia != 0 || ps_r_amd_dlss5_mode != 0;
+}
+#endif
 xr_token dlss_preset_token[] = {
     {"default", 0}, {"j", 10}, {"k", 11}, {"l", 12}, {"m", 13}, {nullptr, 0}
 };
@@ -189,6 +225,26 @@ u32 ps_r_smart_frame_cap = 0;
 static xr_token smart_frame_cap_token[] = {{"off", 0}, {"on", 1}, {nullptr, 0}};
 // DX12-only: AMD FSR through the bridge (FSR 4 on supported Radeon GPUs).
 static xr_token upscaler_token_dx12[] = {{"off", 0}, {"dlss", 1}, {"fsr3", 2}, {"fsr4", 3}, {nullptr, 0}};
+// Opt-in DX12/AMD proxy controls (all default 0 for zero regression).
+int ps_r_dlss_dx12 = 0;
+int ps_r_dx12_allow_local_dll = 0;
+int ps_r_upscaler_allow_unsigned_proxy = 0;
+#if defined(USE_DX11)
+bool r_amd_dlss5_use_dlss_dx12()
+{
+	return ps_r_dlss_dx12 != 0 || ps_r_amd_dlss5_mode != 0;
+}
+
+bool r_amd_dlss5_allow_unsigned_proxy()
+{
+	return ps_r_upscaler_allow_unsigned_proxy != 0 || ps_r_amd_dlss5_mode != 0;
+}
+
+bool r_amd_dlss5_allow_local_d3d12()
+{
+	return ps_r_dx12_allow_local_dll != 0 || r_amd_dlss5_effective_os() == 3u;
+}
+#endif
 #endif
 
 
@@ -2226,6 +2282,12 @@ void xrRender_initconsole()
     CMD4(CCC_Integer, "r_fg_dlss_frames_max", &ps_r_fg_dlss_frames_max, 0, 5);
     CMD4(CCC_Integer, "r_fg_queue_frames", &ps_r_fg_queue_frames, 0, 3);
     CMD3(CCC_Token, "r_smart_frame_cap", &ps_r_smart_frame_cap, smart_frame_cap_token);
+    // Run DLSS SR on D3D12PresentBridge (NVSDK_NGX_D3D12_*) instead of DX11 NGX; needs vid_restart.
+    CMD4(CCC_Integer, "r_dlss_dx12", &ps_r_dlss_dx12, 0, 1);
+    // Allow loading a local <exe_dir>\d3d12.dll proxy before System32; needs vid_restart.
+    CMD4(CCC_Integer, "r_dx12_allow_local_dll", &ps_r_dx12_allow_local_dll, 0, 1);
+    // Warn instead of hard-rejecting unsigned amd_fidelityfx_loader_dx12.dll / sl.interposer.dll proxies.
+    CMD4(CCC_Integer, "r_upscaler_allow_unsigned_proxy", &ps_r_upscaler_allow_unsigned_proxy, 0, 1);
 #endif
 	CMD3(CCC_Token, "r_fsr3_quality", &ps_r_fsr3_quality, fsr3_quality_token);
 	CMD3(CCC_Token, "r_dlss_preset", &ps_r_dlss_preset, dlss_preset_token);
@@ -2241,6 +2303,10 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r_upscaler_scope_after", &ps_r_upscaler_scope_after, 0, 1);
 	// Linear HDR input for DLSS, with a reversible curve around it; needs vid_restart
 	CMD4(CCC_Integer, "r_dlss_hdr_input", &ps_r_dlss_hdr_input, 0, 1);
+	// Allow probing NGX/DLSS/DLSS-G on non-NVIDIA GPUs when a proxy/reimplementation is installed; needs vid_restart
+	CMD4(CCC_Integer, "r_dlss_allow_non_nvidia", &ps_r_dlss_allow_non_nvidia, 0, 1);
+	// OS-aware AMD DLSS5 spoofing mode: off, auto (detect Wine/Proton), linux, windows; needs vid_restart
+	CMD3(CCC_Token, "r_amd_dlss5_mode", &ps_r_amd_dlss5_mode, amd_dlss5_mode_token);
 	// 1 = upscaler input (render resolution, stretched), 2 = motion vectors
 	CMD4(CCC_UnsavedInteger, "r_upscaler_debug", &ps_r_upscaler_debug, 0, 2);
 	// With the post chain after the upscaler: sunshafts before it (upscaled), or after it with the
