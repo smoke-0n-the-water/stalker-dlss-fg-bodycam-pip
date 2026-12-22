@@ -107,6 +107,18 @@ local function scope_resolution_choices()
     })
 end
 
+-- AMD DLSS 5 / Spoofing Mode (r_amd_dlss5_mode). Safe on older exes that lack the cvar.
+local function amd_dlss5_mode_choices()
+    local tokens = get_console():get_token_list("r_amd_dlss5_mode")
+    if not tokens or #tokens == 0 then return {} end
+    return content_for("r_amd_dlss5_mode", {
+        {"off", "dlss_off"},
+        {"auto", "amd_dlss5_auto"},
+        {"linux", "amd_dlss5_linux"},
+        {"windows", "amd_dlss5_windows"},
+    })
+end
+
 local function install_dynamic_options()
     local class = ui_options.UIOptions
     local reset, cache, update = class.Reset_opt, class.CacheValue, class.Update
@@ -118,6 +130,8 @@ local function install_dynamic_options()
         -- Support can change in a session (e.g. Streamline needs a restart after
         -- FSR frame generation was used): rebuild these choices on every show.
         selector.content = upscaler_choices()
+        local amd_dlss5 = find_row(tree, "amd_dlss5_mode")
+        if amd_dlss5 then amd_dlss5.content = amd_dlss5_mode_choices() end
         local generation = find_row(tree, "frame_generation")
         if generation then generation.content = generation_choices() end
         local pip = find_row(tree, "frame_generation_pip")
@@ -251,6 +265,16 @@ local function add_options()
                             id = "upscaler", type = "list", val = 0,
                             cmd = "r_upscaler", content = methods, vid = true,
                             curr = {current_method},
+                        })
+                    end
+                    -- AMD DLSS 5 / Spoofing Mode (r_amd_dlss5_mode): always visible in Upscaling
+                    -- (not hidden by upscaler_method) so AMD users can enable it before dlss appears.
+                    local amd_dlss5_modes = amd_dlss5_mode_choices()
+                    if #amd_dlss5_modes > 0 then
+                        add({
+                            id = "amd_dlss5_mode", type = "list", val = 0,
+                            cmd = "r_amd_dlss5_mode", content = amd_dlss5_modes, vid = true,
+                            def = "off",
                         })
                     end
                     if #generation > 0 then

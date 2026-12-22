@@ -1577,6 +1577,18 @@ static PresentRuntime DesiredPresentRuntime()
 
 void CHW::CreatePresentationBridge()
 {
+    const bool allowLocalD3d12 = r_amd_dlss5_allow_local_d3d12();
+    const bool allowUnsignedProxy = r_amd_dlss5_allow_unsigned_proxy();
+#if defined(USE_DX11)
+    if (ps_r_amd_dlss5_mode != 0)
+    {
+        const u32 effectiveOs = r_amd_dlss5_effective_os();
+        const char* osProfile = effectiveOs == 2 ? "Linux/Proton" : effectiveOs == 3 ? "Windows" : "off";
+        const char* source = ps_r_amd_dlss5_mode == 1 ? "auto-detected" : "explicit";
+        Msg("[DX12 bridge] AMD DLSS 5 OS profile: %s (%s); local_d3d12=%s, unsigned_proxy=%s.",
+            osProfile, source, allowLocalD3d12 ? "on" : "off", allowUnsignedProxy ? "on" : "off");
+    }
+#endif
     const PresentRuntime desired = DesiredPresentRuntime();
     const PresentRuntime order[]{desired, PresentRuntime::Streamline, PresentRuntime::Plain};
     for (unsigned i = 0; i < 3 && !m_presentBridge; ++i)
@@ -1587,7 +1599,8 @@ void CHW::CreatePresentationBridge()
         m_presentBridge = xr_new<D3D12PresentBridge>();
         bridgeDiagnostics = ps_r_fg_diagnostics != 0;
         const HRESULT R = m_presentBridge->Initialize(m_pFactory, m_pAdapter, pDevice, pContext, m_hWnd, m_ChainDesc,
-            Core.ParamsData.test(ECoreParams::dxgi_dbg), runtime, &BridgeLog, ps_r_fg_diagnostics != 0);
+            Core.ParamsData.test(ECoreParams::dxgi_dbg), runtime, &BridgeLog, ps_r_fg_diagnostics != 0,
+            allowLocalD3d12, allowUnsignedProxy);
         if (SUCCEEDED(R)) break;
         Msg("! [DX12 bridge] %s presentation unavailable at %s (0x%08X); trying the next runtime.",
             PresentRuntimeName(runtime), m_presentBridge->LastFailure(), unsigned(R));
