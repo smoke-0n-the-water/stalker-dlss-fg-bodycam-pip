@@ -123,8 +123,8 @@ LPCSTR why_not_creatable(LPCSTR section)
 		return "its section is not in the game configs (removed or changed mod?)";
 	if (!pSettings->line_exist(section, "class"))
 		return "its section has no 'class' line";
-	if (!object_factory().registered(pSettings->r_clsid(section, "class")))
-		return "its section's class is not an engine class";
+	if (!object_factory().creatable(pSettings->r_clsid(section, "class")))
+		return "the engine has no class for it";
 	return nullptr;
 }
 }

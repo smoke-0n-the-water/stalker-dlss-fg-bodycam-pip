@@ -89,8 +89,9 @@ public:
 
     IC int script_clsid(LPCSTR classname);
 	IC int script_clsid(const CLASS_ID& clsid) const;
-	// true when clsid has a registered class; no assert, for data that may name a removed class
-	IC bool registered(const CLASS_ID& clsid) const;
+	// true when item() can resolve clsid. Release builds have no exact-match check there: an unregistered
+	// clsid gets the next registered class, and mods rely on it (GAMMA's wpn_svu_nimble has class WP_AK47).
+	IC bool creatable(const CLASS_ID& clsid) const;
 	IC void prewarm_script_clsid_index() const { actualize(); }
 	void register_script() const;
 	void register_script_class(LPCSTR client_class, LPCSTR server_class, LPCSTR clsid, LPCSTR script_clsid);
