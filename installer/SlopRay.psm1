@@ -207,7 +207,7 @@ function Show-GammaInstall ($i) {
 }
 # Picks the install to work on, or throws with a message for the player.
 #   -GamePath   never second-guessed (a typo must not land in another install)
-#   -Ask        skip the search and ask for a folder (INSTALL - choose folder.bat)
+#   -Ask        skip the search and ask for a folder (F at the installer's folder question)
 #   -NoPrompt   never ask (-Yes): more than one install, or none, is an error
 function Select-GammaInstall ([string]$GamePath, [string]$From, [switch]$Ask, [switch]$NoPrompt) {
     if ($GamePath) {
@@ -218,7 +218,7 @@ function Select-GammaInstall ([string]$GamePath, [string]$From, [switch]$Ask, [s
     if (-not $Ask) {
         # the folder this runs from wins (the uninstaller in <game>\.slopray\tool, a pack unzipped into the game)
         $p = Get-NormPath $From
-        for ($n = 0; $n -lt 3 -and $p; $n++) {
+        for ($n = 0; $n -lt 4 -and $p; $n++) {
             $i = Resolve-GammaInstall $p
             if ($i) { return $i }
             $p = Get-ParentPath $p

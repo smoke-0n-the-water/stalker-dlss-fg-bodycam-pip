@@ -26,12 +26,12 @@
 #  Never touches the internet, never writes outside your STALKER folder.
 #  Safe to run again.
 #     -DryRun     show what would happen, change nothing
-#     -Dlss5      also install DLSS 5 / Neural Rendering (STEP 6, RTX only)
-#     -OptiScaler 0.1.38   OptiScaler F5 version (STEP 6). Default 0.1.35, the one
-#                 played since v0.5; 0.1.38 adds DLSS 5 "Model resolution", untested
+#     -Dlss5      also install DLSS 5 / Neural Rendering (STEP 6, stops without an RTX card)
+#     -Amd        AMD Radeon: FSR defaults, no OptiScaler, even if an NVIDIA card is found
+#     -AmdDlss5   with -Amd: also DLSS 5 on AMD (STEP 8, experimental). Without it the installer asks
 #     -GamePath "D:\Games\S.T.A.L.K.E.R. GAMMA"   skip auto-detection (the folder
 #                 with Anomaly + GAMMA in it, or either of those two)
-#     -AskPath    don't search, ask for the folder (INSTALL - choose folder.bat)
+#     -AskPath    don't search, ask for the folder
 #     -Yes        don't ask, just do it
 #     -GpuName "NVIDIA GeForce RTX 3060"   testing only: pretend this GPU
 # ===========================================================================
@@ -41,16 +41,19 @@ param(
     [switch]$AskPath,
     [switch]$DryRun,
     [switch]$Dlss5,
-    [ValidateSet('0.1.35', '0.1.38')][string]$OptiScaler = '0.1.35',
+    [switch]$Amd,
+    [switch]$AmdDlss5,
     [switch]$Yes,
     [string]$GpuName
 )
 
 $ErrorActionPreference = 'Stop'
-$pack = Split-Path -Parent $MyInvocation.MyCommand.Path
-Import-Module "$pack\SlopRay.psm1" -Force -DisableNameChecking
+$tools = Split-Path -Parent $MyInvocation.MyCommand.Path
+# in the pack the scripts sit in "Installer files", next to the STEP folders
+$pack = $(if (Get-ChildItem -LiteralPath $tools -Directory -Filter 'STEP 1*') { $tools } else { Split-Path -Parent $tools })
+Import-Module "$tools\SlopRay.psm1" -Force -DisableNameChecking
 $PackVersion = 'v0.8.0-dev'
-$OptiDefault = '0.1.35'      # the F5 version in STEP 6 itself; others are "STEP 6\F5 <version>"
+$OptiVersion = '0.1.38'      # the F5 version in STEP 6
 $fail = 0
 $todo = New-Object System.Collections.Generic.List[string]
 $utf8 = New-Object System.Text.UTF8Encoding($false)   # MO2 files have no BOM
@@ -68,6 +71,7 @@ function Head ($m) {
     Write-Host ("-" * 70)
 }
 function Pause-End ($code) {
+    if ($script:tmp8) { try { [IO.Directory]::Delete($script:tmp8, $true) } catch { } }
     try { Stop-Transcript | Out-Null } catch { }
     if ($script:sr -and (Test-Path -LiteralPath $script:sr.Dir)) {
         try {
@@ -122,6 +126,12 @@ elseif ($avx -eq $false) {
 # --- 2. find the game ----------------------------------------------------
 Head "Finding your STALKER GAMMA folder"
 try { $inst = Select-GammaInstall $GamePath $pack -Ask:$AskPath -NoPrompt:$Yes } catch { Bad $_.Exception.Message; Pause-End 1 }
+# more than one G.A.M.M.A., or the wrong one found: pick it here, before anything is read or changed
+if (-not ($GamePath -or $AskPath -or $Yes -or $DryRun)) {
+    Say "  found: $(Show-GammaInstall $inst)"
+    $a = $(try { Read-Host "Right folder? Press Enter for yes, or type F to choose another" } catch { '' })
+    if ($a -match '^\s*f') { try { $inst = Select-GammaInstall '' $pack -Ask } catch { Bad $_.Exception.Message; Pause-End 1 } }
+}
 $root    = $inst.Home          # where .slopray and the uninstaller go
 $anomaly = $inst.Anomaly
 $gamma   = $inst.Mo2           # the G.A.M.M.A. MO2 folder
@@ -131,7 +141,7 @@ if ($inst.Split) {
     Good "found G.A.M.M.A. (MO2):  $gamma"
 } else { Good "found: $root" }
 
-try { $sr = Open-SlopRay $inst "$pack\catalogue.json" } catch { Bad $_.Exception.Message; Pause-End 1 }
+try { $sr = Open-SlopRay $inst "$tools\catalogue.json" } catch { Bad $_.Exception.Message; Pause-End 1 }
 if ($sr.WasNew) { Good "no earlier Slop-Ray record (first install with this installer)" }
 else { Good "Slop-Ray record found (last state: $($sr.Record.state))" }
 
@@ -158,7 +168,7 @@ if (-not $sr.WasNew -and $sr.Record.state -eq 'uninstalling') {
 # (a cut-off zip would otherwise stop the installer with a confusing error) and before
 # anything is changed. (catalogue.json cannot do this: it only holds the hashes of PAST releases.)
 Head "Checking the pack files"
-$manifestFile = "$pack\pack-manifest.json"
+$manifestFile = "$tools\pack-manifest.json"
 if (-not (Test-Path -LiteralPath $manifestFile)) {
     Warn "this pack has no pack-manifest.json, so its files were not checked against a list."
 } else {
@@ -239,7 +249,7 @@ if ($otherDbs.Count) {
 # An engine from a pack before v0.7 means saves made on it: v0.7 changed offline A-Life, and a
 # player who updated mid-save from v0.5 crashed after 10-15 min. The catalogue names the pack.
 $oldEngine = $null
-$catPath = "$pack\catalogue.json"
+$catPath = "$tools\catalogue.json"
 if (Test-Path -LiteralPath $catPath) {
     $catNames = (Get-Content -LiteralPath $catPath -Raw -Encoding UTF8 | ConvertFrom-Json).hashes
     foreach ($exe in 'AnomalyDX12.exe', 'AnomalyDX11AVX.exe') {
@@ -264,6 +274,13 @@ if (-not $gpu) {
 $rtx       = $gpu -match 'NVIDIA.*RTX'
 $rtxFg     = $gpu -match 'RTX\s*(40|50)\d\d'          # DLSS frame gen without any unlock
 $needsUnlk = $gpu -match 'RTX\s*(20|30|40)\d\d'       # unlock: 20/30 get FG, 40 gets 3x/4x
+if ($Amd) {
+    if ($rtx) { Warn "this PC has an NVIDIA RTX card ($gpu). The AMD installer sets it up for FSR; for DLSS run 'INSTALL - Standard (no DLSS 5).bat' instead." }
+    $rtx = $rtxFg = $needsUnlk = $false
+} elseif ($Dlss5 -and $gpu -and -not $rtx) {
+    Bad "DLSS 5 needs an NVIDIA RTX card, this PC has: $gpu. Run 'INSTALL - AMD.bat' (AMD) or 'INSTALL - Standard (no DLSS 5).bat' instead. Nothing was changed."
+    Pause-End 1
+}
 
 # HAGS (Hardware-accelerated GPU scheduling) should be on for the DX12 exe. Read only: the
 # installer never changes Windows settings, it tells you where the switch is.
@@ -284,9 +301,64 @@ $doOpti = $needsUnlk -or $Dlss5
 $optiIni = $null
 Head "OptiScaler (frame gen unlock$(if ($Dlss5) { ' + DLSS 5' }))"
 Say "  GPU: $(if ($gpu) { $gpu } else { 'unknown' })"
-if (-not $doOpti) {
+$amdStage = $null
+if ($Amd -and -not $AmdDlss5 -and -not $Yes -and -not $DryRun) {
+    Say ""
+    Say "  Your install gets FSR upscaling and FSR frame generation. DLSS 5 on AMD is extra:"
+    Say "  experimental, costs fps, tested on Linux with an RX 9070 XT, NOT tested on Windows yet."
+    $AmdDlss5 = $(try { (Read-Host "Add DLSS 5 for AMD (RX 6000 / 7000 / 9000)? (Y/N, Enter = no)") -match '^\s*(y|yes)\s*$' } catch { $false })
+}
+if ($Amd -and $AmdDlss5) {
+    # Everything is unpacked and built in a temp folder first: if any of it fails, the normal FSR install goes on.
+    $s8 = Step-Dir 'STEP 8'; $s6 = Step-Dir 'STEP 6'; $dx = "$anomaly\bin\dxgi.dll"
+    $tmp8 = "$env:TEMP\slopray_amd_$PID"
+    try {
+        if (-not $s8 -or -not $s6) { throw "STEP 6 or STEP 8 folder missing from this pack" }
+        if ((Test-Path -LiteralPath $dx) -and (Get-Item -LiteralPath $dx).VersionInfo.OriginalFilename -ne 'OptiScaler.dll' -and -not (Test-Ours $sr 'Anomaly\bin\dxgi.dll' (Get-Sha $dx))) {
+            throw "Anomaly\bin\dxgi.dll is another program (ReShade?). Remove it and run again"
+        }
+        Say "  unpacking and building the DLSS 5 model, about a minute..."
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        foreach ($z in 'AMDNR-v*.zip', 'AMDNR-Mochi-*.zip') {
+            $zip = Get-ChildItem -LiteralPath $s8.FullName -Filter $z | Select-Object -First 1
+            if (-not $zip) { throw "$z missing from STEP 8" }
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, "$tmp8\$($z.Substring(0, 7))")
+        }
+        $out8 = "$tmp8\bin"
+        [void][IO.Directory]::CreateDirectory($out8)
+        # the files Jundolla's tested setup uses; the rest of the two zips stays in the pack
+        Move-Item -LiteralPath "$tmp8\AMDNR-v\OptiScaler.dll" "$out8\dxgi.dll"
+        foreach ($f in 'AMDNRFinalImageFlow.dll', 'OptiScaler') { Move-Item -LiteralPath "$tmp8\AMDNR-v\$f" "$out8\$f" }
+        foreach ($f in 'MochizukiNrRuntime.dll', 'dlssnr-amd') { Move-Item -LiteralPath "$tmp8\AMDNR-M\$f" "$out8\$f" }
+        Copy-Item -LiteralPath "$($s8.FullName)\OptiScaler_AMD_Windows.ini" "$out8\OptiScaler.ini"
+        # Mochi's own tool reads the model out of the NVIDIA file; only the exact tested result is used
+        $tool8 = Start-Process -FilePath "$tmp8\AMDNR-M\model-tools\dlssnr_extract_model.exe" -NoNewWindow -Wait -PassThru `
+            -ArgumentList "`"$($s6.FullName)\nvngx_dlssnr.dll`" `"$out8\dlssnr-amd`"" -RedirectStandardOutput "$tmp8\model.log" -RedirectStandardError "$tmp8\model.err"
+        foreach ($l in Get-Content -LiteralPath "$($s8.FullName)\model.sha256") {
+            $h, $f = $l.Trim() -split '\s+', 2
+            if (-not (Test-Path -LiteralPath "$out8\dlssnr-amd\$f") -or (Get-Sha "$out8\dlssnr-amd\$f") -ne $h) {
+                throw "the model $f was not built correctly (exit code $($tool8.ExitCode)); an antivirus may have blocked dlssnr_extract_model.exe"
+            }
+        }
+        $amdStage = $out8
+        Add-Set "AMD DLSS 5" $out8 "Anomaly\bin"
+        Good "AMD DLSS 5 ready: model built and checked"
+    } catch {
+        $AmdDlss5 = $false
+        $amdMsg = "DLSS 5 for AMD was NOT added: $($_.Exception.Message). FSR is installed as normal."
+        Warn $amdMsg; $todo.Add($amdMsg)
+        try { [IO.Directory]::Delete($tmp8, $true) } catch { }
+    }
+}
+if ($amdStage) {
+    $optiNote = "DLSS 5 for AMD (AMDNR + Mochi): installed in Anomaly\bin, experimental (INS opens its menu in game)"
+} elseif (-not $doOpti) {
     Say "  not needed on this GPU (RTX 50 has 3x/4x built in; other GPUs use FSR)."
     $optiNote = "OptiScaler: not installed, not needed on this GPU ($gpu)"
+    if (Test-Ours $sr 'Anomaly\bin\dxgi.dll' $(if (Test-Path -LiteralPath "$anomaly\bin\dxgi.dll") { Get-Sha "$anomaly\bin\dxgi.dll" } else { '' })) {
+        $optiNote = "OptiScaler / DLSS 5 from an earlier install is still in Anomaly\bin. To remove it, run UNINSTALL, then this installer again"
+        Warn $optiNote
+    }
 } else {
     $s6 = Step-Dir 'STEP 6'
     $existing = "$anomaly\bin\dxgi.dll"
@@ -300,30 +372,15 @@ if (-not $doOpti) {
         Warn "No frame gen unlock: on RTX 20/30 the game menu will show no DLSS frame gen."
         $ok = $false
     }
-    # STEP 6 holds the default F5 version; another version is a folder "F5 <version>" inside
-    # it with only the files that differ (dxgi.dll, its ini, ...). -OptiScaler picks it.
-    $s6v = $null
-    if ($ok -and $OptiScaler -ne $OptiDefault) {
-        $s6v = Get-ChildItem -LiteralPath $s6.FullName -Directory | Where-Object { $_.Name -eq "F5 $OptiScaler" } | Select-Object -First 1
-        if (-not $s6v) { Bad "OptiScaler $OptiScaler is not in this pack (STEP 6\F5 $OptiScaler missing)"; $ok = $false }
-    }
     if ($ok) {
-        # licences stay in the pack, not in the game folder; the version folders are overlays
-        $skip = @('README.md', 'TROUBLESHOOTING.md', 'LICENSE', 'Licenses\*', 'F5 *\*')
+        # licences stay in the pack, not in the game folder
+        $skip = @('README.md', 'TROUBLESHOOTING.md', 'LICENSE', 'Licenses\*')
         if (-not $Dlss5) { $skip += 'nvngx_dlssnr.dll' }   # 276 MB NR model, DLSS 5 only
         if ($Dlss5) { $skip += 'OptiScaler.ini'; $optiIni = "$($s6.FullName)\OptiScaler.ini" }   # edited copy added below
         Add-Set "OptiScaler" $s6.FullName "Anomaly\bin" $skip
-        if ($s6v) {
-            foreach ($p in $place) {
-                if ($p.Set -ne 'OptiScaler') { continue }
-                $o = "$($s6v.FullName)\$($p.Rel.Substring('Anomaly\bin\'.Length))"
-                if (Test-Path -LiteralPath $o -PathType Leaf) { $p.Src = $o }
-            }
-            if ($optiIni -and (Test-Path -LiteralPath "$($s6v.FullName)\OptiScaler.ini")) { $optiIni = "$($s6v.FullName)\OptiScaler.ini" }
-        }
-        Good "OptiScaler F5 $OptiScaler$(if ($OptiScaler -eq $OptiDefault) { ' (default)' })"
+        Good "OptiScaler F5 $OptiVersion"
         if ($needsUnlk) { Good "frame gen unlock will be ready: pick DLSS 2x/3x/4x in Settings > Video > Basic" }
-        $optiNote = "OptiScaler F5 $($OptiScaler): installed in Anomaly\bin (INS opens its menu in game)" + $(if ($Dlss5) { ", DLSS 5 on" } else { "" })
+        $optiNote = "OptiScaler F5 $($OptiVersion): installed in Anomaly\bin (INS opens its menu in game)" + $(if ($Dlss5) { ", DLSS 5 on" } else { "" })
     }
 }
 
@@ -1278,9 +1335,12 @@ $ltxRel = 'Anomaly\appdata\user.ltx'
 $ltxSet = [ordered]@{}
 if (Test-Path -LiteralPath $ltx) {
     $ltxNow = [IO.File]::ReadAllLines($ltx)
+    # chosen in this run, so written even where an earlier install already set them
+    if ($amdStage) { $ltxSet['r_amd_dlss5_mode'] = 'auto'; $ltxSet['r_upscaler'] = 'fsr4' }
     foreach ($k in $want.Keys) {
         # MSAA is not a preference (the upscaler and the night vision shaders break with it):
         # it is put back off on every run. The other settings are set once.
+        if ($ltxSet.Contains($k)) { continue }
         $e = $(if ($sr.Record) { $sr.Record.keys["$ltxRel|$k"] } else { $null })
         if ($k -eq 'r3_msaa') {
             $cur = $ltxNow | Where-Object { $_ -match '^r3_msaa\s' } | Select-Object -First 1
@@ -1546,7 +1606,8 @@ try {
     $tool = "$($sr.Dir)\tool"
     [void][IO.Directory]::CreateDirectory($tool)
     foreach ($f in 'SlopRay.psm1', 'uninstall.ps1', 'cleanup_backups.ps1', 'catalogue.json', 'UNINSTALL - Slop-Ray Engine.bat', 'CLEAN UP BACKUPS - Slop-Ray Engine.bat') {
-        if (Test-Path -LiteralPath "$pack\$f") { Copy-Item -LiteralPath "$pack\$f" "$tool\$f" -Force }
+        $from = "$tools\$f", "$pack\$f" | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if ($from) { Copy-Item -LiteralPath $from "$tool\$f" -Force }
     }
     # a game on a drive root (C:\GAMMA): Windows lets a normal user make folders there, not files.
     # The same two .bat files are in .slopray\tool, so the root copies are skipped then.
@@ -1554,7 +1615,7 @@ try {
     $rootWritable = try { [IO.File]::WriteAllText($rootTest, ''); [IO.File]::Delete($rootTest); $true } catch { $false }
     if ($rootWritable) {
         foreach ($b in 'UNINSTALL - Slop-Ray Engine.bat', 'CLEAN UP BACKUPS - Slop-Ray Engine.bat') {
-            if (Test-Path -LiteralPath "$pack\$b") { Put $b "$pack\$b" -Keep }
+            if (Test-Path -LiteralPath "$tool\$b") { Put $b "$tool\$b" -Keep }
         }
         Good "'UNINSTALL - Slop-Ray Engine.bat' is in $root"
     } else {

@@ -28,6 +28,7 @@ for top in sorted(d for d in os.listdir(pack) if d.upper().startswith("STEP ") a
             full = os.path.join(dirpath, n)
             files[os.path.relpath(full, pack).replace("\\", "/")] = sha(full)
 out = {"pack": sys.argv[2] if len(sys.argv) > 2 else os.path.basename(os.path.abspath(pack)), "files": dict(sorted(files.items()))}
-with open(os.path.join(pack, "pack-manifest.json"), "w", encoding="utf-8", newline="\n") as f:
+sub = os.path.join(pack, "Installer files")          # where install.ps1 looks for it
+with open(os.path.join(sub if os.path.isdir(sub) else pack, "pack-manifest.json"), "w", encoding="utf-8", newline="\n") as f:
     json.dump(out, f, indent=1)
 print(len(files), "files listed")

@@ -51,9 +51,6 @@ function New-Pack ($dir) {
     W "$dir\STEP 6 - OptiScaler\README.md" 'readme'
     W "$dir\STEP 6 - OptiScaler\OptiScaler\libxess.dll" 'xess'
     W "$dir\STEP 6 - OptiScaler\nvngx_dlssnr.dll" 'dlss 5 model'
-    # another F5 version: only the files that differ, in "STEP 6\F5 <version>"
-    W "$dir\STEP 6 - OptiScaler\F5 0.1.38\dxgi.dll" 'optiscaler 0138'
-    W "$dir\STEP 6 - OptiScaler\F5 0.1.38\OptiScaler.ini" "[DlssNr]`r`nEnabled=false`r`n[FrameGen]`r`nFGOutput=auto`r`n"
     New-Zip "$dir\STEP 2 - MO2 mods\1 - Test Patch.zip" @{ 'gamedata\configs\a.ltx' = 'patch a'; 'meta.ini' = "[General]`r`nversion=1`r`n" }
     New-Zip "$dir\STEP 2 - MO2 mods\3 - Test Compat (0.721).zip" @{ 'gamedata\shaders\r3\x.ps' = 'compat 0.721' }
     New-Zip "$dir\STEP 3 - Optional\Add-on - stock Atmospherics (no RC7).zip" @{ 'gamedata\shaders\r3\ssfx.h' = 'stock atmos' }
@@ -681,34 +678,52 @@ $scenarios['S35_preflight_warnings'] = {
     Check ((T "$r\Anomaly\bin\ReShade.ini") -eq 'reshade ini' -and (Test-Path -LiteralPath "$r\Anomaly\bin\reshade-shaders")) "ReShade files left where they are"
 }
 
-$scenarios['S36_optiscaler_version'] = {
-    # OptiScaler F5 0.1.35 (default, in STEP 6) or 0.1.38 (overlay "STEP 6\F5 0.1.38"), per .bat
-    $s = New-Scenario 'S36_optiscaler_version'
-    $bin = "$($s.Root)\Anomaly\bin"
+$scenarios['S36_optiscaler_and_gpu_choice'] = {
+    # one OptiScaler version in STEP 6; Standard / DLSS 5 / AMD .bat
+    $s = New-Scenario 'S36_optiscaler_and_gpu_choice'
+    $bin = "$($s.Root)\Anomaly\bin"; $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+    $amd = 'AMD Radeon RX 9070 XT'
+    $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', $amd, '-Dlss5')
+    Check ($c -eq 1 -and $script:lastOut -match 'DLSS 5 needs an NVIDIA RTX card' -and -not (Test-Path -LiteralPath "$($s.Root)\.slopray")) "DLSS 5 on an AMD card: clear stop, nothing written (got $c)"
+    $c = Install $s @('-Dlss5')
+    Check ($c -eq 0 -and (T "$bin\OptiScaler.ini") -match '(?m)^Enabled=true' -and (Test-Path -LiteralPath "$bin\nvngx_dlssnr.dll")) "DLSS 5 on RTX: model placed, switched on (got $c)"; Show-OnFail ($c -eq 0)
+    Check ($script:lastOut -match 'OptiScaler F5 0\.1\.38' -and $script:lastOut -notmatch 'ReShade') "the run says which version, no ReShade warning"
+    W "$($s.Pack)\STEP 6 - OptiScaler\dxgi.dll" 'optiscaler newer'
     $c = Install $s
-    Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler dll') "default = 0.1.35 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ($script:lastOut -notmatch 'ReShade') "no ReShade warning without ReShade files"
-    Check (-not (Test-Path -LiteralPath "$bin\F5 0.1.38")) "the version folder itself is not copied into bin"
-    $c = Install $s @('-OptiScaler', '0.1.38')
-    Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler 0138') "re-run with 0.1.38 swaps dxgi.dll (got $c)"; Show-OnFail ($c -eq 0)
-    Check ((T "$bin\OptiScaler.ini") -match 'FGOutput=auto') "0.1.38's own ini placed"
-    Check ((T "$bin\OptiScaler\libxess.dll") -eq 'xess') "files 0.1.38 does not change stay the shared ones"
-    Check ($script:lastOut -match 'OptiScaler F5 0\.1\.38') "the run says which version"
-    $c = Install $s @('-Dlss5', '-OptiScaler', '0.1.38')
-    $ini = T "$bin\OptiScaler.ini"
-    Check ($c -eq 0 -and $ini -match 'FGOutput=auto' -and $ini -match '(?m)^Enabled=true') "DLSS 5 on 0.1.38: its ini with DLSS 5 switched on (got $c)"; Show-OnFail ($c -eq 0)
-    Check (Test-Path -LiteralPath "$bin\nvngx_dlssnr.dll") "DLSS 5 model placed"
-    $c = Install $s
-    Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler dll') "back to 0.1.35 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler newer') "a pack with another version swaps it (got $c)"; Show-OnFail ($c -eq 0)
     Check (-not (Get-ChildItem -LiteralPath "$($s.Root)\.slopray\recovery" -Recurse -Filter 'dxgi.dll' -ErrorAction SilentlyContinue)) "swapping never treats our own dxgi.dll as yours"
+    $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', $amd, '-Amd')
+    Check ($c -eq 0 -and $script:lastOut -match 'from an earlier install is still') "OptiScaler left from before is named (got $c)"; Show-OnFail ($c -eq 0)
     $c = Uninstall $s
     Check (-not (Test-Path -LiteralPath "$bin\dxgi.dll")) "uninstall removes OptiScaler (got $c)"
-    # a pack without the 0.1.38 folder: stop before changing anything
-    $s = New-Scenario 'S36b_optiscaler_version_missing'
-    Remove-Item -LiteralPath "$($s.Pack)\STEP 6 - OptiScaler\F5 0.1.38" -Recurse -Force      # test fixture only
-    $c = Install $s @('-OptiScaler', '0.1.38')
-    Check ($c -eq 1 -and $script:lastOut -match 'OptiScaler 0\.1\.38 is not in this pack') "missing version: clear stop (got $c)"; Show-OnFail ($c -eq 1)
-    Check (-not (Test-Path -LiteralPath "$($s.Root)\.slopray")) "nothing written"
+    foreach ($g in $amd, 'AMD Radeon(TM) Graphics / NVIDIA GeForce RTX 3060') {
+        $s = New-Scenario "S36_amd_$($g.Length)"
+        $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', $g, '-Amd')
+        $l = T "$($s.Root)\Anomaly\appdata\user.ltx"
+        Check ($c -eq 0 -and $l -match '(?m)^r_upscaler fsr3' -and $l -match '(?m)^r_frame_generation off') "AMD installer: FSR, exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        Check (-not (Test-Path -LiteralPath "$($s.Root)\Anomaly\bin\dxgi.dll")) "AMD installer: no OptiScaler"
+        Check (($script:lastOut -match 'has an NVIDIA RTX card') -eq ($g -match 'RTX')) "RTX card in the PC is mentioned only when there is one"
+    }
+}
+
+# the pack's real layout: scripts in "Installer files", .bat files beside the STEP folders
+$scenarios['S91_installer_files_folder'] = {
+    $s = New-Scenario 'S91_installer_files_folder'
+    $pre = Snap $s.Root; $if = "$($s.Pack)\Installer files"
+    [void][IO.Directory]::CreateDirectory($if)
+    foreach ($f in 'install.ps1', 'uninstall.ps1', 'cleanup_backups.ps1', 'SlopRay.psm1', 'catalogue.json', 'CLEAN UP BACKUPS - Slop-Ray Engine.bat') { Move-Item -LiteralPath "$($s.Pack)\$f" "$if\$f" }
+    W "$if\pack-manifest.json" ('{"files":{"STEP 6 - OptiScaler/dxgi.dll":"' + (Sha "$($s.Pack)\STEP 6 - OptiScaler\dxgi.dll") + '"}}')
+    $c = Run "$if\install.ps1" $s.Root $gpu
+    Check ($c -eq 0 -and $script:lastOut -match 'Pack check: every file') "installs, manifest read (got $c)"; Show-OnFail ($c -eq 0)
+    foreach ($f in 'SlopRay.psm1', 'uninstall.ps1', 'cleanup_backups.ps1', 'catalogue.json', 'UNINSTALL - Slop-Ray Engine.bat', 'CLEAN UP BACKUPS - Slop-Ray Engine.bat') {
+        Check (Test-Path -LiteralPath "$($s.Root)\.slopray\tool\$f") "$f copied for the uninstaller"
+    }
+    Check ((Test-Path -LiteralPath "$($s.Root)\UNINSTALL - Slop-Ray Engine.bat") -and (Test-Path -LiteralPath "$($s.Root)\CLEAN UP BACKUPS - Slop-Ray Engine.bat")) "both .bat files in the GAMMA folder"
+    $c = Run "$if\uninstall.ps1" $s.Root
+    Check ($c -eq 0) "uninstall from the pack (got $c)"; Show-OnFail ($c -eq 0)
+    Assert-BackToOriginal $pre $s.Root "everything back"
+    foreach ($b in Get-ChildItem -LiteralPath $src -Filter 'INSTALL - *.bat') { Check ((T $b.FullName) -match 'Installer files\\install\.ps1') "$($b.Name) starts the script in Installer files" }
+    Check (@(Get-ChildItem -LiteralPath $src -Filter 'INSTALL - *.bat').Count -eq 3) "three installers"
 }
 
 $scenarios['S17_game_on_drive_root'] = {
@@ -2090,6 +2105,39 @@ $scenarios['S87_no_fps_regression'] = {
     W $ltx ((T $ltx) -replace '(?m)^r__svp_lens_after_upscale 0', 'r__svp_lens_after_upscale 1')
     $c = Install $s
     Check ((T $ltx) -match '(?m)^r__svp_lens_after_upscale 1\s*$') "switched on by the player after that: stays on"
+}
+
+# DLSS 5 for AMD: unpacked and built before anything changes; a bad model falls back to the FSR install
+$scenarios['S92_amd_dlss5'] = {
+    $exe = "$base\extract.exe"
+    [void][IO.Directory]::CreateDirectory($base)
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $exe -TypeDefinition 'class P { static int Main(string[] a) { foreach (string f in new[]{"dlssnr.bin","dlssnr-small.bin"}) System.IO.File.WriteAllText(a[1] + "\\" + f, "model of " + System.IO.File.ReadAllText(a[0]) + f); return 0; } }'
+    foreach ($bad in $false, $true) {
+        $s = New-Scenario "S92_amd_dlss5_$bad"
+        $s8 = "$($s.Pack)\STEP 8 - AMD DLSS 5"; $bin = "$($s.Root)\Anomaly\bin"; $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+        New-Zip "$s8\AMDNR-v1.zip" @{ 'OptiScaler.dll' = 'amdnr'; 'AMDNRFinalImageFlow.dll' = 'flow'; 'OptiScaler\libxess.dll' = 'amd xess'; 'README.md' = 'readme' }
+        W "$s8\m\MochizukiNrRuntime.dll" 'mochi'; W "$s8\m\dlssnr-amd\shaders\a.spv" 'spv'
+        [void][IO.Directory]::CreateDirectory("$s8\m\model-tools"); Copy-Item -LiteralPath $exe "$s8\m\model-tools\dlssnr_extract_model.exe"
+        [IO.Compression.ZipFile]::CreateFromDirectory("$s8\m", "$s8\AMDNR-Mochi-1.zip"); Remove-Item -LiteralPath "$s8\m" -Recurse -Force
+        W "$s8\OptiScaler_AMD_Windows.ini" 'amd ini'
+        $sum = foreach ($f in 'dlssnr.bin', 'dlssnr-small.bin') { W "$base\h" "model of $(if ($bad) { 'other' } else { 'dlss 5 model' })$f"; "$(Sha "$base\h")  $f" }
+        W "$s8\model.sha256" ($sum -join "`n")
+        $pre = Snap $s.Root
+        $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'AMD Radeon RX 9070 XT', '-Amd', '-AmdDlss5')
+        Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        if ($bad) {
+            Check ($script:lastOut -match 'was not built correctly' -and -not (Test-Path -LiteralPath "$bin\dxgi.dll") -and -not (Test-Path -LiteralPath "$bin\dlssnr-amd")) "wrong model: nothing of AMD DLSS 5 installed, and said so"
+            Check ((T $ltx) -match '(?m)^r_upscaler fsr3' -and (T $ltx) -notmatch 'r_amd_dlss5_mode') "wrong model: plain FSR settings"
+        } else {
+            Check ((T "$bin\dxgi.dll") -eq 'amdnr' -and (T "$bin\OptiScaler.ini") -eq 'amd ini' -and (T "$bin\OptiScaler\libxess.dll") -eq 'amd xess' -and (Test-Path -LiteralPath "$bin\MochizukiNrRuntime.dll")) "AMDNR and Mochi in Anomaly\bin"
+            Check ((T "$bin\dlssnr-amd\dlssnr.bin") -eq 'model of dlss 5 modeldlssnr.bin' -and (Test-Path -LiteralPath "$bin\dlssnr-amd\shaders\a.spv")) "model built from the pack's NVIDIA file"
+            Check (-not (Test-Path -LiteralPath "$bin\README.md") -and -not (Test-Path -LiteralPath "$bin\model-tools")) "only what the game needs is copied"
+            Check ((T $ltx) -match '(?m)^r_upscaler fsr4' -and (T $ltx) -match '(?m)^r_amd_dlss5_mode auto') "FSR 4 and the AMD mode set"
+        }
+        Check (-not (Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'slopray_amd_*' | Where-Object { $_.CreationTime -gt (Get-Date).AddMinutes(-1) })) "temp folder removed"
+        $c = Uninstall $s
+        Assert-BackToOriginal $pre $s.Root "uninstall removes it all"
+    }
 }
 
 # --- run ---------------------------------------------------------------------

@@ -6,15 +6,16 @@ outside the player's GAMMA folder.
 
 ## For players
 
-**Install:** double-click `INSTALL - double-click me.bat` in the pack folder.
+**Install:** double-click one of the three in the pack folder: `INSTALL - Standard (no DLSS 5).bat`,
+`INSTALL - DLSS 5 (NVIDIA RTX).bat` or `INSTALL - AMD.bat` (FSR; asks about DLSS 5 for AMD).
 It finds GAMMA, checks everything, shows what it will do, and asks once.
 Nothing is changed before you answer Y. The first lines show the pack
 version and the installer's SHA-256 (the release notes list the same, so you
 can tell an old zip from the current one).
 
 **More than one GAMMA, or the wrong one found?** The installer lists every
-install it finds and asks which one. To skip the search, use
-`INSTALL - choose folder.bat` and paste the folder that has `Anomaly` and
+install it finds and asks which one. Wrong one? Type F at
+"Right folder?" and paste the folder that has `Anomaly` and
 `GAMMA` in it (or either of those two). Anomaly and the GAMMA (MO2) folder in
 different places also works: give it the GAMMA folder, MO2's own game path
 leads to Anomaly.
@@ -134,7 +135,7 @@ different, and looks again after 2 seconds before giving up and undoing the run.
 
 ## Switches
 
-`install.ps1`: `-DryRun` (show the plan, change nothing), `-Dlss5`, `-OptiScaler 0.1.35|0.1.38` (default 0.1.35),
+`install.ps1`: `-DryRun` (show the plan, change nothing), `-Dlss5`, `-Amd`, `-AmdDlss5` (with `-Amd`: STEP 8, without asking),
 `-GamePath "<folder>"` (the folder with Anomaly + GAMMA, or either of them),
 `-AskPath` (don't search, ask), `-Yes` (don't ask; more than one install
 found is then an error), `-GpuName` (testing).
@@ -143,10 +144,10 @@ found is then an error), `-GpuName` (testing).
 
 ## Building a pack
 
-Copy into the pack root, next to the `STEP` folders: `install.ps1`,
-`uninstall.ps1`, `cleanup_backups.ps1`, `SlopRay.psm1`, `catalogue.json` and
-the six `.bat` files. Last, write the pack check list (run it after the pack folder is final):
-`python -I installer/tools/build_pack_manifest.py "<pack folder>"` makes `pack-manifest.json` next to the `STEP` folders. STEP 6 holds the default OptiScaler F5 (0.1.35); another version sits in `STEP 6\F5 <version>` with only the files that differ (`dxgi.dll`, `nvngx.dll_dlssnr.dll`, `OptiScaler\libxess_fg.dll`, `OptiScaler.ini`), picked by `-OptiScaler`. After a release, rebuild the catalogue so the next
+Copy into `Installer files` in the pack: `install.ps1`, `uninstall.ps1`, `cleanup_backups.ps1`,
+`SlopRay.psm1`, `catalogue.json` and the CLEAN UP `.bat`. In the pack root, next to the `STEP` folders:
+the three INSTALL `.bat` files and UNINSTALL. Last, write the pack check list (run it after the pack folder is final):
+`python -I installer/tools/build_pack_manifest.py "<pack folder>"` makes `pack-manifest.json` in `Installer files`. STEP 6 holds OptiScaler F5 0.1.38, STEP 8 DLSS 5 for AMD. After a release, rebuild the catalogue so the next
 version recognises its files:
 
 ```bash
@@ -191,7 +192,9 @@ installer output.
 | S32 | two installs found: listed and refused under `-Yes`; one found: used |
 | S33 | Anomaly without G.A.M.M.A.: "install G.A.M.M.A. first", nothing written |
 | S34 | Model Drop duplicate: 453 unticked and ticked again by uninstall; the same pair from other mods only warned |
-| S36 | OptiScaler 0.1.35 by default, 0.1.38 swapped in and back by re-runs, DLSS 5 on 0.1.38 uses its own ini, uninstall removes it, a pack without the 0.1.38 folder stops cleanly |
+| S36 | Standard / DLSS 5 / AMD: DLSS 5 without an RTX card stops cleanly, AMD gets FSR and no OptiScaler, uninstall removes OptiScaler |
+| S91 | the pack's real layout (`Installer files`): install, pack check, uninstall |
+| S92 | DLSS 5 for AMD: files placed and model checked; a wrong model falls back to plain FSR; uninstall removes it |
 | S40-S42 | Atmospherics RC7 only, RC8 only, both ticked (warns, names both): the pack add-on ticked, no Atmospherics mod unticked, uninstall restores |
 | S43 | pack check: a missing file, and a damaged engine file and zip, stop with "re-download the full pack" and change nothing |
 | S44 / S45 | HAGS off or missing: warning with the Windows path (not an error); on: quiet |

@@ -1,4 +1,6 @@
-# AMD DLSS 5 (DLSS-NR) Setup Guide
+# AMD DLSS 5 (DLSS-NR): all routes and profiles
+
+Most players only need `READ ME - AMD DLSS 5.txt`.
 
 ## Quick Start (One-Click In-Game Option)
 
@@ -25,11 +27,11 @@ Use `configure_optiscaler_amd.py` to configure a **copy** of `OptiScaler.ini` in
 
 ## Note on `nvngx_dlssnr.dll`
 
-`SlopRay v0.7.9-dev/STEP 6/nvngx_dlssnr.dll` (version **310.9.16**) bundles both the newer faster `310.9.16` model (NR `Preset=2` / Optimized) and the older `310.8.0` model. Keep the DLL beside `dxgi.dll` / OptiScaler or the game executable as required by your chosen AMD NR runtime.
+The pack's `STEP 6/nvngx_dlssnr.dll` (version **310.9.16**) bundles both the newer faster `310.9.16` model (NR `Preset=2` / Optimized) and the older `310.8.0` model. Keep the DLL beside `dxgi.dll` / OptiScaler or the game executable as required by your chosen AMD NR runtime.
 
 ## Applying a Profile
 
-Always run against a **fresh copy** of `OptiScaler.ini` (e.g. from `STEP 6/` or `STEP 6/F5 0.1.38/`):
+Always run against a **fresh copy** of `OptiScaler.ini` (e.g. from `STEP 6/`):
 
 ```bash
 # Quick OS shortcuts

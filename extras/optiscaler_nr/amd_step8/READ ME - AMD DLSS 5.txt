@@ -1,0 +1,45 @@
+DLSS 5 FOR AMD (experimental)
+=============================
+Setup by Jundolla (MADMANCHILLMAN). RX 6000 / 7000 / 9000.
+Tested: Linux (Proton), RX 9070 XT. NOT tested yet: Windows.
+Plain FSR upscaling and frame gen do not need anything from this folder.
+
+WINDOWS
+ 1. double-click "INSTALL - AMD.bat", answer Y to "Add DLSS 5 for AMD?".
+    it unpacks AMDNR + Mochi into Anomaly\bin, builds the DLSS 5 model on
+    your PC and checks it, sets FSR 4 and "AMD DLSS 5 / Spoofing Mode" Auto.
+ 2. start "Anomaly (DX12 + Frame Gen)". INSERT opens the AMDNR menu.
+ frame gen: use the game's own (Settings > Video > Basic). AMDNR's is off,
+ it crashed the game at start in earlier tests.
+ crash or black screen? rename Anomaly\bin\dxgi.dll to dxgi.dll.off, or run
+ UNINSTALL and then "INSTALL - AMD.bat" again with N. please report it.
+
+LINUX (RX 9000, Mesa 26.2 or newer)
+ after "READ ME - Linux manual install.txt":
+ 1. from AMDNR-v0.3.5.8.32.zip into Anomaly/bin: OptiScaler.dll renamed to
+    dxgi.dll, AMDNRFinalImageFlow.dll, the OptiScaler folder
+ 2. from AMDNR-Mochi-0.1.1-component.zip into Anomaly/bin:
+    MochizukiNrRuntime.dll and the dlssnr-amd folder
+ 3. build the model (needs python3), in this folder:
+    bash linux-model-tools/extract_model.sh "../STEP 6 - OptiScaler (FG unlock RTX 20-40, optional DLSS 5)/nvngx_dlssnr.dll" "/path/to/Anomaly/bin/dlssnr-amd"
+ 4. copy OptiScaler_AMD_Linux.ini to Anomaly/bin/OptiScaler.ini
+    (its frame gen is on: XeFG through the game's "DLSS 4x" choice. game
+    crashes at start? set [FrameGen] Enabled = false, FGInput = nofg,
+    FGOutput = nofg)
+ 5. launch options: WINEDLLOVERRIDES="dxgi=n,b" %command%
+ 6. in game: Settings > Video > Basic: AMD DLSS 5 / Spoofing Mode = Auto or
+    Linux, upscaler FSR 4
+
+DLSS 5 changes the picture in PiP scopes too. "Sharp scope lens" On keeps the
+scope glass out of it, but costs a lot of fps.
+More detail and other routes: README_AMD.md.
+
+CREDITS AND LICENCES
+ AMDNR by 3zwr1 - https://github.com/3zwr1/AMD-NR---OptiScaler (GPL-3.0 with
+ extra terms, built on OptiScaler). Source: that page; see
+ SOURCE-AVAILABILITY.txt and Licenses inside the zip.
+ Mochi by mochizuki0323 (MIT), lmxxf by Kien (MIT), RenoDX by clshortfuse
+ (MIT), AMD FidelityFX, Intel XeSS. Both zips are the authors' own files,
+ unchanged, with their licences inside.
+ The AMDNR Launcher is not included: its licence does not allow it, and the
+ game does not need it.
