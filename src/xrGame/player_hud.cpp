@@ -1235,6 +1235,7 @@ bool player_hud::set_hands_visuals(LPCSTR right_visual, LPCSTR left_visual)
 		return false;
 	}
 
+	UnbindReferenceWeapon(); // it holds bones of the models deleted here (Bodycam v0.4.1)
 	if (m_model)
 	{
 		IRenderVisual* v = m_model->dcast_RenderVisual();

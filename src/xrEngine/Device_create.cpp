@@ -39,14 +39,6 @@ void CRenderDevice::UpdateFrameCameraDimensions()
 void CRenderDevice::_SetupStates()
 {
 	// General Render States
-	mView.identity();
-	mProject.identity();
-	mFullTransform.identity();
-	vCameraPosition.set(0, 0, 0);
-	vCameraDirection.set(0, 0, 1);
-	vCameraTop.set(0, 1, 0);
-	vCameraRight.set(1, 0, 0);
-
 	m_pRender->SetupStates();
 
 	/*
@@ -123,6 +115,15 @@ void CRenderDevice::_Create(LPCSTR shName)
 
 	// after creation
 	b_is_Ready = TRUE;
+	// The camera starts at the origin once. A reset (vid_restart) keeps it: a script can reset mid-frame, and the
+	// rest of that frame must see the real camera (Bodycam v0.4.2).
+	mView.identity();
+	mProject.identity();
+	mFullTransform.identity();
+	vCameraPosition.set(0, 0, 0);
+	vCameraDirection.set(0, 0, 1);
+	vCameraTop.set(0, 1, 0);
+	vCameraRight.set(1, 0, 0);
 	_SetupStates();
 
 	m_pRender->OnDeviceCreate(shName);
