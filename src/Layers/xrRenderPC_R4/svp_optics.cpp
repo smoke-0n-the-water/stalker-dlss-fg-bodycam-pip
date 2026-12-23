@@ -203,6 +203,38 @@ bool CRenderTarget::phase_scope_reference_composite(
 	return RCache.stat.calls != callsBefore;
 }
 
+// The PiP lens shaders need the scope_common.h of the Bodycam GAMMA Patch, which includes svp_hooks_common.h. 3DSS
+// ships a scope_common.h of its own: with the patch unticked or below 3DSS that one is used and the lens shaders do
+// not compile (fatal at level load, svp_env undeclared in svp_lens_motion.ps). Checked once, files do not change.
+static bool svp_framework_mismatch()
+{
+	static const bool mismatch = []
+	{
+		string_path name;
+		strconcat(sizeof(name), name, ::Render->getShaderPath(), "scope_common.h");
+		IReader* file = FS.exist("$game_shaders$", name) ? FS.r_open("$game_shaders$", name) : nullptr;
+		if (!file)
+			return false; // no 3DSS at all: EnsureScopeShaders skips the lens glue
+		const std::string text(static_cast<const char*>(file->pointer()), file->length());
+		FS.r_close(file);
+		return text.find("svp_hooks_common.h") == std::string::npos;
+	}();
+	return mismatch;
+}
+
+// PiP off instead of a crash when the lens shaders cannot compile; the saved setting stays (svp_mode_held_off)
+void svp_require_framework()
+{
+	if (!scope_svp_enabled || !svp_framework_mismatch())
+		return;
+	Msg("! [SVP] PiP scopes are OFF: the mod \"1 - Bodycam-GAMMA-Patch\" of the Slop-Ray pack is not in use "
+		"(shaders\\r3\\scope_common.h comes from another mod). Tick it in MO2 below 3DSS, or run the Slop-Ray installer again.");
+	svp_mode_held_off = scope_svp_enabled;
+	scope_svp_enabled = 0;
+	Device.m_SecondViewport.SetOpticScopeMode(0);
+	Device.m_SecondViewport.SetSVPActive(false);
+}
+
 void CRenderTarget::EnsureScopeShaders()
 {
 	if (m_scope_shaders_ready)

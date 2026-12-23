@@ -404,8 +404,11 @@ void write_cache_files()
 }
 } // namespace
 
+extern void svp_require_framework();
+
 void shader_warmup_start()
 {
+	svp_require_framework(); // before the scope shaders are chosen
 	std::lock_guard<std::mutex> guard(warmup.lock);
 	CRender::ShaderCompileOptions current;
 	RImplementation.shader_compile_options(current, -1);

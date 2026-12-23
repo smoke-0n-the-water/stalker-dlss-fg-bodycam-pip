@@ -8,6 +8,7 @@
 #include "../../xrEngine/device.h"
 #include "../../xrEngine/svp_console_policy.h"
 
+int svp_mode_held_off = 0; // see svp_console.h
 int scope_svp_enabled = 0; // true PiP scope mode with zero off and positive inputs objective
 float ps_r__svp_render_scale = 1.0f; // SVP render scale, 1.0 keeps the dwHeight/2 per side
 float ps_r__svp_supersample = 1.2f; // SVP supersample: render the SVP square larger so the eyepiece downsamples it (SSAA), 1.0 = off, 2.0 = 4x SVP pixels
@@ -188,6 +189,7 @@ public:
 
 		const int canonical = requested ? 2 : 0;
 		const int previous = *value;
+		svp_mode_held_off = 0;
 		if (canonical == previous)
 		{
 			if (requested != canonical)
@@ -198,6 +200,12 @@ public:
 		*value = canonical;
 		Device.m_SecondViewport.SetOpticScopeMode(static_cast<u8>(canonical));
 		Msg("[SVP-CONFIG] requested=%d mode=%d state=invalidated", requested, canonical);
+	}
+
+	// PiP held off for a missing mod is not the player's choice: save what they set
+	void Save(IWriter* F) override
+	{
+		F->w_printf("%s %d\r\n", cName, *value ? *value : svp_mode_held_off);
 	}
 };
 

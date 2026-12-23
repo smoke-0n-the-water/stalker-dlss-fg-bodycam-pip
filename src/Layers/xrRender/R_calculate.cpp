@@ -12,6 +12,10 @@ extern float r_ssaLOD_B;
 extern float r_ssaHZBvsTEX;
 extern float r_ssaGLOD_start, r_ssaGLOD_end;
 
+#if defined(USE_DX11)
+extern void svp_require_framework();
+#endif
+
 void CRender::Calculate()
 {
 	// once per frame, gates the hybrid IsSVPFrame and the legacy SVP paths. true PiP is DX11-only, so it
@@ -31,6 +35,7 @@ void CRender::Calculate()
 	}
 	else
 	{
+		svp_require_framework();
 		Device.true_pip_on = (scope_svp_enabled != 0) && !RImplementation.o.dx10_msaa;
 	}
 #else

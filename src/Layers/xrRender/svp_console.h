@@ -7,6 +7,7 @@
 // definitions and registration live in svp_console.cpp
 
 extern ECORE_API int scope_svp_enabled; // true PiP scope mode with zero off and positive inputs objective
+extern int svp_mode_held_off; // the PiP mode the player set while svp_require_framework keeps it off, else 0
 extern ECORE_API int scope_debug; // scope debug overlay level
 extern ECORE_API int ps_r__3db_debug; // ballistics overlay level
 
