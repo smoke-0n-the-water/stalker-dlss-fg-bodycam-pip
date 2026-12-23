@@ -142,8 +142,12 @@ end
 -- TimeEvents
 
 function delay_lower_weapon()
+	-- (3DSS 5.07) only while the sprint is still on and the gun isn't aimed: these events are armed a moment earlier
+	-- while sprinting, and a gun lowered while zoomed loses its aim in the engine (CWeapon::UpdateHudAdditional)
+	if not sprinting then return true end
 	local wpn = db.actor and db.actor:active_item()
 	if wpn and IsWeapon(wpn) then
+		if wpn:cast_Weapon():IsZoomed() then return true end
 		local state = wpn:get_state()
 		if state ~= 0 and state ~= 3 then
 			CreateTimeEvent("wait_for_animation_end", wpn:id(), 0.05, wait_for_animation_end, wpn)
@@ -240,6 +244,42 @@ function delay_actor_on_hud_animation_end()
 	return true
 end
 
+-- Aim from a sprint (from 3DSS 5.07): game.actor_lower_weapon leaves the weapon pending until the HUD reaches the lowered
+-- pose, and kWPN_ZOOM does nothing while it is pending: an aim pressed in that window was dropped and the sprint pose
+-- stayed. Once the engine has had the press, a gun this script lowered that isn't zoomed is raised, put to idle (clears
+-- the pending) and the aim pressed again, in hold-to-aim only while the aim key is still down.
+local replaying_aim = false
+
+local function aim_still_wanted()
+	if get_console():get_bool("wpn_aim_toggle") then return true end
+	local held = key_state(bind_to_dik(key_bindings.kWPN_ZOOM))
+	return held == true or held == 1
+end
+
+function delay_press_aim(id)
+	local wpn = db.actor:active_item()
+	if not (IsWeapon(wpn) and wpn:id() == id) then return true end
+	if wpn:cast_Weapon():IsZoomed() or not aim_still_wanted() then return true end
+	replaying_aim = true
+	level.press_action(bind_to_dik(key_bindings.kWPN_ZOOM))
+	replaying_aim = false
+	return true
+end
+
+function delay_check_aim_from_sprint(id)
+	local wpn = db.actor:active_item()
+	if not (IsWeapon(wpn) and wpn:id() == id) then return true end
+	if wpn:cast_Weapon():IsZoomed() then return true end -- the engine took the press
+	if not (sprinting and game.actor_weapon_lowered()) then return true end
+	local weaponState = wpn:get_state()
+	if weaponState ~= 0 and weaponState ~= 3 then return true end
+	if not aim_still_wanted() then return true end
+	game.actor_lower_weapon(false)
+	wpn:switch_state(0)
+	CreateTimeEvent("lower_weapon_sprint_aim_press", 0, 0, delay_press_aim, id)
+	return true
+end
+
 
 -- Callbacks
 
@@ -261,7 +301,7 @@ function actor_on_movement_changed(movementState)
 			-- GAMMA Patch: an idle weapon lowers in the sprint notification itself, so the engine holds the
 			-- lowering on the same frame (no sprint entry clip first); a busy one waits for its animation
 			local state = wpn:get_state()
-			if state == 0 or state == 3 then
+			if (state == 0 or state == 3) and not wpn:cast_Weapon():IsZoomed() then
 				game.actor_lower_weapon(true)
 				return
 			end
@@ -342,6 +382,9 @@ function on_key_press(key)
 	elseif key == bind_to_dik(key_bindings.kWPN_ZOOM) then
 
 		manually_lowered = false
+		if not replaying_aim then
+			CreateTimeEvent("lower_weapon_sprint_aim", 0, 0, delay_check_aim_from_sprint, wpn:id())
+		end
 
 	end
 

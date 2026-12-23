@@ -227,6 +227,15 @@ if ($strays.Count) {
     $engineChange = $true        # shaders built with the old files in the way are wrong too
 }
 
+# Any other archive beside the engine's loads too and can override it. It may be a mod of yours, so only warn.
+$otherDbs = @(Get-ChildItem -LiteralPath (Resolve-Rel $sr 'Anomaly\db\mods') -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -match '^\.x?db' -and $_.Name -notin '00_modded_exes_gamedata.db0', '000_shader_placeholder.db0' -and
+                   (Get-Rel $sr $_.FullName) -notin $strays })
+if ($otherDbs.Count) {
+    Head "Other archives in Anomaly\db\mods"
+    foreach ($f in $otherDbs) { Warn "'$($f.Name)' is not from this pack and the game loads it too. Not sure why it is there? Move it out of db\mods (left as it is)" }
+}
+
 # An engine from a pack before v0.7 means saves made on it: v0.7 changed offline A-Life, and a
 # player who updated mid-save from v0.5 crashed after 10-15 min. The catalogue names the pack.
 $oldEngine = $null
@@ -577,11 +586,10 @@ $trohmBases = [ordered]@{
     'scripts\z_3dss_thermal_battery.script' = '23a235052f30f524ca9f6ab21fe83b733de176fbb5cc48461c7569789bfd6dd6'
 }
 # Reload animations skipped with Mags Reloaded + Lower Weapon Sprint + Oleh's Fluid Draw + Dynamic Reload Speeds
-# (v0.8.0, FixAnimations): each script is that mod's own file with a few lines added, so it is used only where the
+# (v0.8.0, FixAnimations; its Lower Weapon Sprint part is in Add-on - Sprint): each script is that mod's own file with a few lines added, so it is used only where the
 # player has that mod in that version.
 $reloadFixName  = 'Add-on - Reload Animation Fix'
 $reloadFixBases = [ordered]@{
-    'scripts\lower_weapon_sprint.script'           = 'c1d925af1f9000d5355cd269c62a3092d77fac40cd51b978e9a57c96e899fffc'     # Add-on - Patch Lower Weapon Sprint
     'scripts\oleh_fluid_weapon_draw_reload.script' = '7c1b09a5235251c1faa856673ab255e32da59ba4ff6d1ad4df981528a09fd5c9'
     'scripts\ver_dynamic_reload_speeds.script'     = '16312488c4789ae1414ed164d22a974fc245aff7ebc1bb716f5fe2b096a638b1'     # 1.1
 }
@@ -597,6 +605,10 @@ function Get-PlannedText ($rel) {
     for ($i = $modPlan.Count - 1; $i -ge 0; $i--) {
         $m = $modPlan[$i]
         if (-not $m.Zip -or $m.Name -like $optionalPattern) { continue }
+        if ($m.Only) {
+            if ($m.Files.Contains($rel)) { return $m.Files[$rel] }
+            if (-not $m.Only[$rel]) { continue }
+        }
         $z = [IO.Compression.ZipFile]::OpenRead($m.Zip)
         try {
             $en = $z.Entries | Where-Object { $_.FullName.Replace('/', '\') -eq $rel } | Select-Object -First 1
@@ -621,6 +633,44 @@ function Get-FittingFiles ($bases) {
         if ($null -ne $t -and (Get-TextSha $t) -in $bases[$rel]) { $keep["gamedata\$rel"] = $true }
     }
     return $keep
+}
+function Read-ZipText ($zip, $rel) {
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $en = $z.Entries | Where-Object { $_.FullName.Replace('/', '\') -eq $rel } | Select-Object -First 1
+        if (-not $en) { return $null }
+        $r = New-Object IO.StreamReader ($en.Open(), $latin1); try { return $r.ReadToEnd() } finally { $r.Dispose() }
+    } finally { $z.Dispose() }
+}
+function Get-RawSha ($text) {
+    $h = [Security.Cryptography.SHA256]::Create()
+    try { return -join ($h.ComputeHash($latin1.GetBytes($text)) | ForEach-Object { $_.ToString('x2') }) } finally { $h.Dispose() }
+}
+# a mod made of other mods' files: only the files whose original is in use ($patchAddons)
+function Install-PatchAddon ($name, $zip, $bases) {
+    $keep = @{}; $files = [ordered]@{}; $other = @()
+    foreach ($rel in $bases.Keys) {
+        $t = Get-PlannedText "gamedata\$rel"
+        if ($null -eq $t) { continue }
+        $sha = Get-TextSha $t
+        if ($sha -notin $bases[$rel] -and (Get-RawSha $t).Substring(0, 16) -notin $bases[$rel]) { $other += Split-Path $rel -Leaf; continue }
+        $own = Read-ZipText $zip "versions\$($sha.Substring(0, 16))\gamedata\$rel"
+        if ($null -ne $own) { $files["gamedata\$rel"] = $own } else { $keep["gamedata\$rel"] = $true }
+    }
+    # Tactical Compass: the two scripts call each other
+    $pair = 'gamedata\scripts\markers.script', 'gamedata\scripts\markers_utils.script'
+    if (@($pair | Where-Object { $keep[$_] }).Count -eq 1) { foreach ($p in $pair) { $keep.Remove($p) } }
+    if ($other.Count) { Say "  $name`: your $($other -join ', ') is another version, yours is kept" }
+    $n = $keep.Count + $files.Count
+    if (-not $n) {
+        Say "  skipped $name (you don't use the mods it is for, or not the versions it was made for)"
+        if (Test-Path -LiteralPath "$modsDir\$name") { $dropNames[$name] = $false }
+        return
+    }
+    if (-not $keep.Count) { $keep['none'] = $false }     # an empty table would count as "all files"
+    $script:modPlan.Add(@{ Name = $name; Zip = $zip; Only = $keep; Files = $files })
+    Good "$name ($n of $($bases.Count) files fit your mods)"
+    $script:installed.Add($name)
 }
 function Install-ReloadFixAddon ($name, $zip) {
     $keep = Get-FittingFiles $reloadFixBases
@@ -835,35 +885,44 @@ else {
         Warn $oddMsg
         $todo.Add($oddMsg)
     }
-    # Bodycam GAMMA Patch 2.1.1 options (v0.7.7): the patch's FOMOD says "tick every mod you have enabled":
-    # each option is that mod's file patched for the Bodycam engine, and installing it without the mod brings
-    # that mod's script back. Found by GAMMA's mod folder name, not by file: several share a file name with
-    # unrelated mods (actor_effects, perk_based_artefacts, vks_custom, depth_of_field). Lowest priority of the
-    # add-ons, so the Better Beef's NVGs add-on still beats the SSS 23 one (depth_of_field.ps).
-    $patchOpts = [ordered]@{
-        "Add-on - Patch FDDA Redone"         = @('*FDDA Redone*')
-        "Add-on - Patch Beef's NVG"          = @("*Beef*NVG*")
-        "Add-on - Patch Weapon Inertia"      = @('*Weapon Inertia Expanded*')
-        "Add-on - Patch Camera Reanimation"  = @('*Camera Reanimation*')
-        "Add-on - Patch Lower Weapon Sprint" = @('*Lower*Sprint*', '410- 3DSS for GAMMA*')
-        "Add-on - Patch SVU Reanimation"     = @('*SVU Reanimation*')
-        "Add-on - Patch VSSK Reanimation"    = @('*VSSK Reanimation*', '*Winchester 1892*')
-        "Add-on - Patch 3D PDA Animations"   = @('*3D PDA and Headlamp*')
-        "Add-on - Patch Artefacts Reinvention" = @('*Artefacts Reinvention*')
-        "Add-on - Patch Guards Spawner"      = @('*Guards Spawner*')
-        "Add-on - Patch Tactical Compass"    = @('*Tactical Compass*')
-        "Add-on - Patch Oleh MovementSFX"    = @("*Oleh*MovementSFX*")
-        "Add-on - Patch Audio Expansion"     = @('*Audio Expansion*')
-        "Add-on - Patch Boomsticks"          = @('*Boomsticks*Sharpsticks*')
-        "Add-on - Patch SSS 23"              = @('*Screen Space Shaders 23*')
-        "Add-on - Patch Doom Inspect"        = @('*Doom-like weapon inspection*')
-        "Add-on - Patch Fast Pistol Swap"    = @('*Fast Pistol Swap*')
+    # The Bodycam GAMMA Patch 2.1.1 options worth having (v0.8.0): 10 of its 17, in 5 mods. Each file is a mod's own
+    # script or shader with a few lines changed, so on another version it would undo that mod's later changes (v0.7.x
+    # shipped footsteps for a May 2026 script: silent steps, red console errors). A file is used only while the copy MO2
+    # uses is an original listed here: SHA-256 without CR, or 16 characters of the plain file's. A second original
+    # that needs its own copy has it in the zip under versions\<first 16>.
+    # Lowest priority of the add-ons, so Better Beef's NVGs and Trohm's still win.
+    $patchAddons = [ordered]@{
+        "Add-on - Script Performance" = [ordered]@{
+            'scripts\guards_spawner.script'            = @('50fc0cffea7d4787329dfacfa71ffa141e4d20bde5d2e7ff6e2e675bba71b555')     # 2026-05-05
+            'scripts\markers.script'                   = @('2809f25251de5b8b')     # Tactical Compass 420
+            'scripts\markers_utils.script'             = @('62720b0d8ce5829a')
+            'scripts\perk_based_artefacts.script'      = @('ea7b3b9e6b08a54d8585f642d98afe94c33b1cb41a8a06d63e1bc8f1bf89fa7c',     # 2026-12-13
+                                                           'cb333d2eb55b9ac774d806215c0a7c91d3e747ee2ba26881f8e530eaf455fef0')     # 2025-05-09
+        }
+        "Add-on - Hand Animations" = [ordered]@{
+            'scripts\lam2.script'                      = @('664aa528a9f4f68a3f4e551f6e3b90ab66bcbb57fb241fd4cacb7ddb799c2536')
+            'scripts\z_beefs_nvgs.script'              = @('b768e880d8f3662915043ae2c00312b6e0529d699b36e4a62a61630496867d16')     # FDDA Redone's copy, not Beef's own: it calls lam2
+            'scripts\actor_effects.script'             = @('bdf10380980a07e25016f96df3e5190a4b1296c2da61766bd64ac000837c7650',     # 2026-12-05
+                                                           '798310bf27d3c1b2b3bba3dde0e818ff99818fb42a656a8586f2b392e020f53c')     # 2022-11-30
+        }
+        "Add-on - Sprint" = [ordered]@{
+            'scripts\lower_weapon_sprint.script'       = @('c26655639f19a9f997c09acb4783991d4047fb9fa58827b928e1358f180a19fd',     # 3DSS before 5.07
+                                                           '2a3a74b36af2f40bea8523142dd4d774e4d1a69ec73de384f5515c8a2c3dddb3',
+                                                           'f4d1cbd1d104665fccdccbb345f7e2d2dde3ea9d9d6941b1e9f8634d9ba0fb53',     # 3DSS 5.07
+                                                           '2b5fe5a75c32d496fffb1ebd73fa3ed593a9bbb5ecd2b0d117070ba838301fb2',     # mod 467, 2026-05-15
+                                                           '2c95864dcc63508207db57c9f3e89a44f56a28e5c5d39a4613466b33d67c1d4d')     # mod 467, 2026-08-26
+        }
+        "Add-on - Landing and Aiming" = [ordered]@{
+            'scripts\liz_inertia_expanded.script'      = @('5c8118d98489385e41066174ba28e50fb52f053f35ccc05b130867719d964761')
+            'scripts\liz_inertia_expanded_mcm.script'  = @('45cc72f2b288b54be5492f0c84f882f60543e58298faa4f11ba8915fe08d54f1')
+            'scripts\camera_reanim_project.script'     = @('b7e827055ad0c9201568145bfa8761ef1e3799c77d9dd46cb11c0ae0dce088d4',     # 2026-09-08
+                                                           '180dba216d10c68cfe3745f3e530ac492b9a8320df309e18874aef2ea264135b')     # 2025-08-04
+        }
+        "Add-on - SSS 23 Scope Focus" = [ordered]@{
+            'shaders\r3\depth_of_field.ps'             = @('44f30b87b2b79cd27200ff81e64f67dad635a1ef79ddcaf39b030c7e4824d851',     # SSS 23
+                                                           '76d4523c393bb3878ce8ccba61e5c36b70456899b632c471438f33410da9c9b2')     # Atmospherics
+        }
     }
-    # Oleh's footstep script calls oleh_sound_utils.get_outfit_params; Dark Signal Amplified Footsteps
-    # (v5) replaces oleh_sound_utils without it, so with Dark Signal winning the option crashes on a step.
-    $olehUtils = 'gamedata\scripts\oleh_sound_utils.script'
-    $olehWinner = Get-WinningMod $olehUtils
-    $olehOk = -not $olehWinner -or (Select-String -LiteralPath "$modsDir\$olehWinner\$olehUtils" -Pattern 'get_outfit_params' -SimpleMatch -Quiet)
     $addonsRest = [ordered]@{
         # SSS 23 ssfx_il/ssfx_sss_ext + grass fallback + DLSS history fix. ONLY without RC7:
         # RC7 ships its own for every IL/SSR option ("IL Atmospherics", "SSR - Atmospherics"),
@@ -871,6 +930,8 @@ else {
         "Add-on - stock Atmospherics (no RC7)"   = $null
         "Add-on - Atmospherics RC7 users"        = "*Atmospherics*RC7*"
         "Add-on - Atmospherics RC8.2 users"      = $null
+        # only the separate download: it has its own callbacks_gameobject.script. The one GAMMA ships since 2026-11
+        # ("Jack Harris's Anti Lag") has not, and shares no file with this pack
         "Add-on - Anti-Lag for GAMMA users"      = "Anti_Lag_for_GAMMA*"
         "Add-on - Better Beef's NVGs users"      = "*Better Beef's NVGs*"
         "Add-on - Silencer Overheat RC8.1+ users" = $null
@@ -891,7 +952,7 @@ else {
         "Add-on - Trohm Blood and Shader Fixes"  = $null
     }
     $addons = [ordered]@{}
-    foreach ($k in $patchOpts.Keys) { $addons[$k] = $null }
+    foreach ($k in $patchAddons.Keys) { $addons[$k] = $null }
     foreach ($k in $addonsRest.Keys) { $addons[$k] = $addonsRest[$k] }
     # 3DSS mod by GAMMA's folder name (the player's own patch install may also hold z_3dss_shared)
     $tdssOld = @()
@@ -932,9 +993,13 @@ else {
         if ($k -eq "Add-on - 3DSS zoom fix") { $use = $zoomBroken }
         if ($k -eq "Add-on - REDONE South chair fix") { $use = $chairBroken }
         if ($k -eq "Add-on - 3DSS 5.02 helpers") { $use = $tdssOld.Count -gt 0 }
-        if ($patchOpts.Contains($k)) {
-            $use = [bool]($patchOpts[$k] | Where-Object { Is-Enabled $_ } | Select-Object -First 1)
-            if ($use -and $k -eq "Add-on - Patch Oleh MovementSFX" -and -not $olehOk) { $use = $false }
+        if ($patchAddons.Contains($k)) {
+            if ($k -eq "Add-on - SSS 23 Scope Focus" -and -not (Is-Enabled '*Screen Space Shaders 23*')) {
+                Say "  skipped $k (only for Screen Space Shaders 23)"
+                if (Test-Path -LiteralPath "$modsDir\$k") { $dropNames[$k] = $false }
+            }
+            else { Install-PatchAddon $k $zip $patchAddons[$k] }
+            continue
         }
         # Better Beef's (not plain Beef's): its nightvision_gen_1.ps needs NVGParams from its
         # night_vision.h; without this add-on mod 3/4 win that header = shader FATAL
@@ -947,11 +1012,11 @@ else {
             $why = if ($setup -eq 'A' -and ($k -like '*Atmospherics*' -or $k -like '*RC8.1+*')) { '(Screen Space Shaders 24 setup: its own shaders are used)' }
                    elseif ($k -like '*stock Atmospherics*') { '(Atmospherics RC7 in use)' }
                    elseif ($k -like '*Wearable Devices*' -and $wearable) { '(only for Atmospherics RC8.1 / RC8.2)' }
+                   elseif ($k -like '*Anti-Lag*' -and (Is-Enabled "Jack Harris*Anti Lag*")) { "(GAMMA's own Anti-Lag needs no patch)" }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix' -and $tdss5) { '(3DSS 5.x does not use it)' }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix') { '(your 3DSS zoom script is not broken)' }
                    elseif ($k -eq 'Add-on - REDONE South chair fix' -and $chairWinner) { '(your RE:DONE South chair script is already fixed)' }
                    elseif ($k -eq 'Add-on - 3DSS 5.02 helpers') { '(your 3DSS is 5.03 or newer)' }
-                   elseif ($k -eq 'Add-on - Patch Oleh MovementSFX' -and -not $olehOk) { "('$olehWinner' replaces Oleh's sound utils; the patched footsteps need Oleh's own)" }
                    else { "(you don't use that mod)" }
             Say "  skipped $k $why"
             # from an earlier run, for a mod no longer used (e.g. back to stock Atmos): untick
@@ -971,6 +1036,8 @@ if (Test-Path -LiteralPath $modsDir) {
             $h = Get-Sha $_.FullName; $sr.Cat.Contains($h) -or ($sr.Record -and $sr.Record.files["GAMMA\mods\$($d.Name)\$($_.FullName.Substring($d.FullName.Length + 1))"])
         } | Select-Object -First 1
         if ($proof) { $leftovers += $d.Name; $dropNames[$d.Name] = $true }
+        # v0.8.0 dropped or combined these: an edited copy is left there, but must not stay on over newer scripts
+        elseif ($d.Name -like 'Add-on - Patch *') { $dropNames[$d.Name] = $false; Say "  $($d.Name): no longer used, unticked (your own files in it are left alone)" }
     }
 }
 if ($leftovers.Count) { Head "Old Slop-Ray mods to remove"; foreach ($l in $leftovers) { Say "  $l" } }
@@ -1372,6 +1439,7 @@ try {
                     [void][IO.Directory]::CreateDirectory((Split-Path "$stage\$g"))
                     [IO.File]::WriteAllText("$stage\$g", $m.Files[$g], $latin1)
                 }
+                if (Test-Path -LiteralPath "$stage\versions") { [IO.Directory]::Delete("$stage\versions", $true) }
             }
         }
         else {

@@ -1620,47 +1620,82 @@ $scenarios['S62_zoomfix_broken_3dss'] = {
     $c = Uninstall $s
 }
 
-# --- Bodycam GAMMA Patch 2.1.1 options + RE:DONE South chair fix (v0.7.7) --------------
-# Each patch option add-on is ticked only when GAMMA's mod (by folder name) is ticked. Oleh's footstep
-# option needs Oleh's own sound utils winning, not Dark Signal's. The chair fix only while the RE:DONE
-# South script MO2 uses is the broken v3.0 one.
-$optFdda = 'Add-on - Patch FDDA Redone'; $optArt = 'Add-on - Patch Artefacts Reinvention'; $optOleh = 'Add-on - Patch Oleh MovementSFX'
+# --- Patched copies of other mods' files + RE:DONE South chair fix (v0.7.7, combined in v0.8.0) ------
+# Five add-ons hold 10 of the Bodycam GAMMA Patch 2.1.1 options. A file is used only while MO2 uses the original it was
+# made from. The other 7 options are gone. The chair fix only while the RE:DONE South script MO2 uses is the broken v3.0.
+$optPerf = 'Add-on - Script Performance'; $optHand = 'Add-on - Hand Animations'; $optSprint = 'Add-on - Sprint'
+$optLand = 'Add-on - Landing and Aiming'; $optSss = 'Add-on - SSS 23 Scope Focus'
 $chairAddon = 'Add-on - REDONE South chair fix'
 $chairRel = 'gamedata\scripts\redone_add_objects_file_MAR.script'
-function Add-PatchOptZips ($s) {
-    New-Zip "$($s.Pack)\STEP 3 - Optional\$optFdda.zip" @{ 'gamedata\scripts\lam2.script' = 'patched lam2' }
-    New-Zip "$($s.Pack)\STEP 3 - Optional\$optArt.zip" @{ 'gamedata\scripts\perk_based_artefacts.script' = 'patched pba' }
-    New-Zip "$($s.Pack)\STEP 3 - Optional\$optOleh.zip" @{ 'gamedata\scripts\footstep_sounds.script' = 'patched steps' }
+$optFiles = [ordered]@{
+    $optPerf   = 'scripts\guards_spawner.script', 'scripts\markers.script', 'scripts\markers_utils.script', 'scripts\perk_based_artefacts.script'
+    $optHand   = 'scripts\lam2.script', 'scripts\z_beefs_nvgs.script', 'scripts\actor_effects.script'
+    $optSprint = @('scripts\lower_weapon_sprint.script')
+    $optLand   = 'scripts\liz_inertia_expanded.script', 'scripts\liz_inertia_expanded_mcm.script', 'scripts\camera_reanim_project.script'
+    $optSss    = @('shaders\r3\depth_of_field.ps')
+}
+function Sha-Of ($text) { -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($text)) | ForEach-Object { $_.ToString('x2') }) }
+# The five add-ons; in this pack's installer the first known original of each file becomes "original <rel>", and
+# "older <rel>" is a second one for the camera script, with its own copy under versions\.
+function Add-PatchZips ($s) {
+    $f = "$($s.Pack)\install.ps1"; $t = T $f
+    foreach ($k in $optFiles.Keys) {
+        $h = @{}
+        foreach ($rel in $optFiles[$k]) {
+            $h["gamedata\$rel"] = "patched $rel"
+            $re = "('$([regex]::Escape($rel))' += @\()'[0-9a-f]+'"
+            Check ([regex]::Matches($t, $re).Count -eq 1) "$rel`: listed once with its originals"
+            $list = "'$(Sha-Of "original $rel`n")'"
+            if ($rel -like '*camera_reanim*') {
+                $old = Sha-Of "older $rel`n"; $list += ", '$old'"
+                $h["versions\$($old.Substring(0, 16))\gamedata\$rel"] = "patched older $rel"
+            }
+            if ($rel -like '*markers*') { $list = "'$((Sha-Of "original $rel`r`n").Substring(0, 16))'" }     # listed by the plain file's hash
+            $t = $t -replace $re, "`$1$list"
+        }
+        New-Zip "$($s.Pack)\STEP 3 - Optional\$k.zip" $h
+    }
+    W $f $t
     New-Zip "$($s.Pack)\STEP 3 - Optional\$chairAddon.zip" @{ $chairRel = 'fixed chair'; 'gamedata\scripts\marsh_school_chair_packet.script' = 'packet' }
 }
+function Add-Originals ($s, $mod, $rels, $word = 'original') {
+    foreach ($rel in $rels) { W "$($s.Root)\GAMMA\mods\$mod\gamedata\$rel" "$word $rel`r`n" }
+    if ((ML $s) -notcontains "+$mod") { Add-ModLine $s "+$mod" }
+}
 
-$scenarios['S63_patch_options_by_mod_name'] = {
-    $s = New-Scenario 'S63_patch_options_by_mod_name'
-    Add-PatchOptZips $s
+$scenarios['S63_patch_addons_fit'] = {
+    $s = New-Scenario 'S63_patch_addons_fit'
+    New-Sss24Setup $s
+    Add-PatchZips $s
     $r = $s.Root
-    # FDDA ticked; Demonized's Perk-Based Artefacts ships the same script name as Artefacts Reinvention
-    W "$r\GAMMA\mods\447- FDDA Redone - lizzardman\gamedata\scripts\lam2.script" 'fdda'
-    Add-ModLine $s '+447- FDDA Redone - lizzardman'
-    W "$r\GAMMA\mods\52- Perk-Based Artefacts - Demonized\gamedata\scripts\perk_based_artefacts.script" 'pba'
-    Add-ModLine $s '+52- Perk-Based Artefacts - Demonized'
-    W "$r\GAMMA\mods\G.A.M.M.A. Artefacts Reinvention\gamedata\scripts\perk_based_artefacts.script" 'reinvention'
-    Add-ModLine $s '-G.A.M.M.A. Artefacts Reinvention'
-    # Oleh ticked, but Dark Signal's oleh_sound_utils (no get_outfit_params) wins
-    W "$r\GAMMA\mods\Oleh's Extended MovementSFX\gamedata\scripts\oleh_sound_utils.script" 'function get_outfit_params() end'
-    W "$r\GAMMA\mods\xx-Dark Signal v5 - Shrike\gamedata\scripts\oleh_sound_utils.script" 'function other() end'
-    Add-ModLine $s "+Oleh's Extended MovementSFX"
-    Add-ModLine $s '+xx-Dark Signal v5 - Shrike'
+    Add-Originals $s 'my guards' @('scripts\guards_spawner.script')
+    Add-Originals $s 'compass' @('scripts\markers.script', 'scripts\markers_utils.script')
+    # Demonized's Perk-Based Artefacts ships the same script name as Artefacts Reinvention (which is off)
+    Add-Originals $s '52- Perk-Based Artefacts - Demonized' @('scripts\perk_based_artefacts.script') 'demonized'
+    # Beef's NVG without FDDA Redone: its own script must stay (the patched one calls FDDA's lam2)
+    Add-Originals $s "189- Beef's NVG - theRealBeef" @('scripts\z_beefs_nvgs.script') 'beef'
+    Add-Originals $s '3D PDA' @('scripts\actor_effects.script')
+    Add-Originals $s 'inertia' @('scripts\liz_inertia_expanded.script', 'scripts\liz_inertia_expanded_mcm.script')
+    Add-Originals $s 'camera' @('scripts\camera_reanim_project.script') 'older'
+    Add-Originals $s '190- Screen Space Shaders 24 - Ascii1457' @('shaders\r3\depth_of_field.ps')
     # the player's own install of the patch (FOMOD name) must not count, and is unticked as a conflict
     W "$r\GAMMA\mods\Bodycam GAMMA Patch\gamedata\scripts\perk_based_artefacts.script" 'their patch'
     Add-ModLine $s '+Bodycam GAMMA Patch'
     $pre = Snap $r
     $c = Install $s
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    $ml = ML $s
-    Check ($ml -contains "+$optFdda") "FDDA option ticked"
-    Check ($ml -notcontains "+$optArt") "Artefacts option not ticked (Reinvention is off; same file name in Demonized's mod)"
-    Check ($ml -notcontains "+$optOleh") "Oleh option not ticked while Dark Signal's sound utils win"
-    Check ($script:lastOut -match 'replaces Oleh') "says why Oleh's option was skipped"
+    $ml = ML $s; $m = "$r\GAMMA\mods"
+    Check ($ml -contains "+$optPerf") "performance add-on ticked"
+    foreach ($n in 'guards_spawner', 'markers', 'markers_utils') { Check ((T "$m\$optPerf\gamedata\scripts\$n.script") -eq "patched scripts\$n.script") "$n`: patched" }
+    Check (-not (Test-Path -LiteralPath "$m\$optPerf\gamedata\scripts\perk_based_artefacts.script")) "another mod's perk_based_artefacts is left alone"
+    Check (Test-Path -LiteralPath "$m\$optHand\gamedata\scripts\actor_effects.script") "3D PDA patched"
+    Check (-not (Test-Path -LiteralPath "$m\$optHand\gamedata\scripts\z_beefs_nvgs.script")) "NVG script not patched without FDDA Redone"
+    Check (-not (Test-Path -LiteralPath "$m\$optHand\gamedata\scripts\lam2.script")) "FDDA's script not added without FDDA Redone"
+    Check ((T "$m\$optLand\gamedata\scripts\camera_reanim_project.script") -eq 'patched older scripts\camera_reanim_project.script') "older camera script gets its own copy"
+    Check (-not (Test-Path -LiteralPath "$m\$optLand\versions")) "no versions folder left in the mod"
+    Check ($ml -notcontains "+$optSprint") "sprint add-on not ticked without that mod"
+    Check ($ml -notcontains "+$optSss" -and $script:lastOut -match 'only for Screen Space Shaders 23') "SSS 23 add-on not ticked on SSS 24"
+    Check ([array]::IndexOf($ml, "+$optLand") -lt [array]::IndexOf($ml, '+camera')) "above the mods they patch"
     Check ($ml -contains '-Bodycam GAMMA Patch') "player's own patch install unticked"
     Check ($ml -notcontains "+$chairAddon") "chair fix not ticked without RE:DONE South"
     $c = Uninstall $s
@@ -1668,9 +1703,69 @@ $scenarios['S63_patch_options_by_mod_name'] = {
     Assert-BackToOriginal $pre $r "tree back to original after uninstall"
 }
 
+# GAMMA ships Anti-Lag itself since 2026-11: the add-on for the separate download must not be put over it
+$scenarios['S90_gamma_own_antilag'] = {
+    $s = New-Scenario 'S90_gamma_own_antilag'
+    W "$($s.Root)\$mlRel" ((T "$($s.Root)\$mlRel").Replace('+Anti_Lag_for_GAMMA 1.2', "+Jack Harris's Anti Lag"))
+    W "$($s.Root)\GAMMA\mods\Jack Harris's Anti Lag\gamedata\scripts\night_mutants.script" 'gamma anti lag'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -notcontains '+Add-on - Anti-Lag for GAMMA users') "add-on not ticked"
+    Check ((ML $s) -contains "+Jack Harris's Anti Lag") "GAMMA's own stays ticked"
+    Check ($script:lastOut -match "GAMMA's own Anti-Lag needs no patch") "says why"
+}
+
+$scenarios['S88_patch_addons_after_update'] = {
+    $s = New-Scenario 'S88_patch_addons_after_update'
+    Add-PatchZips $s
+    $m = "$($s.Root)\GAMMA\mods"
+    foreach ($k in $optFiles.Keys) { Add-Originals $s $(if ($k -eq $optSss) { '190- Screen Space Shaders 23 - Ascii1457' } else { "for $k" }) $optFiles[$k] }
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    foreach ($k in $optFiles.Keys) {
+        Check ((ML $s) -contains "+$k") "$k`: ticked"
+        Check (@($optFiles[$k] | Where-Object { -not (Test-Path -LiteralPath "$m\$k\gamedata\$_") }).Count -eq 0) "$k`: all its files"
+    }
+    # GAMMA updates some scripts: the old copies must not win over the new ones, the others stay
+    Add-Originals $s "for $optPerf" @('scripts\guards_spawner.script', 'scripts\markers.script') 'newer'
+    Add-Originals $s "for $optSprint" $optFiles[$optSprint] 'newer'
+    $c = Install $s
+    Check ($c -eq 0) "after a GAMMA update exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -notcontains "+$optSprint") "sprint: unticked on another version"
+    Check ($script:lastOut -match 'your guards_spawner.script, markers.script is another version, yours is kept') "says which are kept"
+    Check ((ML $s) -contains "+$optPerf" -and (Test-Path -LiteralPath "$m\$optPerf\gamedata\scripts\perk_based_artefacts.script")) "the file that still fits stays"
+    Check (-not (Test-Path -LiteralPath "$m\$optPerf\gamedata\scripts\guards_spawner.script")) "the outdated one is removed"
+    Check (-not (Test-Path -LiteralPath "$m\$optPerf\gamedata\scripts\markers_utils.script")) "the compass scripts go together"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+}
+
+# v0.7.7 to v0.7.9 had one add-on per option: all 17 go, whatever is in them
+$scenarios['S89_old_patch_addons_removed'] = {
+    $s = New-Scenario 'S89_old_patch_addons_removed'
+    Add-PatchZips $s
+    $m = "$($s.Root)\GAMMA\mods"; $rel = 'gamedata\scripts\footstep_sounds.script'
+    $ours = 'Add-on - Patch Doom Inspect'; $edited = 'Add-on - Patch Oleh MovementSFX'
+    W "$m\$ours\$rel" 'shipped by an old pack'
+    W "$m\$edited\$rel" 'edited by the player'
+    Add-ModLine $s "+$ours"; Add-ModLine $s "+$edited"
+    $names = @((Get-Content -LiteralPath "$PSScriptRoot\..\catalogue.json" -Raw -Encoding UTF8 | ConvertFrom-Json).modNames | Where-Object { $_ -like 'Add-on - Patch *' })
+    Check ($names.Count -eq 17) "all 17 old names are known (got $($names.Count))"
+    $p = "$($s.Pack)\catalogue.json"; $cat = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json
+    $cat.modNames = @($cat.modNames) + $names
+    W $p ($cat | ConvertTo-Json -Depth 4)
+    Add-CatalogueEntry $s (Sha "$m\$ours\$rel") 'old pack'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check (-not (Test-Path -LiteralPath "$m\$ours")) "our old add-on is removed"
+    Check ((ML $s) -notcontains "+$ours") "and gone from the list"
+    Check ((ML $s) -notcontains "+$edited") "an edited one is unticked"
+    Check ((T "$m\$edited\$rel") -eq 'edited by the player') "but its files are kept"
+}
+
 $scenarios['S64_chair_fix_only_on_broken_redone'] = {
     $s = New-Scenario 'S64_chair_fix_only_on_broken_redone'
-    Add-PatchOptZips $s
+    Add-PatchZips $s
     $r = $s.Root
     $redone = 'xx-REDone Collection Vol.1 South v3.0 - eAkman'
     W "$r\GAMMA\mods\$redone\$chairRel" "local data = utils_stpk.get_physic_data(se_obj)`r`nutils_stpk.set_physic_data(data, se_obj)`r`n"
@@ -1903,6 +1998,8 @@ $scenarios['S83_stray_archives'] = {
     $rec = @(Get-ChildItem -LiteralPath "$r\.slopray\recovery" -Recurse -File | ForEach-Object Name)
     Check (@($rec | Where-Object { $_ -like '*.db0' }).Count -eq 4) "all four are in the recovery folder, none deleted"
     Check ((ML $s) -contains '-Old exes renamed') "a mod with a renamed archive is unticked"
+    Check ($script:lastOut -match "'my_own_mod\.db0' is not from this pack") "warns about an unknown archive"
+    Check ($script:lastOut -notmatch "'(000_shader_placeholder|00_modded_exes_gamedata[^']*)' is not from this pack") "and not about the engine's own, the placeholder or the moved copies"
     Check ((T "$r\.slopray\backup\$dbDir\00_modded_exes_gamedata.db0") -eq 'GAMMA original db0') "the player's own archive is the backup"
     $c = Uninstall $s
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
@@ -1943,7 +2040,7 @@ $scenarios['S85_old_db0_is_the_original'] = {
 $scenarios['S86_reload_fix'] = {
     $s = New-Scenario 'S86_reload_fix'
     $z = 'Add-on - Reload Animation Fix'; $g = 'gamedata\scripts'
-    New-Zip "$($s.Pack)\STEP 3 - Optional\$z.zip" @{ "$g\lower_weapon_sprint.script" = 'fixed lws'; "$g\oleh_fluid_weapon_draw_reload.script" = 'fixed oleh'; "$g\ver_dynamic_reload_speeds.script" = 'fixed drs' }
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$z.zip" @{ "$g\oleh_fluid_weapon_draw_reload.script" = 'fixed oleh'; "$g\ver_dynamic_reload_speeds.script" = 'fixed drs' }
     # the test pack's "original" of Oleh's script is this text
     $f = "$($s.Pack)\install.ps1"; $orig = "oleh original`r`n"
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -1957,7 +2054,6 @@ $scenarios['S86_reload_fix'] = {
     $a = "$($s.Root)\GAMMA\mods\$z\$g"
     Check ((T "$a\oleh_fluid_weapon_draw_reload.script") -eq 'fixed oleh') "script whose original is in use: fixed"
     Check (-not (Test-Path -LiteralPath "$a\ver_dynamic_reload_speeds.script")) "another version: left alone"
-    Check (-not (Test-Path -LiteralPath "$a\lower_weapon_sprint.script")) "a mod the player does not have: not added"
     Check ([Array]::IndexOf((ML $s), "+$z") -ge 0 -and [Array]::IndexOf((ML $s), "+$z") -lt [Array]::IndexOf((ML $s), '+Oleh')) "ticked, above the mod it fixes"
 }
 
