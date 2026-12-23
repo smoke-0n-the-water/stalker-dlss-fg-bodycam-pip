@@ -11,8 +11,7 @@
 #        is kept forever, so updates never lose your real original.
 #     4. unpacks the MO2 mods + the add-ons your mod list needs
 #     5. ticks + orders them in your active MO2 profile and unticks
-#        old/conflicting versions. Screen Space Shaders 24 found: switches
-#        back to SSS 23.5 (the uninstaller brings SSS24 back)
+#        old/conflicting versions. Works with Screen Space Shaders 24 and 23.5
 #     6. adds "Anomaly (DX12 + Frame Gen)" to MO2's launch dropdown
 #     7. RTX 20/30/40 only: installs OptiScaler (STEP 6) with its built-in
 #        frame gen unlock, so DLSS 2x/3x/4x shows up in the game menu
@@ -23,7 +22,8 @@
 #  Everything it does is written to <game folder>\.slopray\record.json, so the
 #  uninstaller can put your files back. If it fails or is stopped part-way,
 #  it undoes what it did (or offers to on the next run).
-#  Never touches the internet, never writes outside your STALKER folder.
+#  Never touches the internet, never writes outside your STALKER folder
+#  (except a temp folder for DLSS 5 on AMD, removed at the end).
 #  Safe to run again.
 #     -DryRun     show what would happen, change nothing
 #     -Dlss5      also install DLSS 5 / Neural Rendering (STEP 6, stops without an RTX card)
@@ -765,9 +765,10 @@ function Install-TrohmAddon ($name, $zip) {
 # change. A version Slop-Ray was not tested with is treated as its family, with a note naming it.
 $shaderMarkers = @{   # SHA-256 of one marker file per tested build
     'd175339ed0503e2aa140732665a154d414fa6cc4f616480d47cbde2b708d9b8d' = 'Atmospherics 2.69 RC8.3 (SSS24)'
+    '7c61b1040ecb5075bd8c4473978a4f1492761d833218259354a4649229229fbb' = 'Atmospherics 2.69 RC8.3 (SSS24) Hotfix 1'
     'eff9bba2f53047bc753965d8db7d7a6f463dfff893283616bd99ad6f7ebe9c52' = 'Atmospherics 2.69 RC8.2'
     '03b5140ffb55824839d5131e8d5cd7f9d9f65856eb2a3536f7476105938da00c' = 'Atmospherics 2.69 RC8 Hotfix 4'
-    '4e9e610c2fd0dfe84d8c79ce8afc89b45f0de4465d510a9e73e5ad04de4a5aff' = 'Screen Space Shaders 24 Hotfix 1'
+    '4e9e610c2fd0dfe84d8c79ce8afc89b45f0de4465d510a9e73e5ad04de4a5aff' = 'Screen Space Shaders 24 (Hotfix 1 or 2)'
     '5a0732bd2277256f20ccbd799b7e1ecaca97afd6d711411fff619821763e704c' = 'Screen Space Shaders 23.5'
 }
 $ssr235 = 'float4 gloss, inout float4 color, float HudMask, inout float2 noise'   # how 23.5 declares SSR
