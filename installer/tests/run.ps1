@@ -2123,7 +2123,8 @@ $scenarios['S92_amd_dlss5'] = {
         $sum = foreach ($f in 'dlssnr.bin', 'dlssnr-small.bin') { W "$base\h" "model of $(if ($bad) { 'other' } else { 'dlss 5 model' })$f"; "$(Sha "$base\h")  $f" }
         W "$s8\model.sha256" ($sum -join "`n")
         $pre = Snap $s.Root
-        $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'AMD Radeon RX 9070 XT', '-Amd', '-AmdDlss5')
+        $oldTemp = $env:TEMP; $env:TEMP = "$base\temp_$bad"; [void][IO.Directory]::CreateDirectory($env:TEMP)   # its own: tests run side by side
+        try { $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'AMD Radeon RX 9070 XT', '-Amd', '-AmdDlss5') } finally { $left = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'slopray_amd_*'); $env:TEMP = $oldTemp }
         Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
         if ($bad) {
             Check ($script:lastOut -match 'was not built correctly' -and -not (Test-Path -LiteralPath "$bin\dxgi.dll") -and -not (Test-Path -LiteralPath "$bin\dlssnr-amd")) "wrong model: nothing of AMD DLSS 5 installed, and said so"
@@ -2134,11 +2135,36 @@ $scenarios['S92_amd_dlss5'] = {
             Check (-not (Test-Path -LiteralPath "$bin\README.md") -and -not (Test-Path -LiteralPath "$bin\model-tools")) "only what the game needs is copied"
             Check ((T $ltx) -match '(?m)^r_upscaler fsr4' -and (T $ltx) -match '(?m)^r_amd_dlss5_mode auto') "FSR 4 and the AMD mode set"
         }
-        Check (-not (Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'slopray_amd_*' | Where-Object { $_.CreationTime -gt (Get-Date).AddMinutes(-1) })) "temp folder removed"
+        Check ($script:lastOut -match 'about a minute' -and $left.Count -eq 0) "unpacked in the temp folder, and that is removed"
         $c = Uninstall $s
         Assert-BackToOriginal $pre $s.Root "uninstall removes it all"
     }
 }
+
+# the pack's real AMD zips (3,000 files), only when SLOPRAY_AMD_ZIPS names their folder. The model tool is a stand-in.
+if ($env:SLOPRAY_AMD_ZIPS) { $scenarios['S93_amd_real_zips'] = {
+    $exe = "$base\extract.exe"
+    [void][IO.Directory]::CreateDirectory($base)
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $exe -TypeDefinition 'class P { static int Main(string[] a) { foreach (string f in new[]{"dlssnr.bin","dlssnr-small.bin"}) System.IO.File.WriteAllText(a[1] + "\\" + f, f); return 0; } }'
+    $s = New-Scenario "S93_amd_real_zips"
+    $s8 = "$($s.Pack)\STEP 8 - AMD DLSS 5"; $bin = "$($s.Root)\Anomaly\bin"
+    [void][IO.Directory]::CreateDirectory($s8)
+    Copy-Item -Path "$env:SLOPRAY_AMD_ZIPS\AMDNR-*.zip" -Destination $s8
+    $z = [IO.Compression.ZipFile]::Open((Get-ChildItem -LiteralPath $s8 -Filter 'AMDNR-Mochi-*.zip')[0].FullName, 'Update')
+    $z.GetEntry('model-tools/dlssnr_extract_model.exe').Delete()
+    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $exe, 'model-tools/dlssnr_extract_model.exe'); $z.Dispose()
+    W "$s8\OptiScaler_AMD_Windows.ini" 'amd ini'
+    W "$s8\model.sha256" ($(foreach ($f in 'dlssnr.bin', 'dlssnr-small.bin') { W "$base\h" $f; "$(Sha "$base\h")  $f" }) -join "`n")
+    $pre = Snap $s.Root
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'AMD Radeon RX 9070 XT', '-Amd', '-AmdDlss5')
+    Write-Host "    install: $([int]$t.Elapsed.TotalSeconds) s"
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $n = @(Get-ChildItem -LiteralPath "$bin\dlssnr-amd" -Recurse -File).Count
+    Check ($n -gt 2900 -and (Test-Path -LiteralPath "$bin\dxgi.dll") -and (Test-Path -LiteralPath "$bin\AMDNRFinalImageFlow.dll") -and (Test-Path -LiteralPath "$bin\MochizukiNrRuntime.dll")) "all runtime files placed ($n in dlssnr-amd)"
+    $t.Restart(); $c = Uninstall $s; Write-Host "    uninstall: $([int]$t.Elapsed.TotalSeconds) s"
+    Assert-BackToOriginal $pre $s.Root "uninstall removes all of it"
+} }
 
 # --- run ---------------------------------------------------------------------
 Write-Host "Slop-Ray installer tests in $base"

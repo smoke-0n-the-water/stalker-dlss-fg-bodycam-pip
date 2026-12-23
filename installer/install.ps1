@@ -308,7 +308,8 @@ if ($Amd -and -not $AmdDlss5 -and -not $Yes -and -not $DryRun) {
     Say "  experimental, costs fps, tested on Linux with an RX 9070 XT, NOT tested on Windows yet."
     $AmdDlss5 = $(try { (Read-Host "Add DLSS 5 for AMD (RX 6000 / 7000 / 9000)? (Y/N, Enter = no)") -match '^\s*(y|yes)\s*$' } catch { $false })
 }
-if ($Amd -and $AmdDlss5) {
+if ($Amd -and $AmdDlss5 -and $DryRun) { Say "  (dry run: would unpack STEP 8 and build the DLSS 5 model)" }
+if ($Amd -and $AmdDlss5 -and -not $DryRun) {
     # Everything is unpacked and built in a temp folder first: if any of it fails, the normal FSR install goes on.
     $s8 = Step-Dir 'STEP 8'; $s6 = Step-Dir 'STEP 6'; $dx = "$anomaly\bin\dxgi.dll"
     $tmp8 = "$env:TEMP\slopray_amd_$PID"
