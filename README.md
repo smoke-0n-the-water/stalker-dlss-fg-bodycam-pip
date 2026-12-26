@@ -2,10 +2,10 @@
 
 **Latest release: [v0.8.0-dev](https://github.com/smoke-0n-the-water/stalker-dlss-fg-bodycam-pip/releases/tag/v0.8.0-dev)** | **[Download the Full Pack (about 1 GB)](https://github.com/smoke-0n-the-water/stalker-dlss-fg-bodycam-pip/releases/download/v0.8.0-dev/GAMMA.v0.8.0-dev.%2B.DLSS.0.721.%2B.Frame.Gen.-.Full.Pack.zip)** | [All releases and older notes](https://github.com/smoke-0n-the-water/stalker-dlss-fg-bodycam-pip/releases)
 
-**v0.8.0 is the work of Trohm and Jundolla.**
+**v0.8.0 was made with a lot of help from Jundolla.**
 
 - **Jundolla:** DLSS 5 on AMD Radeon cards, no more DLSS flicker when you aim in and out of a PiP scope, Linux testing.
-- **Trohm:** GPU blood, and a long list of PiP scope and shader fixes.
+- **Also new:** GPU blood, and a long list of PiP scope and shader fixes.
 
 One download for every card. Extract it and run the one that fits you:
 
@@ -70,15 +70,15 @@ The installer prints its SHA-256 at the top: this release is `D09E6069F217`.
 **PiP scopes**
 
 - **No more DLSS / DLSS 5 flicker when you aim in and out** (Jundolla).
-- Soft blur of the barrel and laser close to the eye, `r__svp_near_blur 0.02` (Trohm). 0 turns it off.
-- Lasers show in the scope, canted scopes line up, thermal scope batteries work, and there are switches for scope rain, scope effects and PiP itself (Trohm).
+- Soft blur of the barrel and laser close to the eye, `r__svp_near_blur 0.02`. 0 turns it off.
+- Lasers show in the scope, canted scopes line up, thermal scope batteries work, and there are switches for scope rain, scope effects and PiP itself.
 - **Fixed: crash at load** when 3DSS wins over pack mod 1 or that mod is unticked. PiP now turns itself off and the log says why (found by Lin).
 
 **Blood and visuals**
 
-- **GPU blood** (Trohm): wounds stay on bodies. The installer adds it to the shaders you already use; where it can't, the old blood is used. Settings > Video > GPU blood. Bigger wounds: tick `9 - xTrohm Blood Decals` in MO2.
+- **GPU blood**: wounds stay on bodies. The installer adds it to the shaders you already use; where it can't, the old blood is used. Settings > Video > GPU blood. Bigger wounds: tick mod 9 (Blood Decals) in MO2.
 - New setting **Gun smoke** (Settings > Video > Basic). Off gains fps in gunfights.
-- Fixed (Trohm): puddle seams with DLSS, green trees, missing shadow without an outfit, laser flicker, smearing after a load with Smooth Motion on DX11.
+- Fixed: puddle seams with DLSS, green trees, missing shadow without an outfit, laser flicker, smearing after a load with Smooth Motion on DX11.
 
 **Crash and bug fixes**
 
@@ -118,7 +118,7 @@ Close the game and MO2, then double-click **`UNINSTALL - Slop-Ray Engine.bat`** 
 
 ## Credits
 
-- **Trohm**: GPU blood, PiP scope and shader fixes. **Jundolla**: AMD DLSS 5, aim flicker fix, Linux testing.
+- **Jundolla**: AMD DLSS 5, aim flicker fix, Linux testing.
 - **AMDNR by 3zwr1** - https://github.com/3zwr1/AMD-NR---OptiScaler. **Mochi** by mochizuki0323, **lmxxf** by Kien, **RenoDX** by clshortfuse. **OptiScaler F5** by janblade.
 - Engine fixes: **asuparabekon** (Immersive Bodycam), **themrdemonized** (xray-monolith), Riabkov, NLTP_ASHES, TheLostInPlace, DissidentEast, vacwave.
 - **FixAnimations** (reload animation fix). Bug reports: **Lin**, **VeranoZombie**.
