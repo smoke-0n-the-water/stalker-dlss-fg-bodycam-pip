@@ -217,7 +217,8 @@ private:
     ComPtr<ID3D11Fence> m_retired11;
     std::vector<Slot> m_slots;
     DXGI_SWAP_CHAIN_DESC1 m_desc{};
-    UINT64 m_serial{};
+    UINT64 m_serial{}; // tracks m_ready11/m_ready12
+    UINT64 m_finishedSerial{}, m_retiredSerial{}; // track m_finished12 and m_retired12
     UINT64 m_lastReady{}, m_lastRetired{}; // last values signalled, for ReportStall
     bool m_stallReported{};
     UINT m_currentSlot{}, m_nextSlot{};
