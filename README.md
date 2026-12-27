@@ -2,7 +2,7 @@
 
 **Latest release: [v0.8.0-dev](https://github.com/smoke-0n-the-water/stalker-dlss-fg-bodycam-pip/releases/tag/v0.8.0-dev)** | **[Download the Full Pack (about 1 GB)](https://github.com/smoke-0n-the-water/stalker-dlss-fg-bodycam-pip/releases/download/v0.8.0-dev/GAMMA.v0.8.0-dev.%2B.DLSS.0.721.%2B.Frame.Gen.-.Full.Pack.zip)** | [All releases and older notes](https://github.com/smoke-0n-the-water/stalker-dlss-fg-bodycam-pip/releases)
 
-**[Join the Slop-Ray Engine Discord](https://discord.gg/mB6jgNQ6v)** for help, bug reports and news.
+**[Join the Slop-Ray Engine Discord](https://discord.gg/4rSgYBhhA5)** for help, bug reports and news.
 
 **v0.8.0 was made with a lot of help from Jundolla.**
 
