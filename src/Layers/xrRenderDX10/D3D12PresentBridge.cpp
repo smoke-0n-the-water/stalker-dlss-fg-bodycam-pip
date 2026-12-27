@@ -90,11 +90,16 @@ void D3D12PresentBridge::ReportStall(const char* stage, HRESULT result)
     auto completed = [](ID3D12Fence* fence) { return fence ? static_cast<unsigned long long>(fence->GetCompletedValue()) : 0ull; };
     char message[512]{};
     snprintf(message, sizeof(message),
-        "[DX12 bridge] Stall report at %s (0x%08lX): runtime=%s generating=%u serial=%llu "
-        "ready(DX11->DX12) %llu/%llu finished %llu retired %llu/%llu; removed reason DX12=0x%08lX DX11=0x%08lX",
+        "[DX12 bridge] Stall report at %s (0x%08lX): runtime=%s generating=%u "
+        "serial(ready/finished/retired)=%llu/%llu/%llu "
+        "ready(DX11->DX12) %llu/%llu finished %llu/%llu retired %llu/%llu; removed reason DX12=0x%08lX DX11=0x%08lX",
         stage, static_cast<unsigned long>(result), RuntimeName(), unsigned(m_lastGenerated),
-        static_cast<unsigned long long>(m_serial), completed(m_ready12.Get()), static_cast<unsigned long long>(m_lastReady),
-        completed(m_finished12.Get()), completed(m_retired12.Get()), static_cast<unsigned long long>(m_lastRetired),
+        static_cast<unsigned long long>(m_serial),
+        static_cast<unsigned long long>(m_finishedSerial),
+        static_cast<unsigned long long>(m_retiredSerial),
+        completed(m_ready12.Get()), static_cast<unsigned long long>(m_lastReady),
+        completed(m_finished12.Get()), static_cast<unsigned long long>(m_finishedSerial),
+        completed(m_retired12.Get()), static_cast<unsigned long long>(m_lastRetired),
         static_cast<unsigned long>(m_device12 ? m_device12->GetDeviceRemovedReason() : S_OK),
         static_cast<unsigned long>(m_device11 ? m_device11->GetDeviceRemovedReason() : S_OK));
     m_logger(message);
@@ -562,8 +567,8 @@ HRESULT D3D12PresentBridge::AcquireFrame()
     // While frame generation runs, Reflex paces only this D3D12 queue: the D3D11 frames feeding it are
     // invisible to it and could queue up to one per slot, each a rendered frame of input latency on top of
     // DLSS-G's own hold. r_fg_queue_frames caps the frames in flight, this one included (0 = slots only).
-    if (m_lastGenerated && ps_r_fg_queue_frames > 0 && m_serial >= UINT64(ps_r_fg_queue_frames))
-        BRIDGE_CHECK(WaitFor(m_finished12.Get(), m_serial - UINT64(ps_r_fg_queue_frames) + 1));
+    if (m_lastGenerated && ps_r_fg_queue_frames > 0 && m_finishedSerial >= UINT64(ps_r_fg_queue_frames))
+        BRIDGE_CHECK(WaitFor(m_finished12.Get(), m_finishedSerial - UINT64(ps_r_fg_queue_frames) + 1));
     // DX11 is about to rewrite this slot's FG inputs. DLSS-G finished reading
     // them frames ago in practice, so this rarely waits; when it does, it waits
     // on the CPU, which cannot block DLSS-G's own queue (see AfterPresent).
@@ -655,11 +660,11 @@ HRESULT D3D12PresentBridge::SubmitFrame()
     BRIDGE_CHECK(slot.allocator->Reset());
     BRIDGE_CHECK(slot.commands->Reset(slot.allocator.Get(), nullptr));
 
-    const UINT64 serial = ++m_serial;
-    BRIDGE_CHECK(m_context11->Signal(m_ready11.Get(), serial));
-    m_lastReady = serial;
+    const UINT64 readySerial = ++m_serial;
+    BRIDGE_CHECK(m_context11->Signal(m_ready11.Get(), readySerial));
+    m_lastReady = readySerial;
     m_context11->Flush(); // Submit the signal before D3D12 waits for it.
-    BRIDGE_CHECK(m_queue->Wait(m_ready12.Get(), serial));
+    BRIDGE_CHECK(m_queue->Wait(m_ready12.Get(), readySerial));
 
     if (m_profiling) slot.commands->EndQuery(m_timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, m_currentSlot * 2);
     D3D12_RESOURCE_BARRIER barriers[]{
@@ -700,8 +705,9 @@ HRESULT D3D12PresentBridge::SubmitFrame()
     BRIDGE_CHECK(slot.commands->Close());
     ID3D12CommandList* lists[]{slot.commands.Get()};
     m_queue->ExecuteCommandLists(1, lists);
-    BRIDGE_CHECK(m_queue->Signal(m_finished12.Get(), serial));
-    slot.finished = serial;
+    const UINT64 finishedSerial = ++m_finishedSerial;
+    BRIDGE_CHECK(m_queue->Signal(m_finished12.Get(), finishedSerial));
+    slot.finished = finishedSerial;
     m_submitted = true;
     m_submittedFG = generate;
     ++m_statistics.frames;
@@ -1084,18 +1090,20 @@ HRESULT D3D12PresentBridge::SuspendGeneration()
 HRESULT D3D12PresentBridge::WaitIdle()
 {
     if (!m_queue || !m_finished12 || !m_fenceEvent) return S_OK;
-    const UINT64 serial = ++m_serial;
     // Include pending native DX11 work (e.g. captures before a resize), not only
     // frames which have already reached SubmitFrame.
     if (m_context11 && m_ready11 && m_ready12)
     {
-        BRIDGE_CHECK(m_context11->Signal(m_ready11.Get(), serial));
+        const UINT64 readySerial = ++m_serial;
+        BRIDGE_CHECK(m_context11->Signal(m_ready11.Get(), readySerial));
+        m_lastReady = readySerial;
         m_context11->Flush();
-        BRIDGE_CHECK(m_queue->Wait(m_ready12.Get(), serial));
+        BRIDGE_CHECK(m_queue->Wait(m_ready12.Get(), readySerial));
     }
-    BRIDGE_CHECK(m_queue->Signal(m_finished12.Get(), serial));
+    const UINT64 finishedSerial = ++m_finishedSerial;
+    BRIDGE_CHECK(m_queue->Signal(m_finished12.Get(), finishedSerial));
     // This also drains the FG input waits inserted by AfterPresent.
-    return WaitFor(m_finished12.Get(), serial);
+    return WaitFor(m_finished12.Get(), finishedSerial);
 }
 
 void D3D12PresentBridge::SampleDisplayedFrames()
@@ -1173,7 +1181,7 @@ HRESULT D3D12PresentBridge::AfterPresent()
             const UINT presented = m_streamline.PresentedFrames();
             m_totalPresented += presented;
             if (presented > 1) ++m_generatedPresents;
-            const UINT64 serial = ++m_serial;
+            const UINT64 retiredSerial = ++m_retiredSerial;
             // DX11 writes on a non-presenting queue, so slot reuse must also follow
             // FG consumption, not only our color copy. The presenting queue is
             // ordered behind FG work (eBlockPresentingClientQueue), so a signal
@@ -1181,8 +1189,8 @@ HRESULT D3D12PresentBridge::AfterPresent()
             // (AcquireFrame) and is never waited on by this queue: if that value
             // depends on a later present (e.g. RTX 50 frame pacing), a queue wait
             // here would block the very present that completes it.
-            BRIDGE_CHECK(m_queue->Signal(m_retired12.Get(), serial));
-            slot.retired = m_lastRetired = serial;
+            BRIDGE_CHECK(m_queue->Signal(m_retired12.Get(), retiredSerial));
+            slot.retired = m_lastRetired = retiredSerial;
             if (inputFence && inputValue)
             {
                 slot.inputFence = inputFence;
@@ -1199,9 +1207,9 @@ HRESULT D3D12PresentBridge::AfterPresent()
         {
             // Synchronous FSR generation ran on this queue during Present.
             ++m_enabledPresents;
-            const UINT64 serial = ++m_serial;
-            BRIDGE_CHECK(m_queue->Signal(m_retired12.Get(), serial));
-            slot.retired = m_lastRetired = serial;
+            const UINT64 retiredSerial = ++m_retiredSerial;
+            BRIDGE_CHECK(m_queue->Signal(m_retired12.Get(), retiredSerial));
+            slot.retired = m_lastRetired = retiredSerial;
         }
         // Frame IDs must advance by exactly one per presented frame.
         ++m_fsrFrameId;
@@ -1628,7 +1636,8 @@ void D3D12PresentBridge::Shutdown()
     m_ffx->Unload();
     if (m_fenceEvent) { CloseHandle(m_fenceEvent); m_fenceEvent = nullptr; }
     if (m_runtime) { FreeLibrary(m_runtime); m_runtime = nullptr; }
-    m_serial = 0;
+    m_serial = m_finishedSerial = m_retiredSerial = 0;
+    m_lastReady = m_lastRetired = 0;
     m_currentSlot = m_nextSlot = 0;
     m_acquired = m_submitted = m_submittedFG = m_lastGenerated = false;
     m_inputWidth = m_inputHeight = 0;
