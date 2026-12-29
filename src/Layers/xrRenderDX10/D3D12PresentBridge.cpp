@@ -52,6 +52,27 @@ FfxApiResource FfxShared(ID3D12Resource* resource)
     // Bridge textures are simultaneous-access and decay to COMMON between submissions.
     return ffxApiGetResourceDX12(resource, FFX_API_RESOURCE_STATE_COMMON);
 }
+
+std::wstring ExeDirectory()
+{
+    wchar_t executable[32768]{};
+    const DWORD length = GetModuleFileNameW(nullptr, executable, UINT(std::size(executable)));
+    if (!length || length >= std::size(executable)) return {};
+    std::wstring directory(executable);
+    const size_t slash = directory.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return {};
+    directory.resize(slash);
+    return directory;
+}
+
+D3D12PresentBridge::Logger g_dlssBridgeLogger{};
+void DlssBridgeLog(const char* stage, unsigned result)
+{
+    if (!g_dlssBridgeLogger) return;
+    char message[320]{};
+    snprintf(message, sizeof(message), "! [DLSS DX12] %s (0x%08X)", stage ? stage : "unknown", result);
+    g_dlssBridgeLogger(message);
+}
 }
 
 // Preserve the first failure so shutdown/rollback cannot hide its cause.
@@ -152,12 +173,14 @@ bool D3D12PresentBridge::FrameGenerationReady() const
 
 HRESULT D3D12PresentBridge::Initialize(IDXGIFactory2* factory, IDXGIAdapter* adapter, ID3D11Device* device11,
     ID3D11DeviceContext* context11, HWND window, const DXGI_SWAP_CHAIN_DESC1& desc, bool debug,
-    PresentRuntime runtime, Logger logger, bool profiling)
+    PresentRuntime runtime, Logger logger, bool profiling,
+    bool allowLocalD3d12, bool allowUnsignedProxies)
 {
     if (m_device12 || m_runtime) return E_UNEXPECTED;
     m_failureStage = nullptr;
     m_logger = logger;
     m_profiling = profiling;
+    m_allowUnsignedProxies = allowUnsignedProxies;
     m_statistics = {};
     m_runtimeKind = runtime;
     if (!factory || !adapter || !device11 || !context11 || !window || desc.BufferCount < 2 || !desc.Width || !desc.Height || desc.SampleDesc.Count != 1 || desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD)
@@ -179,22 +202,44 @@ HRESULT D3D12PresentBridge::Initialize(IDXGIFactory2* factory, IDXGIAdapter* ada
 
     if (runtime == PresentRuntime::Streamline)
     {
-        wchar_t executable[32768]{};
-        const DWORD length = GetModuleFileNameW(nullptr, executable, UINT(std::size(executable)));
-        if (!length || length >= std::size(executable)) return Check(E_FAIL, "Executable path");
-        std::wstring directory(executable);
-        directory.resize(directory.find_last_of(L"\\/"));
+        std::wstring directory = ExeDirectory();
+        if (directory.empty()) return Check(E_FAIL, "Executable path");
         directory += L"\\streamline";
-        if (!m_streamline.Initialize(directory.c_str(), logger) || !m_streamline.CheckAdapter(bridgeDesc.AdapterLuid))
+        if (!m_streamline.Initialize(directory.c_str(), logger, m_allowUnsignedProxies) || !m_streamline.CheckAdapter(bridgeDesc.AdapterLuid))
             return Check(E_FAIL, m_streamline.FailureStage());
     }
-    else if (runtime == PresentRuntime::Fsr && !m_ffx->Load(logger, profiling))
+    else if (runtime == PresentRuntime::Fsr && !m_ffx->Load(logger, profiling, m_allowUnsignedProxies))
         return Check(E_FAIL, m_ffx->FailureStage());
 
     BRIDGE_CHECK(device11->QueryInterface(IID_PPV_ARGS(&m_device11)));
     BRIDGE_CHECK(context11->QueryInterface(IID_PPV_ARGS(&m_context11)));
     // No D3D12 import dependency for users staying on the legacy presentation path.
-    m_runtime = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (allowLocalD3d12)
+    {
+        std::wstring localPath = ExeDirectory();
+        if (!localPath.empty())
+        {
+            localPath += L"\\d3d12.dll";
+            const DWORD attrs = GetFileAttributesW(localPath.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY))
+            {
+                if (m_logger)
+                    m_logger("! [DX12] Loading local d3d12.dll proxy because r_dx12_allow_local_dll is enabled");
+                m_runtime = LoadLibraryExW(localPath.c_str(), nullptr,
+                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+                if (!m_runtime && m_logger)
+                {
+                    char message[256]{};
+                    snprintf(message, sizeof(message),
+                        "! [DX12] Failed to load local d3d12.dll (0x%08lX); falling back to System32 d3d12.dll",
+                        static_cast<unsigned long>(GetLastError()));
+                    m_logger(message);
+                }
+            }
+        }
+    }
+    if (!m_runtime)
+        m_runtime = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!m_runtime) return Check(HRESULT_FROM_WIN32(GetLastError()), "Load system d3d12.dll");
     const auto createDevice = reinterpret_cast<PFN_D3D12_CREATE_DEVICE>(GetProcAddress(m_runtime, "D3D12CreateDevice"));
     if (!createDevice) return Check(E_NOINTERFACE, "D3D12CreateDevice export");
@@ -1321,25 +1366,66 @@ HRESULT D3D12PresentBridge::GetRenderTargetView(ID3D11RenderTargetView** view) c
     return m_currentSlot < m_slots.size() ? m_slots[m_currentSlot].view11.CopyTo(view) : E_UNEXPECTED;
 }
 
+HRESULT D3D12PresentBridge::EnsureUpscalerResources(UINT renderWidth, UINT renderHeight,
+    UINT displayWidth, UINT displayHeight, const wchar_t* queueName)
+{
+    D3D12_COMMAND_QUEUE_DESC queueDesc{};
+    queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    BRIDGE_CHECK(m_device12->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_upQueue)));
+    m_upQueue->SetName(queueName);
+    for (auto& allocator : m_upAllocators)
+        BRIDGE_CHECK(m_device12->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
+    BRIDGE_CHECK(m_device12->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_upAllocators[0].Get(), nullptr, IID_PPV_ARGS(&m_upCommands)));
+    BRIDGE_CHECK(m_upCommands->Close());
+    BRIDGE_CHECK(CreateSharedFence(m_upReady12, m_upReady11));
+    BRIDGE_CHECK(CreateSharedFence(m_upDone12, m_upDone11));
+    BRIDGE_CHECK(CreateSharedTexture(renderWidth, renderHeight, DXGI_FORMAT_R32_FLOAT, true, m_upDepth12, m_upDepth11));
+    BRIDGE_CHECK(CreateSharedTexture(renderWidth, renderHeight, DXGI_FORMAT_R16G16_FLOAT, true, m_upMotion12, m_upMotion11));
+    BRIDGE_CHECK(CreateSharedTexture(displayWidth, displayHeight, DXGI_FORMAT_R16G16B16A16_FLOAT, true, m_upOutput12, m_upOutput11));
+    BRIDGE_CHECK(m_device11->CreateUnorderedAccessView(m_upDepth11.Get(), nullptr, &m_upDepthUAV));
+    BRIDGE_CHECK(m_device11->CreateUnorderedAccessView(m_upMotion11.Get(), nullptr, &m_upMotionUAV));
+    return S_OK;
+}
+
+void D3D12PresentBridge::WaitUpscalerIdle()
+{
+    if (m_upQueue && m_upDone12 && m_fenceEvent)
+    {
+        const UINT64 serial = ++m_upSerial;
+        if (SUCCEEDED(m_upQueue->Signal(m_upDone12.Get(), serial)))
+            WaitFor(m_upDone12.Get(), serial);
+    }
+}
+
+void D3D12PresentBridge::ReleaseUpscalerResources()
+{
+    m_upDepthUAV.Reset();
+    m_upMotionUAV.Reset();
+    m_upColor11.Reset(); m_upDepth11.Reset(); m_upMotion11.Reset(); m_upOutput11.Reset();
+    m_upColor12.Reset(); m_upDepth12.Reset(); m_upMotion12.Reset(); m_upOutput12.Reset();
+    m_upCommands.Reset();
+    for (auto& allocator : m_upAllocators) allocator.Reset();
+    for (auto& value : m_upAllocatorFence) value = 0;
+    m_upReady11.Reset(); m_upDone11.Reset(); m_upReady12.Reset(); m_upDone12.Reset();
+    m_upQueue.Reset();
+    m_upSerial = 0;
+    m_upColorFormat = DXGI_FORMAT_UNKNOWN;
+    m_upRenderWidth = m_upRenderHeight = m_upDisplayWidth = m_upDisplayHeight = 0;
+}
+
 HRESULT D3D12PresentBridge::CreateUpscaler(UINT renderWidth, UINT renderHeight, UINT displayWidth, UINT displayHeight, bool hdr)
 {
+    if (m_upscalerApi == UpscalerApi::Dlss)
+        DestroyDlssUpscaler();
     DestroyUpscaler();
     if (!m_device12 || !m_device11) return Check(E_UNEXPECTED, "FSR upscaler without a DX12 device");
     if (!renderWidth || !renderHeight || renderWidth > displayWidth || renderHeight > displayHeight)
         return Check(E_INVALIDARG, "FSR upscaler dimensions");
-    if (!m_ffx->Loaded() && !m_ffx->Load(m_logger, m_profiling)) return Check(E_FAIL, m_ffx->FailureStage());
+    if (!m_ffx->Loaded() && !m_ffx->Load(m_logger, m_profiling, m_allowUnsignedProxies)) return Check(E_FAIL, m_ffx->FailureStage());
     auto create = [&]() -> HRESULT
     {
-        D3D12_COMMAND_QUEUE_DESC queueDesc{};
-        queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-        BRIDGE_CHECK(m_device12->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_upQueue)));
-        m_upQueue->SetName(L"X-Ray AMD FSR upscaling");
-        for (auto& allocator : m_upAllocators)
-            BRIDGE_CHECK(m_device12->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
-        BRIDGE_CHECK(m_device12->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_upAllocators[0].Get(), nullptr, IID_PPV_ARGS(&m_upCommands)));
-        BRIDGE_CHECK(m_upCommands->Close());
-        BRIDGE_CHECK(CreateSharedFence(m_upReady12, m_upReady11));
-        BRIDGE_CHECK(CreateSharedFence(m_upDone12, m_upDone11));
+        BRIDGE_CHECK(EnsureUpscalerResources(renderWidth, renderHeight, displayWidth, displayHeight,
+            L"X-Ray AMD FSR upscaling"));
 
         ffxCreateBackendDX12Desc backend{};
         backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
@@ -1378,12 +1464,6 @@ HRESULT D3D12PresentBridge::CreateUpscaler(UINT renderWidth, UINT renderHeight, 
         m_upVersion = m_ffx->ProviderVersion(&m_upContext);
         // The per-dispatch sRGB hint was added with FSR 4; older providers get none.
         m_upNonLinearDispatch = m_upNonLinear && !m_upVersion.empty() && m_upVersion[0] >= '4' && m_upVersion[0] <= '9';
-
-        BRIDGE_CHECK(CreateSharedTexture(renderWidth, renderHeight, DXGI_FORMAT_R32_FLOAT, true, m_upDepth12, m_upDepth11));
-        BRIDGE_CHECK(CreateSharedTexture(renderWidth, renderHeight, DXGI_FORMAT_R16G16_FLOAT, true, m_upMotion12, m_upMotion11));
-        BRIDGE_CHECK(CreateSharedTexture(displayWidth, displayHeight, DXGI_FORMAT_R16G16B16A16_FLOAT, true, m_upOutput12, m_upOutput11));
-        BRIDGE_CHECK(m_device11->CreateUnorderedAccessView(m_upDepth11.Get(), nullptr, &m_upDepthUAV));
-        BRIDGE_CHECK(m_device11->CreateUnorderedAccessView(m_upMotion11.Get(), nullptr, &m_upMotionUAV));
         return S_OK;
     };
     const HRESULT result = create();
@@ -1392,6 +1472,7 @@ HRESULT D3D12PresentBridge::CreateUpscaler(UINT renderWidth, UINT renderHeight, 
         DestroyUpscaler();
         return result;
     }
+    m_upscalerApi = UpscalerApi::Fsr;
     m_upHdr = hdr;
     m_upRenderWidth = renderWidth;
     m_upRenderHeight = renderHeight;
@@ -1429,7 +1510,7 @@ bool D3D12PresentBridge::FsrRuntimeAvailable()
 {
     if (m_fsrAvailable < 0)
     {
-        m_fsrAvailable = m_device12 && (m_ffx->Loaded() || m_ffx->Load(m_logger, m_profiling)) ? 1 : 0;
+        m_fsrAvailable = m_device12 && (m_ffx->Loaded() || m_ffx->Load(m_logger, m_profiling, m_allowUnsignedProxies)) ? 1 : 0;
         if (m_fsrAvailable)
         {
             m_fsrUpscalerDefault = FsrDefaultVersion(FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE);
@@ -1454,31 +1535,234 @@ const char* D3D12PresentBridge::FsrFrameGenerationVersion() { return FsrRuntimeA
 
 void D3D12PresentBridge::DestroyUpscaler()
 {
+    if (m_upscalerApi == UpscalerApi::Dlss) return;
     // The DX11 queue already waited for every submitted upscale; drain the DX12 side
     // before releasing resources the context or its command lists reference.
-    if (m_upQueue && m_upDone12 && m_fenceEvent)
-    {
-        const UINT64 serial = ++m_upSerial;
-        if (SUCCEEDED(m_upQueue->Signal(m_upDone12.Get(), serial))) WaitFor(m_upDone12.Get(), serial);
-    }
+    WaitUpscalerIdle();
     if (m_upContext)
     {
         m_ffx->DestroyContext(&m_upContext);
         m_upContext = nullptr;
     }
-    m_upDepthUAV.Reset();
-    m_upMotionUAV.Reset();
-    m_upColor11.Reset(); m_upDepth11.Reset(); m_upMotion11.Reset(); m_upOutput11.Reset();
-    m_upColor12.Reset(); m_upDepth12.Reset(); m_upMotion12.Reset(); m_upOutput12.Reset();
-    m_upCommands.Reset();
-    for (auto& allocator : m_upAllocators) allocator.Reset();
-    for (auto& value : m_upAllocatorFence) value = 0;
-    m_upReady11.Reset(); m_upDone11.Reset(); m_upReady12.Reset(); m_upDone12.Reset();
-    m_upQueue.Reset();
-    m_upSerial = 0;
-    m_upColorFormat = DXGI_FORMAT_UNKNOWN;
-    m_upRenderWidth = m_upRenderHeight = m_upDisplayWidth = m_upDisplayHeight = 0;
+    ReleaseUpscalerResources();
     m_upVersion.clear();
+    if (m_upscalerApi == UpscalerApi::Fsr) m_upscalerApi = UpscalerApi::None;
+}
+
+bool D3D12PresentBridge::ProbeDlssUpscaler(const wchar_t* dataPath, std::string* failReason)
+{
+    if (failReason) failReason->clear();
+    if (!m_device12)
+    {
+        if (failReason) *failReason = "DX12 device unavailable";
+        return false;
+    }
+    if (m_dlss.IsInitialized()) return true;
+    if (m_logger) g_dlssBridgeLogger = m_logger;
+    m_dlss.SetLogger(m_logger ? &DlssBridgeLog : nullptr);
+    return m_dlss.Initialize(m_device12.Get(), dataPath, failReason);
+}
+
+bool D3D12PresentBridge::DlssOptimalSize(UINT displayWidth, UINT displayHeight, int quality,
+    UINT& renderWidth, UINT& renderHeight, float& sharpness) const
+{
+    uint32_t outW = 0, outH = 0;
+    if (!m_dlss.QueryOptimalSettings(displayWidth, displayHeight, quality, outW, outH, sharpness))
+    {
+        renderWidth = 0;
+        renderHeight = 0;
+        return false;
+    }
+    renderWidth = outW;
+    renderHeight = outH;
+    return true;
+}
+
+HRESULT D3D12PresentBridge::CreateDlssUpscaler(UINT renderWidth, UINT renderHeight,
+    UINT displayWidth, UINT displayHeight, int quality, int preset, bool hdr)
+{
+    if (m_upscalerApi == UpscalerApi::Fsr || m_upContext)
+        DestroyUpscaler();
+    DestroyDlssUpscaler();
+    if (!m_device12 || !m_device11)
+        return Check(E_UNEXPECTED, "DLSS DX12 upscaler without a DX12 device");
+    if (!m_dlss.IsInitialized())
+        return Check(E_FAIL, "DLSS DX12 upscaler not initialized");
+    if (!renderWidth || !renderHeight || !displayWidth || !displayHeight ||
+        renderWidth > displayWidth || renderHeight > displayHeight)
+        return Check(E_INVALIDARG, "DLSS DX12 upscaler dimensions");
+
+    auto create = [&]() -> HRESULT
+    {
+        BRIDGE_CHECK(EnsureUpscalerResources(renderWidth, renderHeight, displayWidth, displayHeight,
+            L"X-Ray NVIDIA DLSS upscaling"));
+        BRIDGE_CHECK(m_upAllocators[0]->Reset());
+        BRIDGE_CHECK(m_upCommands->Reset(m_upAllocators[0].Get(), nullptr));
+        if (!m_dlss.Create(m_upCommands.Get(), renderWidth, renderHeight, displayWidth, displayHeight,
+            quality, preset, hdr, true))
+        {
+            if (m_logger)
+            {
+                char message[320]{};
+                snprintf(message, sizeof(message), "! [DLSS DX12] Feature creation failed: %s",
+                    m_dlss.LastError());
+                m_logger(message);
+            }
+            m_upCommands->Close();
+            return Check(E_FAIL, "Create DLSS DX12 feature");
+        }
+        BRIDGE_CHECK(m_upCommands->Close());
+        ID3D12CommandList* lists[]{m_upCommands.Get()};
+        m_upQueue->ExecuteCommandLists(1, lists);
+        const UINT64 serial = ++m_upSerial;
+        BRIDGE_CHECK(m_upQueue->Signal(m_upDone12.Get(), serial));
+        m_upAllocatorFence[0] = serial;
+        BRIDGE_CHECK(WaitFor(m_upDone12.Get(), serial));
+        return S_OK;
+    };
+    const HRESULT result = create();
+    if (FAILED(result))
+    {
+        WaitUpscalerIdle();
+        m_dlss.DestroyFeature();
+        ReleaseUpscalerResources();
+        m_upscalerApi = UpscalerApi::None;
+        return result;
+    }
+    m_upscalerApi = UpscalerApi::Dlss;
+    m_upHdr = hdr;
+    m_upRenderWidth = renderWidth;
+    m_upRenderHeight = renderHeight;
+    m_upDisplayWidth = displayWidth;
+    m_upDisplayHeight = displayHeight;
+    m_upVersion = "DLSS (DX12)";
+    if (m_logger)
+    {
+        char message[256]{};
+        snprintf(message, sizeof(message),
+            "[DLSS DX12] Feature created: scene=%ux%u display=%ux%u quality=%d preset=%d hdr=%u",
+            renderWidth, renderHeight, displayWidth, displayHeight, quality, preset, unsigned(hdr));
+        m_logger(message);
+    }
+    return S_OK;
+}
+
+void D3D12PresentBridge::DestroyDlssUpscaler()
+{
+    if (m_upscalerApi == UpscalerApi::Dlss)
+        WaitUpscalerIdle();
+    m_dlss.DestroyFeature();
+    if (m_upscalerApi == UpscalerApi::Dlss)
+    {
+        ReleaseUpscalerResources();
+        m_upVersion.clear();
+        m_upscalerApi = UpscalerApi::None;
+    }
+}
+
+void D3D12PresentBridge::ShutdownDlssUpscaler()
+{
+    DestroyDlssUpscaler();
+    m_dlss.Shutdown();
+}
+
+bool D3D12PresentBridge::DlssUpscalerReady() const
+{
+    return m_upscalerApi == UpscalerApi::Dlss && m_dlss.HasFeature();
+}
+
+HRESULT D3D12PresentBridge::DlssUpscale(ID3D11Texture2D* color, ID3D11Texture2D* depth,
+    ID3D11Texture2D* motion, const UpscaleInputs& inputs, float sharpness)
+{
+    if (m_upscalerApi != UpscalerApi::Dlss || !m_dlss.HasFeature())
+        return Check(E_UNEXPECTED, "DLSS DX12 upscale without a feature");
+    if (!color || !depth || !motion)
+        return Check(E_INVALIDARG, "Null DLSS DX12 upscale input");
+    D3D11_TEXTURE2D_DESC colorDesc{}, depthDesc{}, motionDesc{};
+    color->GetDesc(&colorDesc);
+    depth->GetDesc(&depthDesc);
+    motion->GetDesc(&motionDesc);
+    if (colorDesc.Width != m_upRenderWidth || colorDesc.Height != m_upRenderHeight || colorDesc.SampleDesc.Count != 1 ||
+        depthDesc.Width != m_upRenderWidth || depthDesc.Height != m_upRenderHeight ||
+        motionDesc.Width != m_upRenderWidth || motionDesc.Height != m_upRenderHeight ||
+        motionDesc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT)
+        return Check(E_INVALIDARG, "DLSS DX12 upscale input dimensions/format");
+    if (!m_upColor11 || m_upColorFormat != colorDesc.Format)
+    {
+        // DX11 has finished with the old texture: it waited on every prior upscale.
+        BRIDGE_CHECK(CreateSharedTexture(m_upRenderWidth, m_upRenderHeight, TypedColorFormat(colorDesc.Format), false, m_upColor12, m_upColor11));
+        m_upColorFormat = colorDesc.Format;
+    }
+    BRIDGE_CHECK(ConvertDepthMotion(depth, motion, m_upDepthUAV.Get(), m_upMotionUAV.Get(), m_upRenderWidth, m_upRenderHeight, false,
+        m_upColor11.Get(), color));
+
+    const UINT64 serial = ++m_upSerial;
+    BRIDGE_CHECK(m_context11->Signal(m_upReady11.Get(), serial));
+    m_context11->Flush();
+    BRIDGE_CHECK(m_upQueue->Wait(m_upReady12.Get(), serial));
+    const UINT allocatorIndex = UINT(serial % UpscaleAllocators);
+    BRIDGE_CHECK(WaitFor(m_upDone12.Get(), m_upAllocatorFence[allocatorIndex], true));
+    BRIDGE_CHECK(m_upAllocators[allocatorIndex]->Reset());
+    BRIDGE_CHECK(m_upCommands->Reset(m_upAllocators[allocatorIndex].Get(), nullptr));
+
+    D3D12_RESOURCE_BARRIER beforeBarriers[]{
+        Transition(m_upColor12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        Transition(m_upDepth12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        Transition(m_upMotion12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        Transition(m_upOutput12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)};
+    m_upCommands->ResourceBarrier(4, beforeBarriers);
+
+    dlss::D3D12EvalParams evalParams{};
+    evalParams.color = m_upColor12.Get();
+    evalParams.depth = m_upDepth12.Get();
+    evalParams.motionVectors = m_upMotion12.Get();
+    evalParams.output = m_upOutput12.Get();
+    evalParams.renderW = m_upRenderWidth;
+    evalParams.renderH = m_upRenderHeight;
+    evalParams.jitterX = inputs.jitterX;
+    evalParams.jitterY = inputs.jitterY;
+    evalParams.mvScaleX = inputs.motionScaleX;
+    evalParams.mvScaleY = inputs.motionScaleY;
+    // Deprecated NGX sharpness is kept at 0 because Slop-Ray runs shared CAS (matches DlssD3D11 and FSR enableSharpening=false).
+    (void)sharpness;
+    evalParams.sharpness = 0.0f;
+    evalParams.reset = inputs.reset;
+    evalParams.preExposure = 1.0f;
+    evalParams.frameTimeDeltaMs = (std::max)(inputs.frameTimeDelta, 0.1f);
+
+    const bool evaluated = m_dlss.Evaluate(m_upCommands.Get(), evalParams);
+
+    D3D12_RESOURCE_BARRIER afterBarriers[]{
+        Transition(m_upColor12.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
+        Transition(m_upDepth12.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
+        Transition(m_upMotion12.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
+        Transition(m_upOutput12.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON)};
+    m_upCommands->ResourceBarrier(4, afterBarriers);
+
+    BRIDGE_CHECK(m_upCommands->Close());
+    if (evaluated)
+    {
+        ID3D12CommandList* lists[]{m_upCommands.Get()};
+        m_upQueue->ExecuteCommandLists(1, lists);
+    }
+    // Always complete the serial so neither queue can wait on a value never signalled.
+    BRIDGE_CHECK(m_upQueue->Signal(m_upDone12.Get(), serial));
+    m_upAllocatorFence[allocatorIndex] = serial;
+    if (!evaluated)
+    {
+        if (m_logger)
+        {
+            char message[320]{};
+            snprintf(message, sizeof(message), "! [DLSS DX12] Upscale evaluation failed: %s",
+                m_dlss.LastError());
+            m_logger(message);
+        }
+        return Check(E_FAIL, "DLSS DX12 upscale evaluate");
+    }
+    // GPU-only wait: DX11 post-processing reads the output after this point.
+    BRIDGE_CHECK(m_context11->Wait(m_upDone11.Get(), serial));
+    ++m_statistics.upscales;
+    return S_OK;
 }
 
 HRESULT D3D12PresentBridge::Upscale(ID3D11Texture2D* color, ID3D11Texture2D* depth, ID3D11Texture2D* motion, const UpscaleInputs& inputs)
@@ -1585,6 +1869,7 @@ void D3D12PresentBridge::Shutdown()
     WaitIdle();
     if (m_device12 && m_profiling && m_statistics.frames) ReportStatistics();
     DestroyUpscaler();
+    ShutdownDlssUpscaler();
     // Runtime shutdown must precede destruction of its DXGI/D3D objects.
     m_streamline.Shutdown();
     DestroyFsrFrameGeneration();

@@ -21,8 +21,9 @@ public:
     FfxApi& operator=(const FfxApi&) = delete;
 
     // Loads amd_fidelityfx_loader_dx12.dll from the executable directory after an
-    // Authenticode check. The loader finds its effect DLLs in the same directory.
-    bool Load(Logger logger, bool debugMessages);
+    // Authenticode check (bypassed only when allowUnsigned is explicitly true).
+    // The loader finds its effect DLLs in the same directory.
+    bool Load(Logger logger, bool debugMessages, bool allowUnsigned = false);
     void Unload(); // Only after every FFX context has been destroyed.
     bool Loaded() const { return m_module != nullptr; }
     const char* FailureStage() const { return m_failureStage; }

@@ -116,7 +116,7 @@ bool StreamlineIntegration::Check(sl::Result result, const char* stage)
     return false;
 }
 
-bool StreamlineIntegration::Initialize(const wchar_t* directory, Logger logger)
+bool StreamlineIntegration::Initialize(const wchar_t* directory, Logger logger, bool allowUnsigned)
 {
     if (m_module || !directory) return false;
     m_logger = logger;
@@ -130,14 +130,18 @@ bool StreamlineIntegration::Initialize(const wchar_t* directory, Logger logger)
     const auto interposer = m_directory + L"\\sl.interposer.dll";
     if (!sl::security::verifyEmbeddedSignature(interposer.c_str()))
     {
-        m_failureStage = "NVIDIA interposer signature verification";
-        Log("[DLSS FG] Missing/untrusted sl.interposer.dll; FG disabled.");
-        return false;
+        if (!allowUnsigned)
+        {
+            m_failureStage = "NVIDIA interposer signature verification";
+            Log("[DLSS FG] Missing/untrusted sl.interposer.dll; FG disabled.");
+            return false;
+        }
+        Log("! [Streamline] sl.interposer.dll failed signature verification, proceeding because r_upscaler_allow_unsigned_proxy is enabled.");
     }
     m_module = LoadLibraryExW(interposer.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!m_module)
     {
-        m_failureStage = "Load signed interposer";
+        m_failureStage = allowUnsigned ? "Load interposer" : "Load signed interposer";
         return false;
     }
 #define LOAD_ENTRY(name) m_##name = reinterpret_cast<PFun_##name*>(GetProcAddress(m_module, #name)); \

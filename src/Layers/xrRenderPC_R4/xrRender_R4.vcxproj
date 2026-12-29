@@ -703,6 +703,12 @@
       <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClInclude Include="..\xrRenderDX10\FfxIntegration.h" />
+    <ClCompile Include="..\xrRenderDX10\DlssD3D12.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)'!='Release-DX12'">true</ExcludedFromBuild>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClInclude Include="..\xrRenderDX10\DlssD3D12.h" />
     <ClCompile Include="Dlss\FrameGeneration.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)'!='Release-DX12'">true</ExcludedFromBuild>
     </ClCompile>

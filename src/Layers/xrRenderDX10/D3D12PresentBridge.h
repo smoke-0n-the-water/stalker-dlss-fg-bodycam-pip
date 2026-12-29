@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "DlssD3D12.h"
 #include "StreamlineIntegration.h"
 
 // FSR SDK 2 headers stay out of this header: the DX11 FSR3 path includes the
@@ -53,7 +54,8 @@ public:
 
     HRESULT Initialize(IDXGIFactory2* factory, IDXGIAdapter* adapter, ID3D11Device* device11,
         ID3D11DeviceContext* context11, HWND window, const DXGI_SWAP_CHAIN_DESC1& desc, bool debug,
-        PresentRuntime runtime, Logger logger = nullptr, bool profiling = false);
+        PresentRuntime runtime, Logger logger = nullptr, bool profiling = false,
+        bool allowLocalD3d12 = false, bool allowUnsignedProxies = false);
     HRESULT Resize(UINT width, UINT height, DXGI_FORMAT format, UINT flags);
     HRESULT Present(UINT interval, UINT flags);
     HRESULT GetRenderTargetView(ID3D11RenderTargetView** view) const;
@@ -119,6 +121,17 @@ public:
     bool FsrRuntimeAvailable();
     const char* FsrUpscalerVersion();
     const char* FsrFrameGenerationVersion();
+    // Native DX12 NGX/DLSS Super Resolution upscaling on the same shared queue and textures.
+    bool ProbeDlssUpscaler(const wchar_t* dataPath, std::string* failReason = nullptr);
+    bool DlssOptimalSize(UINT displayWidth, UINT displayHeight, int quality,
+        UINT& renderWidth, UINT& renderHeight, float& sharpness) const;
+    HRESULT CreateDlssUpscaler(UINT renderWidth, UINT renderHeight, UINT displayWidth, UINT displayHeight,
+        int quality, int preset, bool hdr);
+    void DestroyDlssUpscaler();
+    void ShutdownDlssUpscaler();
+    HRESULT DlssUpscale(ID3D11Texture2D* color, ID3D11Texture2D* depth, ID3D11Texture2D* motion,
+        const UpscaleInputs& inputs, float sharpness = 0.0f);
+    bool DlssUpscalerReady() const;
     const char* LastFailure() const { return m_failureStage ? m_failureStage : "none"; }
 
     // Stable per-slot native D3D11 resources; cache views at creation, select at frame start.
@@ -254,7 +267,15 @@ private:
     const char* m_failureStage{"none"};
 
     // DX12 upscaler: own direct queue so it never waits behind frame generation.
+    enum class UpscalerApi { None, Fsr, Dlss };
     static constexpr UINT UpscaleAllocators = 3;
+    HRESULT EnsureUpscalerResources(UINT renderWidth, UINT renderHeight, UINT displayWidth, UINT displayHeight,
+        const wchar_t* queueName);
+    void WaitUpscalerIdle();
+    void ReleaseUpscalerResources();
+    UpscalerApi m_upscalerApi{UpscalerApi::None};
+    bool m_allowUnsignedProxies{};
+    dlss::D3D12Backend m_dlss;
     void* m_upContext{}; // ffxContext
     int m_fsrAvailable{-1};
     std::string m_fsrUpscalerDefault, m_fsrFrameGenerationDefault;

@@ -25,7 +25,7 @@ public:
     // Last DLSSGState::numFramesToGenerateMax (1 = 2x only, 3 = up to 4x); 0 = unknown.
     static UINT MaxFramesToGenerate();
     ~StreamlineIntegration();
-    bool Initialize(const wchar_t* directory, Logger logger);
+    bool Initialize(const wchar_t* directory, Logger logger, bool allowUnsigned = false);
     bool CheckAdapter(const LUID& luid);
     bool SetDevice(ID3D12Device* device);
     bool Upgrade(void** object);

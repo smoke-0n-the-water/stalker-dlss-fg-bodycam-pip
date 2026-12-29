@@ -3,6 +3,11 @@
     <string id="ui_mm_lst_renderer_r4_dx12_bridge"><text>DirectX 12 (Bridge)</text></string>
     <string id="ui_mm_video_basic_upscaler"><text>Temporal upscaler</text></string>
     <string id="ui_mm_video_basic_upscaler_desc"><text>Select NVIDIA DLSS or AMD FSR upscaling. Off retains the native renderer and its existing anti-aliasing settings. All methods require MSAA off and the matching temporal shader override. Only methods supported by this GPU are listed, and only the selected method runs; its quality setting is below. The experimental DX12 executable adds AMD's DX12 runtime: FSR 4 on Radeon RX 7000/9000, listed as FSR 3.1 (DX12) on other GPUs. Apply restarts the renderer.</text></string>
+    <string id="ui_mm_video_basic_amd_dlss5_mode"><text>AMD DLSS 5 / Spoofing Mode</text></string>
+    <string id="ui_mm_video_basic_amd_dlss5_mode_desc"><text>Configures AMD DLSS 5 (DLSS-NR) and DX12 NGX proxy probing in one setting. Off: stock engine behavior. Auto: detects Linux (Wine/Proton) vs Windows at runtime. Linux: Proton path (Overclockers/DLSSNR-AMD + OptiScaler-NR via dxgi.dll); keeps d3d12.dll on vkd3d-proton. Windows: Windows 11 DX12 path (danielblnc/DLSS-NR-on-AMD / NeuralHub + OptiScaler-NR); enables local d3d12.dll proxy loading. Apply restarts the renderer (vid_restart). Enable Sharp scope lens (r__svp_lens_after_upscale 1) for true-PiP scopes.</text></string>
+    <string id="ui_mm_lst_amd_dlss5_auto"><text>Auto (Detect Linux / Windows)</text></string>
+    <string id="ui_mm_lst_amd_dlss5_linux"><text>Linux (Proton / DLSSNR-AMD)</text></string>
+    <string id="ui_mm_lst_amd_dlss5_windows"><text>Windows (NeuralHub / OptiScaler)</text></string>
     <string id="ui_mm_video_basic_fsr3_mode"><text>AMD FSR quality</text></string>
     <string id="ui_mm_video_basic_fsr3_mode_desc"><text>Used when the temporal upscaler is FSR 3 or FSR 4. Native AA uses native resolution; Ultra Quality, Quality, Balanced, Performance and Ultra Performance use 1.3x, 1.5x, 1.7x, 2x and 3x scaling respectively. FSR 3 is native DX11 FSR 3.1.2 on any GPU. FSR 4 runs through the DX12 executable's AMD runtime. No NVIDIA runtime required. Replaces SSS TAA and SMAA while active. Apply restarts the renderer.</text></string>
     <string id="ui_mm_lst_upscaler_fsr4"><text>AMD FSR 4 (DX12)</text></string>

@@ -59,7 +59,7 @@ void FfxApi::Message(uint32_t type, const wchar_t* message)
     logger(text);
 }
 
-bool FfxApi::Load(Logger logger, bool debugMessages)
+bool FfxApi::Load(Logger logger, bool debugMessages, bool allowUnsigned)
 {
     if (m_module) return true;
     s_logger.store(logger);
@@ -76,8 +76,13 @@ bool FfxApi::Load(Logger logger, bool debugMessages)
     }
     if (!VerifySignature(loader.c_str()))
     {
-        m_failureStage = "AMD FSR loader signature verification";
-        return false;
+        if (!allowUnsigned)
+        {
+            m_failureStage = "AMD FSR loader signature verification";
+            return false;
+        }
+        if (logger)
+            logger("! [FSR] Loading unsigned amd_fidelityfx_loader_dx12.dll because r_upscaler_allow_unsigned_proxy is enabled");
     }
     // Default search order: the loader then finds the upscaler/frame-generation
     // DLLs in the application directory.
