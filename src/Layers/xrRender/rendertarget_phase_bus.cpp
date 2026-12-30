@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "../../xrEngine/shader_bus.h"
+#include "RenderDimensions.h"
 
 CRT* bus_target_rt(const shared_str& id, bool prev);
 void bus_alias(LPSTR out, u32 size, LPCSTR id, bool buffer, bool uint_rows);
@@ -638,8 +639,8 @@ void CRenderTarget::phase_bus(u32 stage)
 		}
 #endif
 
-		u32 w = Device.dwWidth;
-		u32 h = Device.dwHeight;
+		u32 w = RenderScreenWidth();
+		u32 h = RenderScreenHeight();
 		CRT* out[4] = {nullptr, nullptr, nullptr, nullptr};
 		if (r.writes_heat)
 			out[0] = &*RImplementation.Target->rt_Heat;
@@ -688,10 +689,10 @@ void CRenderTarget::phase_bus(u32 stage)
 		Fvector4 t;
 		bus_pass_time(r, t);
 
-		// the quad covers the pass's rectangle in screen pixels, the viewport scales it to the target
+		// the quad covers the pass's rectangle in screen_res pixels (render resolution with an upscaler), the viewport scales it to the target
 		u32 offset = 0;
-		const float sw = float(Device.dwWidth);
-		const float sh = float(Device.dwHeight);
+		const float sw = float(RenderScreenWidth());
+		const float sh = float(RenderScreenHeight());
 		const float u0 = r.spec.rect.x;
 		const float v0 = r.spec.rect.y;
 		const float u1 = _min(u0 + r.spec.rect.z, 1.f);
