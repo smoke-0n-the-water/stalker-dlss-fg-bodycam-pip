@@ -662,9 +662,12 @@ void script_attachment::OnUpdateXFORM()
             light_bone = Kinematics()->LL_GetTransform(Kinematics()->LL_GetBoneRoot());
 
         LM.mul(renderable.xform, light_bone);
-        if (InHudFrame())
+        const bool hud = InHudFrame();
+        if (hud)
             LM = Device.hud_frame_to_world(LM); // F8: lights are placed in world space
         m_script_light->SetXFORM(LM);
+        // a light on the weapon or hands must not be shadowed by the player's own body
+        m_script_light->SetIgnoreObject(hud ? g_actor : nullptr);
     }
 
     UpdateInstanceAttachments();
@@ -863,6 +866,7 @@ AttachmentScriptLight* script_attachment::DetachLight()
 {
 	if (!m_script_light) return nullptr;
 	AttachmentScriptLight* ret = m_script_light;
+	ret->SetIgnoreObject(nullptr);
 	m_script_light = nullptr;
 	return ret;
 }
@@ -1723,6 +1727,11 @@ Fmatrix script_attachment::bone_transform(u16 bone_id, bool bPrev)
 	Fmatrix matrix;
 	matrix.mul_43(bPrev ? XFORM_prev() : XFORM(), Kinematics()->LL_GetTransform(bone_id));
 	return InHudFrame() ? Device.hud_frame_to_world(matrix) : matrix;
+}
+
+Fmatrix script_attachment::GetTransformScript() const
+{
+	return InHudFrame() ? Device.hud_frame_to_world(renderable.xform) : renderable.xform;
 }
 
 Fvector script_attachment::bone_position(u16 bone_id)

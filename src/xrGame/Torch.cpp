@@ -214,7 +214,7 @@ void CTorch::LoadLightParams()
 
 	xr_string light_definition = *m_light_section;
 
-	if (parent_id() == g_actor->ID())
+	if (g_actor && parent_id() == g_actor->ID())
 	{
 		light_definition += "_actor";
 
@@ -224,6 +224,8 @@ void CTorch::LoadLightParams()
 		// SSS23: Is a player torch
 		light_render->set_is_playerlight(true); 
 	}
+	else
+		light_render->set_is_playerlight(false); // a torch can change hands
 	
 	IKinematics* K = smart_cast<IKinematics*>(Visual());
 	/*CInifile* pUserData = K->LL_UserData();
@@ -359,6 +361,7 @@ void CTorch::Update()
 			MakeMeCrow();
 
 		CActor* actor = H_Parent()->cast_actor();
+		light_render->set_ignore_object(actor); // the player's own body must not shadow the headlamp, NULL for NPCs
 		//if (actor)		PKinematics(H_Parent()->Visual())->CalculateBones_Invalidate();
 
 		if ((H_Parent()->XFORM().c.distance_to_sqr(Device.vCameraPosition) < _sqr(OPTIMIZATION_DISTANCE) || GameID() != eGameIDSingle))

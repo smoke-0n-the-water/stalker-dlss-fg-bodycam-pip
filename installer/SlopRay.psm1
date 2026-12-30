@@ -389,6 +389,8 @@ function Start-Run ($ctx, [string]$Kind, [string]$Version) {
     [void][IO.Directory]::CreateDirectory($ctx.Dir)
     [void](Resolve-Rel $ctx '.slopray')      # refuses a .slopray that is a junction
     $id = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $Kind
+    # two runs in the same second must not share a folder
+    $n = 2; $base = $id; while (Test-Path -LiteralPath "$($ctx.Dir)\runs\$id") { $id = "$base-$n"; $n++ }
     $dir = "$($ctx.Dir)\runs\$id"
     [void][IO.Directory]::CreateDirectory($dir)
     if (Test-Path -LiteralPath "$($ctx.Dir)\record.json") {
@@ -553,6 +555,45 @@ function Move-StrayArchives ($ctx, $rels) {
     }
 }
 
+# --- OptiScaler leftovers ------------------------------------------------------
+# OptiScaler's own remove script and older setups leave files in Anomaly\bin that break the game later (player
+# report, 2026-12-24). Only what is provably OptiScaler's: a proxy DLL by its version info (G.A.M.M.A.'s ReShade is
+# a dxgi.dll too), its own file names and its own folders. nvapi64.dll only when fakenvapi's files sit beside it.
+function Get-OptiScalerLeftovers ($ctx) {
+    $bin = Resolve-Rel $ctx 'Anomaly\bin'
+    $out = @()
+    if (-not (Test-Path -LiteralPath $bin -PathType Container)) { return , $out }
+    $names = @('OptiScaler.dll', 'OptiScaler.asi', 'OptiScaler.ini', 'OptiScaler.log', 'Remove_OptiScaler.bat',
+               'Remove OptiScaler.bat', 'setup_windows.bat', 'setup_linux.sh', 'nvngx.dll_dlssnr.dll',
+               'dlssg_to_fsr3_amd_is_better.dll', 'fakenvapi.dll', 'fakenvapi.ini', 'fakenvapi.log', 'plugins\OptiPatcher.asi')
+    if ((Test-Path -LiteralPath "$bin\fakenvapi.ini") -or (Test-Path -LiteralPath "$bin\fakenvapi.log")) { $names += 'nvapi64.dll' }
+    foreach ($n in 'dxgi', 'winmm', 'version', 'dbghelp', 'd3d12', 'wininet', 'winhttp', 'nvngx') {
+        $p = "$bin\$n.dll"
+        if ((Test-Path -LiteralPath $p -PathType Leaf) -and (Get-Item -LiteralPath $p -Force).VersionInfo.OriginalFilename -eq 'OptiScaler.dll') { $names += "$n.dll" }
+    }
+    foreach ($n in $names) { if (Test-Path -LiteralPath "$bin\$n" -PathType Leaf) { $out += "Anomaly\bin\$n" } }
+    foreach ($d in 'OptiScaler', 'D3D12_Optiscaler', 'DlssOverrides') {
+        if (-not (Test-Path -LiteralPath "$bin\$d" -PathType Container)) { continue }
+        foreach ($f in Get-ChildItem -LiteralPath "$bin\$d" -Recurse -File -Force) { $out += Get-Rel $ctx $f.FullName }
+    }
+    return , $out
+}
+# Moves them under $To (a recovery folder) and removes the folders that emptied. Returns the ones moved; one that
+# can't be moved is named in $ctx.Notes. No journal: an interrupted uninstall is just run again.
+function Move-OptiScalerLeftovers ($ctx, $rels, [string]$To) {
+    foreach ($rel in $rels) {
+        try {
+            $p = Resolve-Rel $ctx $rel                 # refuses a link or junction
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent "$To\$rel"))
+            [IO.File]::Move($p, "$To\$rel")
+            $rel
+        } catch { $ctx.Notes.Add("could not move the OptiScaler file $rel : $($_.Exception.Message)") }
+    }
+    foreach ($d in 'OptiScaler', 'D3D12_Optiscaler', 'DlssOverrides', 'plugins') {
+        if ($rels -like "Anomaly\bin\$d\*") { Remove-EmptyDirs $null (Resolve-Rel $ctx "Anomaly\bin\$d") -IncludeTop }
+    }
+}
+
 # --- moving a file of yours out of the way ------------------------------------
 # Moves a file that is not ours into the backup and puts nothing in its place
 # (SSS24's loose Streamline DLLs). installedHash 'absent' = we removed it, so the
@@ -575,6 +616,25 @@ function Remove-ForeignFile ($ctx, [string]$Rel) {
     if (-not $e) { $e = @{}; $ctx.Record.files[$Rel] = $e }
     $e.baseline = 'present'; $e.baselineHash = $cur; $e.installedHash = 'absent'
     return 'moved'
+}
+
+# --- a file of ours the new version no longer uses ----------------------------
+# Unchanged: out of the way. Changed since: to the recovery folder. A file of yours it had replaced stays in the
+# backup and comes back with the uninstaller ('absent').
+function Remove-RetiredFile ($ctx, [string]$Rel) {
+    $e = $ctx.Record.files[$Rel]
+    if (-not $e -or -not $e.installedHash -or $e.installedHash -eq 'absent') { return }
+    $p = Resolve-Rel $ctx $Rel
+    if (Test-Path -LiteralPath $p -PathType Leaf) {
+        Test-Hook $ctx
+        $cur = Get-Sha $p
+        if ($cur -eq $e.installedHash) { Move-Logged $ctx $p (Get-DisplacedPath $ctx $Rel) 'displace' $cur }
+        else {
+            Move-Logged $ctx $p (Get-RecoveryPath $ctx $Rel) 'recover' $cur
+            $ctx.Notes.Add("changed by you, moved to the recovery folder: $Rel")
+        }
+    }
+    $e.installedHash = $(if ($e.baseline -eq 'present') { 'absent' } else { $null })
 }
 
 # --- removing our files from a folder ---------------------------------------

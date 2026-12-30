@@ -38,9 +38,17 @@ vision mods other than Beef's / Better Beef's, and loose shader files in
 `453- Items Model Drop` and another mod define the same Model Drop sections
 (the game stops at start), 453 is unticked; the uninstaller ticks it again.
 
+**OptiScaler leftovers:** every run moves OptiScaler files left in
+`Anomaly\bin` by another setup (also one you installed yourself) to
+`.slopray\recovery`, and lists them before it asks. What this run installs or
+an earlier Slop-Ray install put in stays, and so do log files.
+
 **Uninstall:** double-click `UNINSTALL - Slop-Ray Engine.bat`. The installer
 puts a copy in your GAMMA folder, so you don't need the pack any more. It
-shows what it will put back and asks once.
+shows what it will put back and asks once. It also moves OptiScaler files left in
+`Anomaly\bin` (also from an OptiScaler you installed yourself) to
+`.slopray\recovery`, even when Slop-Ray is not installed: OptiScaler's own remove
+script leaves some behind, and they break the game.
 
 **Free the disk space afterwards (optional):** after an uninstall that said
 `UNINSTALLED - your GAMMA install is back as it was`, double-click
@@ -147,7 +155,7 @@ found is then an error), `-GpuName` (testing).
 Copy into `Installer files` in the pack: `install.ps1`, `uninstall.ps1`, `cleanup_backups.ps1`,
 `SlopRay.psm1`, `catalogue.json` and the CLEAN UP `.bat`. In the pack root, next to the `STEP` folders:
 the three INSTALL `.bat` files and UNINSTALL. Last, write the pack check list (run it after the pack folder is final):
-`python -I installer/tools/build_pack_manifest.py "<pack folder>"` makes `pack-manifest.json` in `Installer files`. STEP 6 holds OptiScaler F5 0.1.38, STEP 8 DLSS 5 for AMD. After a release, rebuild the catalogue so the next
+`python -I installer/tools/build_pack_manifest.py "<pack folder>"` makes `pack-manifest.json` in `Installer files`. STEP 6 holds OptiScaler F5 0.1.38, STEP 8 DLSS 5 for AMD (Mochi zip, the official Python embeddable zip and `linux-model-tools`: the installer builds the model with them). After a release, rebuild the catalogue so the next
 version recognises its files:
 
 ```bash
@@ -195,6 +203,9 @@ installer output.
 | S36 | Standard / DLSS 5 / AMD: DLSS 5 without an RTX card stops cleanly, AMD gets FSR and no OptiScaler, uninstall removes OptiScaler |
 | S91 | the pack's real layout (`Installer files`): install, pack check, uninstall |
 | S92 | DLSS 5 for AMD: files placed and model checked; a wrong model falls back to plain FSR; uninstall removes it |
+| S94 | An update takes out v0.8.0's OptiScaler for AMD (a failed update puts it back); an RTX player's OptiScaler stays |
+| S97-S98 | The uninstaller moves leftover OptiScaler files to recovery, with or without an install; ReShade's `dxgi.dll` stays |
+| S99 | The installer moves them too (dry run changes nothing, a failed install puts them back); the pack's own OptiScaler stays |
 | S40-S42 | Atmospherics RC7 only, RC8 only, both ticked (warns, names both): the pack add-on ticked, no Atmospherics mod unticked, uninstall restores |
 | S43 | pack check: a missing file, and a damaged engine file and zip, stop with "re-download the full pack" and change nothing |
 | S44 / S45 | HAGS off or missing: warning with the Windows path (not an error); on: quiet |

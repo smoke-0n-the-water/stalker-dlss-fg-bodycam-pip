@@ -55,7 +55,8 @@ public:
 	float dbg_objective_r = 0.f;
 
 	// pip SVP scene constants refreshed at the svpCamera tail (render thread, written then read same frame)
-	float svp_near = 0.f;
+	float svp_near = 0.f; // of the gun
+	float svp_world_near = 0.f; // of the world, see svp_depth_split.h
 	float svp_far = 0.f;
 	float svp_fov = 0.f;
 	float svp_reticle_scale = 1.f; // authored lens-chart tangent over the capture's: reticles map lens UV through the chart

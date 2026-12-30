@@ -99,6 +99,9 @@ void CBlender_ssfx_ssr::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_motion_vectors", r2_RT_ssfx_motion_vectors);
 		C.r_dx10Texture("s_prev_pos", r2_RT_ssfx_prevPos);
 		C.r_dx10Texture("s_gloss_data", r2_RT_ssfx_temp3);
+		C.r_dx10Texture("s_rt_refl", "$user$rt_refl"); // these three only in the RT Reflections copy
+		C.r_dx10Texture("s_rt_refl_from", "$user$rt_refl_from");
+		C.r_dx10Texture("s_tonemap", r2_RT_luminance_cur);
 
 		C.r_dx10Texture("blue_noise", "fx\\blue_noise");
 

@@ -3572,6 +3572,8 @@ void CCC_RegisterCommands()
 
 	// Draw pickup item names
 	CMD4(CCC_Integer, "g_draw_pickup_item_names", &drawPickupItemNames, 0, 1);
+	extern int g_fast_id_lookup;
+	CMD4(CCC_Integer, "g_fast_id_lookup", &g_fast_id_lookup, 0, 2);
 
 	// Wallmark distances
 	//CMD4(CCC_Float, "g_wallmark_range_static", &wallmark_range_static, 0.f, 1000.f);

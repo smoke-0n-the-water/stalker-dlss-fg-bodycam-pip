@@ -2,10 +2,15 @@
 #include "DlssIntegration.h"
 #include "DlssD3D11.h"
 #include "Fsr3D3D11.h"
+#include "../rt/probe_light.h"
 #include "../../../xrEngine/igame_persistent.h"
 #include "../../../xrEngine/RendererError.h"
 #ifdef XR_DX12_BRIDGE
+#include <imgui.h>
+#include "../../../xrEngine/imgui_base.h"
+#include "../../../xrEngine/XR_IOConsole.h"
 #include "../../xrRenderDX10/D3D12PresentBridge.h"
+#include "../../xrRenderDX10/MochizukiNrBridge.h"
 #endif
 
 namespace
@@ -47,6 +52,7 @@ public:
         inputs.cameraFar = frame.cameraFar;
         inputs.verticalFov = frame.verticalFov;
         inputs.reset = m_history.Begin(frame.frame, frame.cameraCut);
+        HW.PresentationBridge()->HoldNnr(probe_light::Running());
         if (FAILED(HW.PresentationBridge()->Upscale(frame.color, frame.depth, frame.motion, inputs)))
         {
             m_failed = true;
@@ -213,17 +219,235 @@ void ActivationFailed(const char* reason, const char* recovery)
 }
 const char* BackendReason(const char* fallback) { return backendError[0] ? backendError : fallback; }
 int dlssSupport = -1; // Per-device NGX probe: -1 unknown, 0 unavailable, 1 available.
-int dlssSupportAllowNonNvidia = -1;
 int dlssSupportDx12 = -1;
-const char* AmdDlss5OsProfileName()
+#ifdef XR_DX12_BRIDGE
+template <typename T>
+void NnrCheckbox(const char* label, T& cvar)
 {
-    switch (r_amd_dlss5_effective_os())
+    bool v = cvar != 0;
+    if (ImGui::Checkbox(label, &v))
+        cvar = static_cast<T>(v ? 1 : 0);
+}
+
+template <typename T>
+void NnrCombo(const char* label, T& cvar, const char* const* items, int count)
+{
+    int idx = static_cast<int>(cvar);
+    if (idx < 0) idx = 0;
+    if (idx >= count) idx = count - 1;
+    if (ImGui::Combo(label, &idx, items, count))
+        cvar = static_cast<T>(idx);
+}
+
+template <typename T>
+void NnrSliderInt(const char* label, T& cvar, int vMin, int vMax)
+{
+    int v = static_cast<int>(cvar);
+    if (ImGui::SliderInt(label, &v, vMin, vMax))
+        cvar = static_cast<T>(v);
+}
+
+const char* NnrBackendName(uint32_t kind)
+{
+    switch (kind)
     {
-    case 2u: return "Linux/Proton";
-    case 3u: return "Windows";
-    default: return "Off";
+    case 0: return "FP8 RDNA4";
+    case 1: return "RDNA3 FP16";
+    case 2: return "RDNA3 ACO";
+    case 3: return "RDNA2";
+    default: return "Unknown";
     }
 }
+
+void ResetNnrDefaults()
+{
+    ps_r_nnr_enable = 0;
+    ps_r_nnr_model = 0;
+    ps_r_nnr_style = 2;
+    ps_r_nnr_style_grade = 1;
+    ps_r_nnr_intensity = 1.0f;
+    ps_r_nnr_detail_strength = 1.0f;
+    ps_r_nnr_color_strength = 1.0f;
+    ps_r_nnr_local_tone = 1.0f;
+    ps_r_nnr_local_structure = 1.0f;
+    ps_r_nnr_skin_structure = -1.0f;
+    ps_r_nnr_auto_mask = 1;
+    ps_r_nnr_scale = 1.0f;
+    ps_r_nnr_passes = 1;
+    ps_r_nnr_cascade_detail = 0;
+    ps_r_nnr_anti_halo = 0;
+    ps_r_nnr_anti_halo_margin = 0.05f;
+    ps_r_nnr_temporal = 1;
+    ps_r_nnr_history_strength = 1.0f;
+    ps_r_nnr_history_precision = 0;
+    ps_r_nnr_use_depth = 0;
+    ps_r_nnr_smooth_threshold = 0.0f;
+    ps_r_nnr_smooth_strength = 0.0f;
+    ps_r_nnr_smooth_residual = 0;
+    ps_r_nnr_max_ratio = 2.0f;
+    ps_r_nnr_white_point = 1.0f;
+    ps_r_nnr_linear_input = 0;
+    ps_r_nnr_enlarge_mode = 0;
+    ps_r_nnr_classic_scaler = 1;
+    ps_r_nnr_preprocess = 0;
+    ps_r_nnr_preprocess_exposure = 1;
+    ps_r_nnr_preprocess_bias_ev = 0.0f;
+    ps_r_nnr_preprocess_curve = 3;
+    ps_r_nnr_preprocess_contrast = 1.0f;
+    ps_r_nnr_preprocess_saturation = 1.0f;
+    ps_r_nnr_aco = 1;
+}
+
+void DrawNeuralRenderingWindow(bool* open)
+{
+    ImGui::SetNextWindowSize(ImVec2(460, 620), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Neural Rendering (AMD Mochi NNR)", open))
+    {
+        ImGui::End();
+        return;
+    }
+
+    auto* bridge = HW.PresentationBridge();
+    const bool available = bridge && bridge->IsNnrAvailable();
+    NnrTelemetry tel{};
+    if (bridge)
+        bridge->GetNnrTelemetry(tel);
+
+    // Always-visible Live Status Header.
+    NnrCheckbox("Enable Neural Rendering", ps_r_nnr_enable);
+    ImGui::SameLine();
+    if (!available)
+        ImGui::TextColored(ImVec4(0.95f, 0.25f, 0.25f, 1.0f), "[UNAVAILABLE]");
+    else if (tel.building)
+        ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.20f, 1.0f), "[BUILDING]");
+    else if (tel.sessionActive && ps_r_nnr_enable)
+        ImGui::TextColored(ImVec4(0.25f, 0.90f, 0.35f, 1.0f), "[ACTIVE]");
+    else
+        ImGui::TextColored(ImVec4(0.60f, 0.60f, 0.60f, 1.0f), "[OFF]");
+
+    if (tel.building && tel.buildTotal > 0)
+    {
+        const float progress = float(tel.buildDone) / float(tel.buildTotal);
+        char overlay[64];
+        xr_sprintf(overlay, "%u / %u", unsigned(tel.buildDone), unsigned(tel.buildTotal));
+        ImGui::ProgressBar(progress, ImVec2(-FLT_MIN, 0.0f), overlay);
+    }
+
+    ImGui::Text("Model: %ux%u | GPU: %.2f ms (p95 %.2f ms) | History: %u%% | Frames: %llu | Backend: %s",
+        unsigned(tel.modelW), unsigned(tel.modelH),
+        double(tel.gpuMsMedian), double(tel.gpuMsP95),
+        unsigned(tel.historyConsumedPct),
+        static_cast<unsigned long long>(tel.frames),
+        NnrBackendName(tel.networkKind));
+
+    if (tel.status[0] != '\0')
+        ImGui::TextDisabled("%s", tel.status);
+
+    if (tel.lastError[0] != '\0')
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.35f, 0.35f, 1.0f));
+        ImGui::TextWrapped("%s", tel.lastError);
+        ImGui::PopStyleColor();
+    }
+
+    if (ImGui::Button("Save"))
+        Console->Execute("cfg_save");
+    ImGui::SameLine();
+    if (ImGui::Button("Reset History") && bridge)
+        bridge->ResetNnrHistory();
+    ImGui::SameLine();
+    if (ImGui::Button("Release VRAM") && bridge)
+    {
+        ps_r_nnr_enable = 0;
+        bridge->ReleaseNnrSession();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Reset Defaults"))
+        ResetNnrDefaults();
+
+    ImGui::Separator();
+
+    if (ImGui::BeginTabBar("nnr_tabs"))
+    {
+        if (ImGui::BeginTabItem("General & Look"))
+        {
+            static const char* const kModels[] = {
+                "Small FP8 (310.9)", "Original (310.8)", "Small Experimental", "INT4 Mixed"
+            };
+            static const char* const kStyles[] = { "Standard", "Natural", "Cinematic" };
+            static const char* const kEnlargeModes[] = { "Matched Residual", "Edge-Aware", "Classic" };
+            static const char* const kClassicScalers[] = { "Bilinear", "Catmull-Rom", "Lanczos3", "FSR1" };
+
+            NnrCombo("Model", ps_r_nnr_model, kModels, 4);
+            NnrCombo("Style", ps_r_nnr_style, kStyles, 3);
+            NnrCheckbox("Style Grade", ps_r_nnr_style_grade);
+
+            ImGui::Separator();
+            ImGui::SliderFloat("Intensity", &ps_r_nnr_intensity, 0.0f, 2.0f, "%.2f");
+            ImGui::SliderFloat("Detail Strength", &ps_r_nnr_detail_strength, 0.0f, 2.0f, "%.2f");
+            ImGui::SliderFloat("Color Strength", &ps_r_nnr_color_strength, 0.0f, 4.0f, "%.2f");
+            ImGui::SliderFloat("Local Tone", &ps_r_nnr_local_tone, 0.0f, 2.0f, "%.2f");
+            ImGui::SliderFloat("Local Structure", &ps_r_nnr_local_structure, 0.0f, 2.0f, "%.2f");
+            ImGui::SliderFloat("Skin Structure", &ps_r_nnr_skin_structure, -1.0f, 2.0f, "%.2f");
+            ImGui::SetItemTooltip("-1 = follow Local Structure");
+            NnrCheckbox("Auto Mask", ps_r_nnr_auto_mask);
+
+            ImGui::Separator();
+            ImGui::SliderFloat("Resolution Scale", &ps_r_nnr_scale, 0.25f, 1.0f, "%.2f");
+            NnrCombo("Enlarge Mode", ps_r_nnr_enlarge_mode, kEnlargeModes, 3);
+            NnrCombo("Classic Scaler", ps_r_nnr_classic_scaler, kClassicScalers, 4);
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem("Temporal & Passes"))
+        {
+            static const char* const kHistoryPrecision[] = { "RGBA16F", "RGBA32F" };
+
+            NnrSliderInt("Passes", ps_r_nnr_passes, 1, 6);
+            NnrCheckbox("Cascade Detail Only", ps_r_nnr_cascade_detail);
+            NnrCheckbox("Anti-Halo", ps_r_nnr_anti_halo);
+            ImGui::SliderFloat("Anti-Halo Margin", &ps_r_nnr_anti_halo_margin, 0.0f, 0.5f, "%.3f");
+
+            ImGui::Separator();
+            NnrCheckbox("Temporal History", ps_r_nnr_temporal);
+            NnrCheckbox("Use Depth for Motion", ps_r_nnr_use_depth);
+            NnrCheckbox("ACO Machine Code", ps_r_nnr_aco);
+            ImGui::SliderFloat("History Strength", &ps_r_nnr_history_strength, 0.0f, 1.0f, "%.2f");
+            NnrCombo("History Precision", ps_r_nnr_history_precision, kHistoryPrecision, 2);
+
+            ImGui::Separator();
+            ImGui::SliderFloat("Smooth Threshold", &ps_r_nnr_smooth_threshold, 0.0f, 1.0f, "%.3f");
+            ImGui::SliderFloat("Smooth Strength", &ps_r_nnr_smooth_strength, 0.0f, 1.0f, "%.2f");
+            NnrCheckbox("Smooth Residual", ps_r_nnr_smooth_residual);
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem("Tone"))
+        {
+            static const char* const kLinearInput[] = { "Auto", "Force Linear", "Force Perceptual/sRGB" };
+            static const char* const kExposure[] = { "Off", "Auto", "Fixed" };
+            static const char* const kCurves[] = { "None", "Neutral", "Reinhard", "Filmic", "GT", "ACES", "AgX" };
+
+            NnrCombo("Linear Input", ps_r_nnr_linear_input, kLinearInput, 3);
+            ImGui::SliderFloat("White Point", &ps_r_nnr_white_point, 0.01f, 10.0f, "%.2f");
+            ImGui::SliderFloat("Max Highlight Ratio", &ps_r_nnr_max_ratio, 1.0f, 8.0f, "%.2f");
+
+            ImGui::Separator();
+            NnrCheckbox("Preprocess", ps_r_nnr_preprocess);
+            NnrCombo("Preprocess Exposure", ps_r_nnr_preprocess_exposure, kExposure, 3);
+            ImGui::SliderFloat("Exposure Bias EV", &ps_r_nnr_preprocess_bias_ev, -8.0f, 8.0f, "%.2f");
+            NnrCombo("Tone Curve", ps_r_nnr_preprocess_curve, kCurves, 7);
+            ImGui::SliderFloat("Contrast", &ps_r_nnr_preprocess_contrast, 0.5f, 2.0f, "%.2f");
+            ImGui::SliderFloat("Saturation", &ps_r_nnr_preprocess_saturation, 0.05f, 2.0f, "%.2f");
+            ImGui::EndTabItem();
+        }
+
+        ImGui::EndTabBar();
+    }
+
+    ImGui::End();
+}
+#endif
 bool NgxCachePath(wchar_t (&wide)[MAX_PATH])
 {
     string_path cache;
@@ -263,6 +487,7 @@ unsigned RenderScreenHeight() { return inScene && !SvpPassBound() ? dlss::Render
 
 #ifdef XR_DX12_BRIDGE
 extern int ps_r_fg_dlss_frames_max;
+extern int ps_r_fg_fsr_frames_max;
 #endif
 
 namespace dlss
@@ -275,10 +500,18 @@ void InitializeTargets()
     if (inScene)
         Msg("! [Upscaler] reconfiguration requested mid-frame (frame=%u); one frame may fall back to spatial upscale", Device.dwFrame);
     ReleaseTargets();
+#ifdef XR_DX12_BRIDGE
+    if (HW.Caps.id_vendor == 0x1002)
+        xr_imgui::SetNeuralRenderingDrawer(&DrawNeuralRenderingWindow);
+#endif
     renderSize = {Device.dwWidth, Device.dwHeight};
     backendError[0] = 0;
     if (!ps_r_upscaler || (ps_r_upscaler == 1 && !ps_r_dlss_quality))
     {
+#ifdef XR_DX12_BRIDGE
+        if (auto* bridge = HW.PresentationBridge())
+            bridge->ShutdownDlssUpscaler();
+#endif
         SetRendererError(nullptr);
         Msg("[Upscaler] Off: rendering at native resolution.");
         return;
@@ -312,6 +545,10 @@ void InitializeTargets()
     {
         // Release NGX as well when switching methods; FSR does not require NVIDIA.
         backend.Shutdown();
+#ifdef XR_DX12_BRIDGE
+        if (auto* bridge = HW.PresentationBridge())
+            bridge->ShutdownDlssUpscaler();
+#endif
         // FSR 3.1 and FSR 4 share the quality-mode ratios.
         if (!fsr3::D3D11Backend::OptimalSize(ps_r_fsr3_quality, display, size))
         {
@@ -349,10 +586,8 @@ void InitializeTargets()
         }
 #ifdef XR_DX12_BRIDGE
         bool dx12Initialized = false;
-        const bool allowNonNvidia = r_amd_dlss5_allow_non_nvidia();
-        const bool useDx12 = r_amd_dlss5_use_dlss_dx12();
-        if (useDx12 && HW.PresentationBridge() &&
-            (HW.Caps.id_vendor == 0x10DE || allowNonNvidia))
+        const bool useDx12 = ps_r_dlss_dx12 != 0;
+        if (useDx12 && HW.PresentationBridge() && HW.Caps.id_vendor == 0x10DE)
         {
             std::string reason;
             float dx12Sharpness = 0.0f;
@@ -378,36 +613,28 @@ void InitializeTargets()
                 backend.Shutdown();
                 method = Upscaler::DlssDx12;
                 dlssSupport = 1;
-                dlssSupportAllowNonNvidia = allowNonNvidia ? 1 : 0;
                 dlssSupportDx12 = 1;
                 dx12Initialized = true;
-                if (ps_r_amd_dlss5_mode != 0)
-                    Msg("[DLSS] AMD DLSS5 mode active (%s profile) via DX12 NGX.", AmdDlss5OsProfileName());
             }
         }
         if (!dx12Initialized)
 #endif
         {
-            const bool allowNonNvidiaDx11 = r_amd_dlss5_allow_non_nvidia();
 #ifdef XR_DX12_BRIDGE
-            const bool wantDx12 = r_amd_dlss5_use_dlss_dx12();
+            const bool wantDx12 = ps_r_dlss_dx12 != 0;
 #else
             const bool wantDx12 = false;
 #endif
             if (!backend.Initialize(HW.pDevice, wideCache, LogDlss))
             {
                 dlssSupport = 0;
-                dlssSupportAllowNonNvidia = allowNonNvidiaDx11 ? 1 : 0;
                 dlssSupportDx12 = wantDx12 ? 1 : 0;
                 ActivationFailed(BackendReason("NVIDIA NGX initialization failed."),
                     "Check RTX GPU/driver support and nvngx_dlss.dll beside the executable, then restart the game.");
                 return;
             }
             dlssSupport = 1;
-            dlssSupportAllowNonNvidia = allowNonNvidiaDx11 ? 1 : 0;
             dlssSupportDx12 = wantDx12 ? 1 : 0;
-            if (ps_r_amd_dlss5_mode != 0 && HW.Caps.id_vendor != 0x10DE && allowNonNvidiaDx11)
-                Msg("[DLSS] AMD DLSS5 mode active (%s profile) for non-NVIDIA GPU via DX11 NGX.", AmdDlss5OsProfileName());
             const auto quality = static_cast<Quality>(ps_r_dlss_quality);
             if (!backend.OptimalSize(quality, display, size))
             {
@@ -455,6 +682,13 @@ void InitializeTargets()
 
 void ReleaseTargets()
 {
+#ifdef XR_DX12_BRIDGE
+    if (auto* bridge = HW.PresentationBridge())
+    {
+        bridge->WaitIdle();
+        bridge->WaitUpscalerIdle();
+    }
+#endif
     inScene = mainView = configured = hdrInput = false;
     jitterIndex = 0;
     haveCamera = false;
@@ -478,11 +712,11 @@ void ShutdownDevice()
     ReleaseTargets();
     backend.Shutdown();
 #ifdef XR_DX12_BRIDGE
+    xr_imgui::SetNeuralRenderingDrawer(nullptr);
     if (auto* bridge = HW.PresentationBridge())
         bridge->ShutdownDlssUpscaler();
 #endif
     dlssSupport = -1;
-    dlssSupportAllowNonNvidia = -1;
     dlssSupportDx12 = -1;
 }
 
@@ -493,25 +727,22 @@ bool UpscalerSupported(unsigned id)
     case 0: return true;
     case 1:
     {
-        const int allowNonNvidia = r_amd_dlss5_allow_non_nvidia() ? 1 : 0;
 #ifdef XR_DX12_BRIDGE
-        const int wantDx12 = r_amd_dlss5_use_dlss_dx12() ? 1 : 0;
+        const int wantDx12 = ps_r_dlss_dx12 != 0 ? 1 : 0;
 #else
         const int wantDx12 = 0;
 #endif
-        if (dlssSupport >= 0 && dlssSupportAllowNonNvidia == allowNonNvidia && dlssSupportDx12 == wantDx12)
+        if (dlssSupport >= 0 && dlssSupportDx12 == wantDx12)
             return dlssSupport == 1;
         if (backend.Initialized())
         {
-            dlssSupportAllowNonNvidia = allowNonNvidia;
             dlssSupportDx12 = wantDx12;
             return (dlssSupport = 1) == 1;
         }
-        // NGX exists only for NVIDIA GPUs unless non-NVIDIA probing is explicitly allowed; RTX/proxy is decided by NGX itself.
+        // NGX exists only for NVIDIA GPUs; RTX/proxy is decided by NGX itself.
         wchar_t cache[MAX_PATH] = {};
-        if ((HW.Caps.id_vendor != 0x10DE && !allowNonNvidia) || !NgxCachePath(cache))
+        if (HW.Caps.id_vendor != 0x10DE || !NgxCachePath(cache))
         {
-            dlssSupportAllowNonNvidia = allowNonNvidia;
             dlssSupportDx12 = wantDx12;
             return (dlssSupport = 0) == 1;
         }
@@ -523,7 +754,6 @@ bool UpscalerSupported(unsigned id)
             {
                 if (method != Upscaler::DlssDx12 || !configured)
                     HW.PresentationBridge()->ShutdownDlssUpscaler();
-                dlssSupportAllowNonNvidia = allowNonNvidia;
                 dlssSupportDx12 = wantDx12;
                 dlssSupport = 1;
                 Msg("[Upscaler] DLSS support probe (DX12): available");
@@ -533,7 +763,6 @@ bool UpscalerSupported(unsigned id)
                 reason.empty() ? "unknown" : reason.c_str());
         }
 #endif
-        dlssSupportAllowNonNvidia = allowNonNvidia;
         dlssSupportDx12 = wantDx12;
         dlssSupport = backend.Initialize(HW.pDevice, cache, LogProbe) ? 1 : 0;
         // Keep NGX loaded only while DLSS is the selected method.
@@ -562,7 +791,7 @@ bool FrameGenerationSupported(unsigned id)
         case StreamlineIntegration::Support::Supported:
         case StreamlineIntegration::Support::RestartRequired: return true;
         case StreamlineIntegration::Support::Unsupported: return false;
-        default: return HW.Caps.id_vendor == 0x10DE || r_amd_dlss5_allow_non_nvidia(); // Streamline not started yet this session.
+        default: return HW.Caps.id_vendor == 0x10DE; // Streamline not started yet this session.
         }
     case 2: return HW.PresentationBridge() && HW.PresentationBridge()->FsrRuntimeAvailable() &&
         *HW.PresentationBridge()->FsrFrameGenerationVersion();
@@ -576,6 +805,16 @@ bool FrameGenerationSupported(unsigned id)
         if (!max) max = UINT(ps_r_fg_dlss_frames_max);
         return !max || max >= id - 1;
     }
+    case 5: // FSR 3x..6x: NoExcuse-FG runtime allowing 2..5 generated frames.
+    case 6:
+    case 7:
+    case 8:
+    {
+        if (!FrameGenerationSupported(2)) return false;
+        UINT max = HW.PresentationBridge() ? HW.PresentationBridge()->FsrMaxFramesToGenerate() : 0u;
+        if (!max) max = ps_r_fg_fsr_frames_max > 0 ? UINT(ps_r_fg_fsr_frames_max) : 0u;
+        return max >= (id - 3u);
+    }
     default: return false;
     }
 #else
@@ -588,11 +827,18 @@ void SupportSummary(char* text, unsigned size)
     const char* fsrUpscaler = "0";
     const char* fsrGeneration = "0";
     const char* dlssGeneration = "0";
+    unsigned fsrFgMax = 0;
+    unsigned nnrAvailable = 0;
 #ifdef XR_DX12_BRIDGE
-    if (auto* bridge = HW.PresentationBridge(); bridge && bridge->FsrRuntimeAvailable())
+    if (auto* bridge = HW.PresentationBridge())
     {
-        if (*bridge->FsrUpscalerVersion()) fsrUpscaler = bridge->FsrUpscalerVersion();
-        if (*bridge->FsrFrameGenerationVersion()) fsrGeneration = bridge->FsrFrameGenerationVersion();
+        if (bridge->FsrRuntimeAvailable())
+        {
+            if (*bridge->FsrUpscalerVersion()) fsrUpscaler = bridge->FsrUpscalerVersion();
+            if (*bridge->FsrFrameGenerationVersion()) fsrGeneration = bridge->FsrFrameGenerationVersion();
+            fsrFgMax = bridge->FsrMaxFramesToGenerate();
+        }
+        nnrAvailable = bridge->IsNnrAvailable() ? 1u : 0u;
     }
     if (FrameGenerationSupported(1))
     {
@@ -602,8 +848,19 @@ void SupportSummary(char* text, unsigned size)
         dlssGeneration = running || StreamlineIntegration::CanInitialize() ? "1" : "restart";
     }
 #endif
-    xr_sprintf(text, size, "dlss=%u fsr3=%u fsr_dx12=%s fg_dlss=%s fg_fsr=%s",
-        unsigned(UpscalerSupported(1)), unsigned(UpscalerSupported(2)), fsrUpscaler, dlssGeneration, fsrGeneration);
+    xr_sprintf(text, size, "dlss=%u fsr3=%u fsr_dx12=%s fg_dlss=%s fg_fsr=%s fg_fsr_max=%u nnr=%u",
+        unsigned(UpscalerSupported(1)), unsigned(UpscalerSupported(2)), fsrUpscaler, dlssGeneration, fsrGeneration, fsrFgMax, nnrAvailable);
+}
+void NeuralRendering(bool& usable, bool& wanted, bool& alive)
+{
+    usable = wanted = alive = false;
+#ifdef XR_DX12_BRIDGE
+    auto* bridge = HW.PresentationBridge();
+    usable = bridge && bridge->IsNnrAvailable();
+    if (!usable) return;
+    wanted = ps_r_nnr_enable && configured && method == Upscaler::FsrDx12;
+    alive = bridge->NnrAlive();
+#endif
 }
 unsigned RenderWidth() { return renderSize.Valid() ? renderSize.width : Device.dwWidth; }
 unsigned RenderHeight() { return renderSize.Valid() ? renderSize.height : Device.dwHeight; }

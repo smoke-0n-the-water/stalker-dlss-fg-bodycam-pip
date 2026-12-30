@@ -137,6 +137,11 @@ void CHudInitializer::SetSvpHudMode()
 		// F8: without the objective camera the drained HUD items, still in the HUD frame, take the SVP view
 		// moved into that frame; the prev view goes into last frame's frame, where the bones' prev matrices are
 		Device.mView = Device.hud_frame_view(Device.mView, Device.vCameraPosition);
+		if (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
+		{
+			Device.mProject = Device.mProjectHud; // the gun may start nearer than the world
+			Device.mInvProject.invert(Device.mProject);
+		}
 		Device.mFullTransform.mul(Device.mProject, Device.mView);
 		Device.mInvView.invert(Device.mView);
 		Device.vCameraPosition = Device.hud_frame_eye(Device.vCameraPosition);

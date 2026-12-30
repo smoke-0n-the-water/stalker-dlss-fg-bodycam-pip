@@ -7,6 +7,7 @@
 
 #include "FBasicVisual.h"
 #include "CHudInitializer.h"
+#include "svp_depth_split.h"
 
 #include "fhierrarhyvisual.h"
 #include "SkeletonCustom.h"
@@ -578,12 +579,13 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 			PipMsg("[SVP-HUD] tube=%.1fcm items=%u objectiveFilter=%d", tube * 100.f, (u32)graph.size(), objective_filter ? 1 : 0);
 		}
 		extern int ps_r__svp_stats;
+		svp_draw_split([&](bool last) {
 		for (auto& item : graph)
 		{
 			Fmatrix* pose = svp_pose_of(item.pMatrix);
 			if (svp_cull_reject(item.pVisual, pose))
 			{
-				if (ps_r__svp_stats)
+				if (ps_r__svp_stats && last)
 					++svp_counters.hud_cull_reject;
 				continue;
 			}
@@ -593,14 +595,14 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 			if (objective_filter)
 			{
 				svp_classify_objective_hud(V, item.pMatrix, item.hud_role, objective_admission);
-				if (objective_admission.candidate)
+				if (objective_admission.candidate && last)
 					++admit_candidates;
-				if (objective_admission.reject)
+				if (objective_admission.reject && last)
 					++admit_suppressed;
-				if (objective_admission.forward)
+				if (objective_admission.forward && last)
 					++admit_clipon_unresolved;
 			}
-			if (diag)
+			if (diag && last)
 				svp_hud_admit_log(V, item.pMatrix, item.hud_role, objective_filter, objective_admission, tube);
 			if (objective_admission.reject)
 				continue;
@@ -611,9 +613,10 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 			V->Render(svp_drain_lod(item.ssa, V->vis.sphere.R));
 #if RENDER == R_R4
 			extern void svp_objective_hud_note_draw(u8);
-			svp_objective_hud_note_draw(item.hud_role);
+			if (last) svp_objective_hud_note_draw(item.hud_role);
 #endif
 		}
+		});
 		if (diag && objective_filter)
 			PipMsg("[SVP-ADMIT] summary candidates=%u suppressed=%u clipon=%u cliponExtent=%.1fcm front=%.1fcm frame=%u session=%u",
 				admit_candidates, admit_suppressed, admit_clipon_unresolved, vp.svp_clipon_axial * 100.f, vp.svp_front_use_m * 100.f,

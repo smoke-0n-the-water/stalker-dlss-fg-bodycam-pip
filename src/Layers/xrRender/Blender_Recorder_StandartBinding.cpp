@@ -1243,10 +1243,9 @@ static class ssfx_pom : public R_constant_setup
 	}
 }    ssfx_pom;
 
-static class ssfx_jitter : public R_constant_setup
+// how far this frame's picture is shifted, in clip space: x y now, z w the frame before
+Fvector4 ssfx_jitter_now()
 {
-	virtual void setup(R_constant* C)
-	{
 		Fvector2 Jitter = {0, 0}, Jitter_Prev = {0, 0};
 
 #if defined(USE_DX11)
@@ -1272,20 +1271,21 @@ static class ssfx_jitter : public R_constant_setup
 		// while it is bound), so its TAA gets no jitter either.
 		if (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
 		{
-			RCache.set_c(C, 0.0f, 0.0f, 0.0f, 0.0f);
-			return;
+			return {0.0f, 0.0f, 0.0f, 0.0f};
 		}
 		if (dlss::Configured())
 		{
 			const auto jitter = dlss::ClipJitter(dlss::RasterJitter(), {dlss::RenderWidth(), dlss::RenderHeight()});
-			RCache.set_c(C, jitter.x, jitter.y, 0.0f, 0.0f);
-			return;
+			return {jitter.x, jitter.y, 0.0f, 0.0f};
 		}
 #endif
 
-		RCache.set_c(C, Jitter.x, Jitter.y, Jitter_Prev.x, Jitter_Prev.y);
+		return {Jitter.x, Jitter.y, Jitter_Prev.x, Jitter_Prev.y};
+}
 
-	}
+static class ssfx_jitter : public R_constant_setup
+{
+	virtual void setup(R_constant* C) { RCache.set_c(C, ssfx_jitter_now()); }
 }    ssfx_jitter;
 
 #if defined(USE_DX11)

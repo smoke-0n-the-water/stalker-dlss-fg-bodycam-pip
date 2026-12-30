@@ -3,6 +3,7 @@
 #include "../../xrEngine/igame_persistent.h"
 #include "../xrRender/FBasicVisual.h"
 #include "../../xrEngine/customhud.h"
+#include "rt/probe_light.h"
 #include "../../xrEngine/xr_object.h"
 #include "../xrRender/SkeletonCustom.h"
 #include "../../xrParticles/ParticlesAsyncManager.h"
@@ -188,6 +189,7 @@ void CRender::Render()
 	// creation is serialized with rendering (the level loader's thread would race the loading screen)
 	if (scope_svp_enabled && TargetMain)
 		TargetMain->EnsureScopeShaders();
+	probe_light::OnFrame();
 
 	if (m_bFirstFrameAfterReset)
 	{
@@ -426,6 +428,8 @@ void CRender::renderGBuffer(bool clearGraph)
 		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_LODS);
 		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_END);
 		if (!svp_pass) Target->phase_scope_glass_deferred();
+		probe_light::DrawGunMark(Target);
+		if (!svp_pass) probe_light::TraceView(Target);
 		Target->phase_scene_end();
 		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_END);
 		if (GMBase.bus_mask_runs()) GMBase.r_dsgraph_render_bus_mask(); // ours: no stats slot, no per-pass clear flag

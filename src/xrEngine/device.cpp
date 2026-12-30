@@ -630,12 +630,20 @@ void CRenderDevice::on_idle()
 	if (record)
 		frame_record.cap[0] = CPU::QPC();
 #ifdef ECO_RENDER // ECO_RENDER START
+	float capFps = 0.f;
 #ifdef XR_DX12_BRIDGE
-	// Reflex applies r__framelimit itself; never wait twice.
-	const bool engineLimiter = ps_framelimiter && !fg::ReflexLimitsFrames();
+	// Reflex applies r__framelimit and Smart Frame Cap itself; never wait twice.
+	if (!fg::ReflexLimitsFrames())
+	{
+		capFps = fg::SmartFrameCapFps();
+		if (ps_framelimiter > 0 && (capFps <= 0.f || float(ps_framelimiter) < capFps))
+			capFps = float(ps_framelimiter);
+	}
 #else
-	const bool engineLimiter = ps_framelimiter != 0;
+	if (ps_framelimiter > 0)
+		capFps = float(ps_framelimiter);
 #endif
+	const bool engineLimiter = capFps > 0.f;
 	if (Device.Paused() || IsMainMenuActive() || engineLimiter)
 	{
 		PROF_EVENT("Eco Render", PROF_CAT(Wait));
@@ -647,7 +655,7 @@ void CRenderDevice::on_idle()
 
 		if (engineLimiter)
 		{
-			rr = 1.f / ps_framelimiter;
+			rr = 1.f / capFps;
 #ifdef XR_DX12_BRIDGE
 			// With frame generation the cap applies to displayed frames.
 			rr *= fg::FrameLimitScale();
@@ -839,6 +847,13 @@ void CRenderDevice::Run()
 
 	secondary_tasks.wait();
 	ParticleWorkerCallback.clear();
+
+	// the precache light must go before the spatial light database is deleted
+	if (precache_light)
+	{
+		precache_light->set_active(false);
+		precache_light.destroy();
+	}
 }
 
 u32 app_inactive_time = 0;

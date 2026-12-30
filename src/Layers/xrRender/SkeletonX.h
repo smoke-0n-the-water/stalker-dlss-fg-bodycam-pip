@@ -145,6 +145,24 @@ public:
 	const void* SVP_SkeletonOwner() const { return Parent; }
 	// pip append each dedup bind-pose vertex, model space, with its global dominant bone id
 	void SVP_GatherVerts(xr_vector<Fvector>& positions, xr_vector<u16>& bones);
+#ifdef USE_DX11
+	// For ray tracing: the bind-pose mesh in main memory, shared by all copies of the model.
+	struct BindMesh
+	{
+		ref_smem<vertBoned1W> v1;
+		ref_smem<vertBoned2W> v2;
+		ref_smem<vertBoned3W> v3;
+		ref_smem<vertBoned4W> v4;
+		ref_smem<u16> indices;
+	};
+	void GetBindMesh(BindMesh& out) const { out = {Vertices1W, Vertices2W, Vertices3W, Vertices4W, m_Indices}; }
+	// the same for copies that share both
+	std::pair<const void*, const void*> BindMeshKey() const
+	{
+		const void* v = *Vertices1W ? (const void*)*Vertices1W : *Vertices2W ? (const void*)*Vertices2W : *Vertices3W ? (const void*)*Vertices3W : (const void*)*Vertices4W;
+		return {v, *m_Indices};
+	}
+#endif
 
 	//--DSR-- SilencerOverheat_start
 	BOOL has_bone_id(u16 bone_id)

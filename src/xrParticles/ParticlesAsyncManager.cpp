@@ -3,6 +3,7 @@
 
 #include "../Include/xrRender/ParticleCustom.h"
 #include "../Include/xrRender/RenderVisual.h"
+#include "../xrEngine/IGame_Level.h"
 #include "../xrEngine/IGame_Persistent.h"
 
 static CParticlesAsync Instance;
@@ -20,6 +21,10 @@ void CParticlesAsync::Play()
 
 void CParticlesAsync::Start()
 {
+	// The frame that starts a load still gets here. The new level has no collision tree yet, and particles raycast it.
+	if (g_pGameLevel && !g_pGameLevel->bReady)
+		return;
+
 	Instance.IsStarted = true;
 
 	{

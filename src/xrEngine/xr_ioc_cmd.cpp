@@ -5,6 +5,7 @@
 #include "x_ray.h"
 #include "xr_ioconsole.h"
 #include "xr_ioc_cmd.h"
+#include "keep_settings.h"
 #include "svp_gameplay_cvars.h"
 #include "../xrCore/cpu_placement.h"
 //#include "fbasicvisual.h"
@@ -602,10 +603,18 @@ public:
 
 		if (b_allow)
 		{
+			std::string kept; // settings of the other exe
+			if (IReader* old = FS.r_open(cfg_full_name))
+			{
+				kept = KeepUnknownSettings({static_cast<const char*>(old->pointer()), size_t(old->length())},
+				                           [](LPCSTR name) { return Console->Commands.find(name) != Console->Commands.end(); });
+				FS.r_close(old);
+			}
 			IWriter* F = FS.w_open(cfg_full_name);
 			CConsole::vecCMD_IT it;
 			for (it = Console->Commands.begin(); it != Console->Commands.end(); it++)
 				it->second->Save(F);
+			F->w(kept.data(), u32(kept.size()));
 			FS.w_close(F);
 			Msg("Config-file [%s] saved successfully", cfg_full_name);
 		}

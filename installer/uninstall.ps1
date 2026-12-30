@@ -88,8 +88,19 @@ if ($sr.WasNew -or $sr.Record.state -eq 'new') {
     }
     $strays = Get-StrayArchives $sr
     foreach ($d in $strays) { Warn "the game still loads this old copy of an engine archive. Move it out of the db folder (renaming is not enough while it ends in .db0): $d" }
-    Good "Slop-Ray is not installed here - nothing to do"
-    Pause-End 0
+    $opti = Get-OptiScalerLeftovers $sr
+    if (-not $opti.Count) { Good "Slop-Ray is not installed here - nothing to do"; Pause-End 0 }
+    Good "Slop-Ray is not installed here"
+    Head "Leftover OptiScaler files"
+    foreach ($o in $opti) { Say "  $o" }
+    if ($DryRun) { Say ""; Say "  DRY RUN COMPLETE - nothing was changed"; Pause-End 0 }
+    if (-not (Confirm-Go "Move these out of the game folder? (kept in $($sr.Dir)\recovery)")) { Say "  Cancelled - nothing was changed."; Pause-End 1 }
+    [void](Resolve-Rel $sr '.slopray')      # refuses a .slopray that is a junction
+    $to = "$($sr.Dir)\recovery\$(Get-Date -Format 'yyyyMMdd-HHmmss')-optiscaler"
+    $moved = @(Move-OptiScalerLeftovers $sr $opti $to)
+    Good "moved $($moved.Count) OptiScaler file(s) to $to"
+    foreach ($n in $sr.Notes) { Warn $n }
+    Pause-End $(if ($sr.Notes.Count) { 2 } else { 0 })
 }
 if ($sr.Record.state -eq 'installing') {
     Head "An install did not finish"
@@ -116,6 +127,10 @@ function N ($c) { if ($plan[$c]) { $plan[$c].Count } else { 0 } }
 
 # renamed copies of the engine archive: the game would load them over your own one
 $strays = Get-StrayArchives $sr
+
+# OptiScaler files the restore below would leave behind (unchanged files of ours go with it anyway)
+$opti = @(Get-OptiScalerLeftovers $sr | ForEach-Object { $_ } | Where-Object { $plan['C removed'] -notcontains $_ -and $plan['D recovered'] -notcontains $_ })
+foreach ($c in 'B kept', 'E kept', 'U kept') { if ($plan[$c]) { $plan[$c] = @($plan[$c] | Where-Object { $opti -notcontains $_ }) } }
 
 # settings the installer set that are still as it set them
 $exe = $sr.Record.exe
@@ -144,7 +159,7 @@ if ($legacy -and -not $legacy.swapped) {
 }
 
 if ($sr.Record.state -eq 'uninstalled' -and (N 'A restored') + (N 'C removed') + (N 'D recovered') -eq 0 -and
-    $keysToRevert.Count -eq 0 -and $mlToRevert -eq 0 -and -not ($exe -and $exe.written) -and -not $swap -and -not $strays.Count) {
+    $keysToRevert.Count -eq 0 -and $mlToRevert -eq 0 -and -not ($exe -and $exe.written) -and -not $swap -and -not $strays.Count -and -not $opti.Count) {
     Good "already uninstalled - nothing left to do"
     $kept = (N 'B kept') + (N 'E kept') + (N 'U kept')
     if ($kept) { Warn "$kept file(s) still need you - see the last report in $($sr.Dir)\logs" }
@@ -161,6 +176,10 @@ Say "  MO2 mod list lines      : $mlToRevert to put back (only ones you haven't 
 Say "  user.ltx settings       : $($keysToRevert.Count) to put back (only ones you haven't changed)"
 if ($exe -and $exe.written) { Say "  MO2 launch entry        : remove '$($exe.title)'" }
 if ($strays.Count) { Say "  old engine archives     : $($strays.Count) to move to the recovery folder (the game would still load them)" }
+if ($opti.Count) {
+    Say "  OptiScaler files        : $($opti.Count) to move to the recovery folder, also an OptiScaler you installed yourself:"
+    foreach ($o in $opti) { Say "      $o" }
+}
 if ($swap) { Say "  3DSS                    : put GAMMA's own 410 folder back from GAMMA\3DSS_backup" }
 elseif ($legacy -and -not $legacy.swapped) { Say "  3DSS                    : GAMMA\3DSS_backup left alone (current 410 is not the v0.5.0-dev merge)" }
 Say "  your backups            : kept in $($sr.Dir)\backup"
@@ -179,7 +198,20 @@ try {
         if (-not $result[$c]) { $result[$c] = New-Object System.Collections.Generic.List[string] }
         $result[$c].Add($rel)
     }
-    foreach ($c in 'A restored', 'C removed', 'D recovered', 'B kept', 'E kept', 'U kept', 'done') {
+    # after the restore, so an OptiScaler of your own that it just put back goes too
+    $swept = @(Move-OptiScalerLeftovers $sr (Get-OptiScalerLeftovers $sr) (Get-RecoveryPath $sr '').TrimEnd('\'))
+    if ($swept.Count) {
+        foreach ($rel in $swept) { if ($sr.Record.files[$rel]) { $sr.Record.files[$rel].installedHash = $null } }
+        foreach ($c in 'B kept', 'E kept', 'U kept') {
+            if (-not $result[$c]) { continue }
+            $still = @($result[$c] | Where-Object { $swept -notcontains $_ })
+            if ($still.Count) { $result[$c] = $still } else { $result.Remove($c) }
+        }
+        $result['OptiScaler moved'] = $swept
+        $attention.Add("MOVED $($swept.Count) OptiScaler file(s) to .slopray\recovery\$($sr.Run.Id) (listed in the report)")
+    }
+    foreach ($n in $sr.Notes) { $attention.Add($n) }
+    foreach ($c in 'OptiScaler moved', 'A restored', 'C removed', 'D recovered', 'B kept', 'E kept', 'U kept', 'done') {
         if ($result[$c]) { Good "$c : $($result[$c].Count)" }
     }
     foreach ($rel in $result['B kept'])  { $attention.Add("KEPT (you changed it after install; original is in .slopray\backup\$rel): $rel") }
@@ -297,7 +329,7 @@ try {
         $attention.Add("3DSS: the v0.5.0-dev 5.02 merge was moved to $parked")
     }
 
-    $complete = -not ($result['B kept'] -or $result['E kept'] -or $result['U kept'])
+    $complete = -not ($result['B kept'] -or $result['E kept'] -or $result['U kept'] -or $sr.Notes.Count)
     $report = "$($sr.Dir)\logs\uninstall_report_$($sr.Run.Id).txt"
     [void][IO.Directory]::CreateDirectory("$($sr.Dir)\logs")
     $txt = @("Slop-Ray uninstall $(Get-Date -Format s)", "GAMMA folder: $root",

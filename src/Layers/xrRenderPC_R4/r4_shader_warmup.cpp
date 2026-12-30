@@ -12,6 +12,8 @@
 #include "../../xrEngine/x_ray.h"
 #include "r4_shader_compile_screen.h"
 #include "r4_shader_warmup.h"
+#include "rt/probe_light.h"
+#include "rt/probe_shaders.h"
 
 // The loader snapshots shader sources, includes, defines and cache paths before starting
 // workers. Workers compile only that snapshot; the render thread consumes their bytecode
@@ -45,6 +47,13 @@ const LPCSTR glass_pixel_shaders[] = { "models_scope_glass_shade", "models_scope
 const LPCSTR pip_pixel_shaders[] = { "scope_reference_capture", "scope_glass_compose", "scope_glass_compose_nvg",
 	"scope_vslr_resolve", "scope_vslr_sphere", "scope_vslr_mirror", "scope_vslr_light", "scope_vslr_sky2",
 	"scope_reference_sky2" };
+// The ray tracing copies probe_shaders::Rename and BuiltIn make, the slowest first. The Reference capture only with PiP.
+const LPCSTR ray_tracing_pixel_shaders[] = { "combine_1_nomsaa@probe", "accum_sun_near_nomsaa_nominmax@probe",
+	"accum_sun_near_nomsaa_minmax@probe", "accum_sun_far_nomsaa@probe", "accum_spot_normal_nomsaa@probe",
+	"accum_spot_fullsize_nomsaa@probe", "accum_spot_unshadowed_nomsaa@probe", "accum_omni_normal_nomsaa@probe",
+	"accum_omni_transluent_nomsaa@probe", "accum_omni_unshadowed_nomsaa@probe", "ssfx_water_ssr@probe", "ssfx_ssr@probe",
+	"reflect_input@probe", "ssfx_ssr_gloss@probe", "fog_combine@probe", "probe_resolve@probe", "probe_sky@probe",
+	"probe_cookie@probe", "gun_mark@probe", "held_mark@probe", "reflect_water@probe" };
 
 // what _CreatePS and _CreateVS pass to shader_compile
 constexpr DWORD warmup_flags = D3D10_SHADER_PACK_MATRIX_ROW_MAJOR;
@@ -66,6 +75,7 @@ struct WarmupJob
 	CRender::ShaderCompileOptions options; // the defines point into it, so a job never moves
 	xr_vector<xr_string> cache_files; // the source ignores the skinning mode: one name for each
 	ID3DBlob* blob = nullptr;
+	bool ray_tracing = false; // its includes are the edited ones, where there are any
 	bool compile = true; // false: the bytecode came from the cache under another name
 	bool reported = false;
 	HANDLE done = nullptr;
@@ -81,6 +91,7 @@ struct ShaderWarmup
 {
 	std::vector<std::unique_ptr<WarmupJob>> jobs; // fixed while the workers run
 	xr_map<xr_string, xr_vector<char>> includes; // by the lower-case name a source includes it with
+	xr_map<xr_string, xr_string> edited_includes; // the ones the ray tracing copies see instead
 	std::atomic<u32> next{ 0 };
 	xr_vector<HANDLE> workers;
 	// start, stop and every take hold it whole, so a take never sees jobs being built or deleted; the workers
@@ -88,6 +99,7 @@ struct ShaderWarmup
 	std::mutex lock;
 	// the jobs were chosen for svp and options; finish frees them, and the cache files then hold their bytecode
 	bool running = false;
+	bool background = false; // ray tracing was turned on in play: the workers run beside the game, nothing waits for them
 	std::atomic<u32> finished{ 0 }; // jobs done, for the compile screen
 	struct BootShader
 	{
@@ -100,6 +112,20 @@ struct ShaderWarmup
 	int svp = 0; // scope_svp_enabled the jobs were chosen for
 	xr_string options; // the compile options' cache name the jobs were named with
 } warmup;
+
+// whether a text names a skinning define of shader_compile_options: SKIN_NONE, SKIN_0 to SKIN_4. Others are not about
+// the skinning mode: SKIN_COLOR, or the SKIN_TINT_G of a header about human skin (pbr_skin.h)
+bool names_skinning(const xr_vector<char>& text)
+{
+	static const char define[] = "SKIN_";
+	for (auto at = text.begin(); (at = std::search(at, text.end(), define, define + 5)) != text.end();)
+	{
+		at += 5;
+		if (at != text.end() && ((*at >= '0' && *at <= '4') || (text.end() - at >= 4 && !strncmp(&*at, "NONE", 4))))
+			return true;
+	}
+	return false;
+}
 
 // The files a source may include, as the engine's includer finds them; conditional includes too, so the set covers
 // every branch. skinned: some file of the closure mentions the skinning defines.
@@ -143,7 +169,7 @@ void gather_includes(const char* data, size_t size, xr_set<xr_string>& closure, 
 			FS.r_close(file);
 		}
 		const xr_vector<char>& include = known->second;
-		skinned = skinned || std::search(include.begin(), include.end(), "SKIN_", "SKIN_" + 5) != include.end();
+		skinned = skinned || names_skinning(include);
 		gather_includes(include.data(), include.size(), closure, skinned);
 	}
 }
@@ -193,23 +219,46 @@ void add_shader(LPCSTR name, LPCSTR type = "ps", int source_skinning = -1)
 	for (const auto& job : warmup.jobs)
 		if (job->name == name && job->type == type)
 			return;
-	string_path path;
-	strconcat(sizeof(path), path, RImplementation.getShaderPath(), name, ".", type);
-	IReader* file = FS.r_open("$game_shaders$", path);
-	if (!file)
-		return;
 	auto job = std::make_unique<WarmupJob>();
 	job->name = name;
 	job->type = type;
-	const char* bytes = static_cast<const char*>(file->pointer());
-	job->source.assign(bytes, bytes + file->length());
-	FS.r_close(file);
+	job->ray_tracing = probe_shaders::IsVariant(name);
+	if (LPCSTR text = job->ray_tracing ? probe_shaders::BuiltIn(name) : nullptr)
+		job->source.assign(text, text + xr_strlen(text));
+	else
+	{
+		// a ray tracing copy is the installed "<name>" of "<name>@probe" with our edits, as compile_ps reads it
+		const xr_string installed = job->name.substr(0, job->name.find('@')) + "." + type;
+		string_path path;
+		strconcat(sizeof(path), path, RImplementation.getShaderPath(), installed.c_str());
+		IReader* file = FS.r_open("$game_shaders$", path);
+		if (!file)
+			return;
+		const char* bytes = static_cast<const char*>(file->pointer());
+		xr_string edited;
+		if (job->ray_tracing && probe_shaders::PatchFile(installed.c_str(), bytes, file->length(), edited))
+			job->source.assign(edited.begin(), edited.end());
+		else
+			job->source.assign(bytes, bytes + file->length());
+		FS.r_close(file);
+	}
 	job->source_crc = getShaderSourceCrc32(job->source.data(), u32(job->source.size()), RImplementation.getShaderPath());
+	if (job->ray_tracing)
+		job->source_crc ^= probe_shaders::Version();
 
 	xr_set<xr_string> closure;
 	bool skinned = false;
 	gather_includes(job->source.data(), job->source.size(), closure, skinned);
-	skinned = skinned || std::search(job->source.begin(), job->source.end(), "SKIN_", "SKIN_" + 5) != job->source.end();
+	if (job->ray_tracing)
+		for (const xr_string& include : closure)
+		{
+			const auto stock = warmup.includes.find(include);
+			xr_string edited;
+			if (stock != warmup.includes.end() && !warmup.edited_includes.count(include) &&
+				probe_shaders::PatchFile(include.c_str(), stock->second.data(), u32(stock->second.size()), edited))
+				warmup.edited_includes.emplace(include, edited);
+		}
+	skinned = skinned || names_skinning(job->source);
 	const bool vertex = !xr_strcmp(type, "vs");
 	// a skinned vertex shader from a blender list is made under the skinning mode of the model that draws it, unknown here
 	if (vertex && skinned && source_skinning < 0)
@@ -295,11 +344,22 @@ void add_blender(LPCSTR blender)
 class WarmupIncluder : public ID3DInclude
 {
 public:
+	bool ray_tracing = false;
 	HRESULT __stdcall Open(D3D_INCLUDE_TYPE, LPCSTR file, LPCVOID, LPCVOID* data, UINT* bytes) override
 	{
 		string_path name;
 		xr_strcpy(name, file);
 		xr_strlwr(name);
+		if (ray_tracing)
+		{
+			const auto edited = warmup.edited_includes.find(name);
+			if (edited != warmup.edited_includes.end())
+			{
+				*data = edited->second.data();
+				*bytes = UINT(edited->second.size());
+				return S_OK;
+			}
+		}
 		const auto include = warmup.includes.find(name);
 		if (include == warmup.includes.end())
 			return E_FAIL;
@@ -319,6 +379,7 @@ unsigned __stdcall warmup_worker(void*)
 		if (!job.compile)
 			continue;
 		PERF_SCOPE("shader_warmup_compile", job.name.c_str()); // per worker compile, with -perf_trace
+		includer.ray_tracing = job.ray_tracing;
 		ID3DBlob* errors = nullptr;
 		if (FAILED(D3DCompile(job.source.data(), job.source.size(), "", job.options.defines, &includer, job.entry.c_str(), job.target,
 				warmup_flags, 0, &job.blob, &errors)))
@@ -330,8 +391,7 @@ unsigned __stdcall warmup_worker(void*)
 	return 0;
 }
 
-// joins the workers and frees the jobs
-void release_jobs()
+void join_workers()
 {
 	if (!warmup.workers.empty())
 	{
@@ -341,17 +401,60 @@ void release_jobs()
 			CloseHandle(thread);
 		warmup.workers.clear();
 	}
+}
+
+// joins the workers and frees the jobs
+void release_jobs()
+{
+	join_workers();
 	warmup.jobs.clear();
 	warmup.includes.clear();
+	warmup.edited_includes.clear();
 	warmup.next = 0;
 	warmup.finished = 0;
 }
 
+void write_cache_files();
+
 void stop_workers()
 {
-	warmup.running = false;
+	if (warmup.background)
+	{
+		join_workers();
+		write_cache_files(); // what is ready is not compiled again
+	}
+	warmup.running = warmup.background = false;
 	release_jobs();
 }
+
+void add_ray_tracing()
+{
+	if (scope_svp_enabled)
+		add_shader("scope_reference_capture@probe");
+	for (LPCSTR shader : ray_tracing_pixel_shaders)
+		add_shader(shader);
+}
+
+void start_workers(u32 count, int priority = THREAD_PRIORITY_NORMAL)
+{
+	for (u32 i = 0; i < count; ++i)
+	{
+		// a deep stack for the compiler's recursion on the large lens shaders
+		const uintptr_t thread = _beginthreadex(nullptr, 16 << 20, warmup_worker, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+		if (!thread)
+			continue;
+		SetThreadPriority(reinterpret_cast<HANDLE>(thread), priority);
+		warmup.workers.push_back(reinterpret_cast<HANDLE>(thread));
+	}
+}
+
+u32 compile_count()
+{
+	return u32(std::count_if(warmup.jobs.begin(), warmup.jobs.end(), [](const auto& job) { return job->compile; }));
+}
+
+// at a level load and in play half the cores are left to the game
+u32 shared_worker_count(u32 compiles) { return _min(_max(std::thread::hardware_concurrency() / 2, 1u), _min(4u, compiles)); }
 
 // the last boot's shaders (appdata), else the list shipped with the shaders
 void add_boot_list()
@@ -414,46 +517,50 @@ void shader_warmup_start()
 	RImplementation.shader_compile_options(current, -1);
 	// started at device creation and still running at the first level load: its bytecode serves the level too, unless
 	// the compile options changed since, which renames every cache file
-	if (warmup.running && warmup.svp == scope_svp_enabled && warmup.options == current.sh_name)
+	const bool same = warmup.running && !warmup.background && warmup.svp == scope_svp_enabled && warmup.options == current.sh_name;
+	// A level loads with ray tracing on: its shaders too, behind the loading screen. Turned on later, or when the
+	// renderer restarts in a level, shader_warmup_ray_tracing makes them.
+	const bool ray_tracing = ps_r_rt && g_pGameLevel && !RImplementation.b_loaded && !RImplementation.o.dx10_msaa && probe_light::Supported() && !probe_light::NeuralBlocks();
+	// finish leaves running set with no jobs: then only the ray tracing shaders are missing
+	if (same && (!ray_tracing || !warmup.jobs.empty()))
 		return;
-	if (warmup.running)
+	if (warmup.running && !warmup.background && !same)
 		Msg("* [SHADER-WARMUP] restarting: PiP %d -> %d, options %s -> %s", warmup.svp, scope_svp_enabled, warmup.options.c_str(),
 			current.sh_name);
-	stop_workers();
+	if (!same)
+		stop_workers();
 	if (r__shader_debug)
 		return;
 	warmup.svp = scope_svp_enabled;
 	warmup.options = current.sh_name;
-	for (LPCSTR shader : glass_pixel_shaders)
-		add_shader(shader);
-	// the lens glue next: the level's first frame needs it
-	if (scope_svp_enabled)
+	if (!same)
 	{
-		for (LPCSTR blender : pip_blenders)
-			add_blender(blender);
-		for (LPCSTR shader : pip_pixel_shaders)
+		for (LPCSTR shader : glass_pixel_shaders)
 			add_shader(shader);
+		// the lens glue next: the level's first frame needs it
+		if (scope_svp_enabled)
+		{
+			for (LPCSTR blender : pip_blenders)
+				add_blender(blender);
+			for (LPCSTR shader : pip_pixel_shaders)
+				add_shader(shader);
+		}
+		for (LPCSTR blender : sight_blenders)
+			add_blender(blender);
 	}
-	for (LPCSTR blender : sight_blenders)
-		add_blender(blender);
+	if (ray_tracing)
+		add_ray_tracing();
 	// At device creation (before the application exists), last, the shaders the boot asks for, in its order: the
 	// scope shaders above hold the longest compiles (scope_vslr_light alone takes half a minute), so they start first
 	// and the many short boot shaders fill the other workers around them.
 	const bool boot = !pApp;
 	if (boot)
 		add_boot_list();
-	const u32 compiles = u32(std::count_if(warmup.jobs.begin(), warmup.jobs.end(), [](const auto& job) { return job->compile; }));
+	const u32 compiles = compile_count();
 	// D3DCompile runs single-threaded per call. At boot the main thread mostly waits for the workers, so all but two
 	// cores compile (at most 8, each compile holding its own memory); at a level load half leave the loader its share.
 	const u32 cores = std::thread::hardware_concurrency();
-	const u32 count = boot ? _min(_max(cores, 3u) - 2, _min(8u, compiles)) : _min(_max(cores / 2, 1u), _min(4u, compiles));
-	for (u32 i = 0; i < count; ++i)
-	{
-		// a deep stack for the compiler's recursion on the large lens shaders
-		const uintptr_t thread = _beginthreadex(nullptr, 16 << 20, warmup_worker, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
-		if (thread)
-			warmup.workers.push_back(reinterpret_cast<HANDLE>(thread));
-	}
+	start_workers(boot ? _min(_max(cores, 3u) - 2, _min(8u, compiles)) : shared_worker_count(compiles));
 	if (warmup.jobs.empty())
 		return;
 	Msg("* [SHADER-WARMUP] %u shaders, %u to compile on %u threads", u32(warmup.jobs.size()), compiles, u32(warmup.workers.size()));
@@ -497,16 +604,56 @@ ID3DBlob* shader_warmup_take(LPCSTR cache_file, u32 source_crc, LPCSTR entry, DW
 		}
 	}
 	// the hand-kept blender lists missed a pixel shader that first compiles once the level plays: a hitch
-	if (flags == warmup_flags && !xr_strcmp(entry, warmup_entry) && strstr(cache_file, ".ps\\") && g_pGameLevel && !load_screen_renderer.IsActive() && !Device.dwPrecacheFrame)
+	if (!warmup.background && flags == warmup_flags && !xr_strcmp(entry, warmup_entry) && strstr(cache_file, ".ps\\") && g_pGameLevel && !load_screen_renderer.IsActive() && !Device.dwPrecacheFrame)
 		Msg("~ [SHADER-WARMUP] %s compiled on the render thread while the level plays; add its blender to the warm-up lists",
 			cache_file);
 	return nullptr;
 }
 
-void shader_warmup_stop()
+void shader_warmup_stop(bool level_unload)
 {
 	std::lock_guard<std::mutex> guard(warmup.lock);
+	if (level_unload && warmup.background)
+		return; // it needs nothing of the level, and waiting for its workers would hold up the unload
 	stop_workers();
+}
+
+bool shader_warmup_ray_tracing(u32& percent)
+{
+	std::lock_guard<std::mutex> guard(warmup.lock);
+	CRender::ShaderCompileOptions current;
+	RImplementation.shader_compile_options(current, -1);
+	if (warmup.running && !warmup.background && !warmup.jobs.empty())
+		return true; // a level load has them
+	if (warmup.background)
+	{
+		const u32 done = warmup.finished, total = u32(warmup.jobs.size());
+		percent = done * 100 / total;
+		if (done < total)
+			return false;
+		const bool same = warmup.svp == scope_svp_enabled && warmup.options == current.sh_name;
+		stop_workers();
+		Msg("* [SHADER-WARMUP] %u ray tracing shaders ready", total);
+		if (same)
+			return true; // one that failed is tried once more by shader_compile, which logs why
+	}
+	if (r__shader_debug)
+		return true;
+	warmup.svp = scope_svp_enabled;
+	warmup.options = current.sh_name;
+	add_ray_tracing();
+	const u32 compiles = compile_count();
+	start_workers(shared_worker_count(compiles), THREAD_PRIORITY_BELOW_NORMAL);
+	if (warmup.workers.empty())
+	{
+		write_cache_files(); // cached under the name of another skinning mode
+		stop_workers();
+		return true;
+	}
+	warmup.running = warmup.background = true;
+	percent = 0;
+	Msg("* [SHADER-WARMUP] ray tracing: %u shaders to compile on %u threads while the game runs", compiles, u32(warmup.workers.size()));
+	return false;
 }
 
 void shader_warmup_record(LPCSTR name, LPCSTR type, int skinning, LPCSTR entry, DWORD flags)

@@ -31,9 +31,50 @@ int CRender::translateSector(IRender_Sector* pSector)
 #endif // #ifdef DEBUG
 }
 
+thread_local xrXRC sectors_detect_xrc;
+
+// A point on the floor, or a hair under it, misses that floor on the way down and
+// finds whatever lies below (terrain under a tunnel). Returns the sector of an
+// upward-facing static triangle within 2 cm above P, unless a surface below P is closer.
+static IRender_Sector* detect_floor_sector(const Fvector& P)
+{
+	if (!g_pGameLevel || RImplementation.SectorsCount() <= 1)
+		return nullptr;
+
+	CDB::MODEL* model = g_pGameLevel->ObjectSpace.GetStaticModel();
+	if (!model)
+		return nullptr;
+
+	sectors_detect_xrc.ray_options(CDB::OPT_ONLYNEAREST);
+	sectors_detect_xrc.ray_query(model, P, Fvector().set(0.f, 1.f, 0.f), 0.02f);
+	if (!sectors_detect_xrc.r_count())
+		return nullptr;
+
+	// Copied: the downward query below reuses the same result buffer.
+	const CDB::RESULT* hit = sectors_detect_xrc.r_begin();
+	const float up_range = hit->range;
+	const auto up_sector = hit->sector;
+
+	Fvector nrm;
+	nrm.mknormal_non_normalized(hit->verts[0], hit->verts[1], hit->verts[2]);
+	if (nrm.y <= 0.f || nrm.y * nrm.y <= 0.25f * nrm.square_magnitude())
+		return nullptr;
+
+	if (up_range > EPS_S)
+	{
+		sectors_detect_xrc.ray_query(model, P, Fvector().set(0.f, -1.f, 0.f), up_range);
+		if (sectors_detect_xrc.r_count())
+			return nullptr;
+	}
+	return RImplementation.getSector(up_sector);
+}
+
 IRender_Sector* CRender::detectSector(const Fvector& P)
 {
-	IRender_Sector* S = NULL;
+	IRender_Sector* S = detect_floor_sector(P);
+	if (S)
+		return S;
+
 	Fvector dir;
 
 	dir.set(0, -1, 0);
@@ -46,7 +87,6 @@ IRender_Sector* CRender::detectSector(const Fvector& P)
 	return S;
 }
 
-thread_local xrXRC sectors_detect_xrc;
 IRender_Sector* CRender::detectLastSector(const Fvector& P)
 {
 	if (SectorsCount() == 1)

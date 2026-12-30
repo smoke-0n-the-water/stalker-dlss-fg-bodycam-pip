@@ -65,27 +65,47 @@ local function generation_choices()
     local caps = support()
     local restart = caps.fg_dlss == "restart"
     -- dlss3x / dlss4x: RTX 50 natively; RTX 20/30/40 through the bundled OptiScaler
-    -- MFG unlock. The engine lists them only when the runtime allows that many frames.
+    -- MFG unlock. fsr3x to fsr6x need the modified AMD frame generation DLL.
+    -- The engine lists them only when the runtime allows that many frames.
     return content_for("r_frame_generation", {
         {"off", "dlss_off"},
         {"dlss", restart and "fg_dlss_2x_restart" or "fg_dlss_2x"},
         {"dlss3x", restart and "fg_dlss_3x_restart" or "fg_dlss_3x"},
         {"dlss4x", restart and "fg_dlss_4x_restart" or "fg_dlss_4x"},
         {"fsr", major(caps.fg_fsr) >= 4 and "fg_fsr4_2x" or "fg_fsr_2x"},
+        {"fsr3x", major(caps.fg_fsr) >= 4 and "fg_fsr4_3x" or "fg_fsr_3x"},
+        {"fsr4x", major(caps.fg_fsr) >= 4 and "fg_fsr4_4x" or "fg_fsr_4x"},
+        {"fsr5x", major(caps.fg_fsr) >= 4 and "fg_fsr4_5x" or "fg_fsr_5x"},
+        {"fsr6x", major(caps.fg_fsr) >= 4 and "fg_fsr4_6x" or "fg_fsr_6x"},
     })
 end
 
 -- Frame generation while a true-PiP scope is up (r_frame_generation_pip). Same list shape
--- as above, but a live setting: no renderer restart, and FSR frame generation (a fixed
--- 2x) can only be paused while scoped. Empty with engines that lack the command.
-local function pip_generation_choices()
-    return content_for("r_frame_generation_pip", {
+-- as above, but a live setting: no renderer restart. Filters out incompatible runtime
+-- entries when fg_method is specified. Empty with engines that lack the command.
+local function pip_generation_choices(fg_method)
+    local is_fsr = type(fg_method) == "string" and string.sub(fg_method, 1, 3) == "fsr"
+    local is_dlss = type(fg_method) == "string" and string.sub(fg_method, 1, 4) == "dlss"
+    local all = {
         {"same", "fg_pip_same"},
         {"off", "fg_pip_off"},
         {"dlss", "fg_pip_2x"},
         {"dlss3x", "fg_pip_3x"},
         {"dlss4x", "fg_pip_4x"},
-    })
+        {"fsr", "fg_pip_fsr_2x"},
+        {"fsr3x", "fg_pip_fsr_3x"},
+        {"fsr4x", "fg_pip_fsr_4x"},
+        {"fsr5x", "fg_pip_fsr_5x"},
+        {"fsr6x", "fg_pip_fsr_6x"},
+    }
+    local filtered = {}
+    for _, choice in ipairs(all) do
+        local token = choice[1]
+        local drop = (is_fsr and string.sub(token, 1, 4) == "dlss")
+            or (is_dlss and string.sub(token, 1, 3) == "fsr")
+        if not drop then filtered[#filtered + 1] = choice end
+    end
+    return content_for("r_frame_generation_pip", filtered)
 end
 
 -- Texture streaming (r__tex_stream 1/0). The budget has no row: it stays Auto (from the
@@ -107,42 +127,141 @@ local function scope_resolution_choices()
     })
 end
 
--- AMD DLSS 5 / Spoofing Mode (r_amd_dlss5_mode). Safe on older exes that lack the cvar.
-local function amd_dlss5_mode_choices()
-    local tokens = get_console():get_token_list("r_amd_dlss5_mode")
-    if not tokens or #tokens == 0 then return {} end
-    return content_for("r_amd_dlss5_mode", {
-        {"off", "dlss_off"},
-        {"auto", "amd_dlss5_auto"},
-        {"linux", "amd_dlss5_linux"},
-        {"windows", "amd_dlss5_windows"},
+-- The engine's own defaults (xrRender_console.cpp), for the button under the ray tracing rows.
+local ray_tracing_defaults = {
+    {"probe_light", "0"}, {"probe_light_strength", 1}, {"rt_bounce", 1}, {"rt_flashlight", 1}, {"rt_reflections", "0"},
+    {"rt_puddle_ripples", 0.1}, {"rt_tree_leaves", "1"}, {"rt_wet", 2}, {"rt_gun", "2"}, {"rt_gun_shine", 0.1},
+    {"rt_fog", "0"}, {"rt_fog_density", 0.07}, {"rt_fog_lamps", 0.35}, {"rt_fog_flashlight", 1}, {"rt_fog_weather", "1"},
+    {"rt_sun", "0"}, {"rt_sun_soft", 0.3}, {"rt_detail", "0"}, {"rt_lamps", "0"}, {"rt_lamp_shadows", "0"}, {"rt_tree_sway", "1"}, {"rt_particles", "0"},
+    {"rt_tracers", "0"}, {"rt_tracers_light", 0.1}, {"rt_tracers_haze", 0.5},
+}
+
+-- Ray tracing presets switch effects on and off; the sliders (strength, haze, wet ground, gun shine) keep
+-- what the player picked. Sun shadows are most of the step from Performance to Balanced.
+local ray_tracing_presets = {
+    {"off", {
+        probe_light = "0", rt_reflections = "0", rt_fog = "0",
+        rt_sun = "0", rt_detail = "0", rt_lamps = "0", rt_lamp_shadows = "0", rt_particles = "0", rt_tracers = "0",
+    }},
+    {"performance", {
+        probe_light = "1", rt_reflections = "1", rt_fog = "1", rt_fog_weather = "1", rt_gun = "1",
+        rt_tree_leaves = "0", rt_sun = "0", rt_detail = "0", rt_lamps = "0", rt_lamp_shadows = "0", rt_tree_sway = "0", rt_particles = "0", rt_tracers = "0",
+    }},
+    {"balanced", {
+        probe_light = "1", rt_reflections = "1", rt_fog = "1", rt_fog_weather = "1", rt_gun = "2",
+        rt_tree_leaves = "1", rt_sun = "1", rt_detail = "0", rt_lamps = "1", rt_lamp_shadows = "0", rt_tree_sway = "0", rt_particles = "0", rt_tracers = "0",
+    }},
+    {"maximum", {
+        probe_light = "1", rt_reflections = "1", rt_fog = "1", rt_fog_weather = "1", rt_gun = "2",
+        rt_tree_leaves = "1", rt_sun = "1", rt_detail = "1", rt_lamps = "1", rt_lamp_shadows = "1", rt_tree_sway = "1", rt_particles = "1", rt_tracers = "1",
+    }},
+}
+
+-- The preset that the values are, or "custom". value_of(row) reads one: live, or as staged in the menu.
+local function ray_tracing_preset(value_of)
+    local page
+    for _, top in ipairs(ui_options.options) do
+        if top.id == "video" then page = find_row(top, "basic") end
+    end
+    -- Probe Light off switches every other effect off too.
+    if value_of(find_row(page, "probe_light")) == "0" then return "off" end
+    for _, preset in ipairs(ray_tracing_presets) do
+        local same = true
+        for id, value in pairs(preset[2]) do
+            local row = find_row(page, id) -- none if the engine does not have it yet
+            if row and value_of(row) ~= value then same = false break end
+        end
+        if same then return preset[1] end
+    end
+    return "custom"
+end
+
+local function live_preset()
+    return ray_tracing_preset(function(row) return get_console_cmd(0, row.cmd) end)
+end
+
+-- The options page remembers the values it saw when a row was first touched, until Apply, and takes picking
+-- one of those for no change. The live window changes them behind its back, so rows with nothing staged are
+-- forgotten when it opens.
+local options_cache_value
+local function forget_untouched_rows()
+    local backup, staged
+    for i = 1, 60 do
+        local name, value = debug.getupvalue(options_cache_value, i)
+        if not name then break end
+        if name == "opt_backup" then backup = value elseif name == "opt_temp" then staged = value end
+    end
+    if type(backup) ~= "table" or type(staged) ~= "table" then return end
+    for id in pairs(backup) do
+        if staged[id] == nil then backup[id] = nil end
+    end
+end
+
+-- The ray tracing window over the running game (ui_rt_live.script).
+local function start_live_window(self)
+    forget_untouched_rows()
+    local page = self:GetOption("video/basic")
+    self:On_Cancel()
+    ui_rt_live.start({
+        row = function(id) return find_row(page, id) end,
+        presets = ray_tracing_presets, defaults = ray_tracing_defaults, preset = live_preset,
     })
+end
+
+local function preset_choices(current)
+    local choices = {}
+    for _, preset in ipairs(ray_tracing_presets) do
+        choices[#choices + 1] = {preset[1], "rt_preset_" .. preset[1]}
+    end
+    -- Only shown while it is true: there is nothing to pick behind it.
+    if current == "custom" then choices[#choices + 1] = {"custom", "rt_preset_custom"} end
+    return choices
+end
+
+-- Only stages the values, like moving every slider by hand: Apply or Cancel decides.
+local function reset_ray_tracing(self)
+    local page = self:GetOption("video/basic")
+    for _, default in ipairs(ray_tracing_defaults) do
+        local row = find_row(page, default[1])
+        if row then self:CacheValue("video/basic", row.id, default[2], row) end
+    end
+    -- Redrawn by the next Update: this button must not be destroyed inside its own callback.
+    self._upscaler_refresh = true
+    self._keep_scroll = self.scroll_opt:GetCurrentScrollPos()
 end
 
 local function install_dynamic_options()
     local class = ui_options.UIOptions
     local reset, cache, update = class.Reset_opt, class.CacheValue, class.Update
     local accept = class.On_Accept
+    options_cache_value = cache
     class.Reset_opt = function(self, tree, path, flags)
         self._upscaler_refresh = nil
-        local selector = path == "video/basic" and find_row(tree, "upscaler")
-        if not selector then return reset(self, tree, path, flags) end
+        if path ~= "video/basic" then return reset(self, tree, path, flags) end
         -- Support can change in a session (e.g. Streamline needs a restart after
         -- FSR frame generation was used): rebuild these choices on every show.
-        selector.content = upscaler_choices()
-        local amd_dlss5 = find_row(tree, "amd_dlss5_mode")
-        if amd_dlss5 then amd_dlss5.content = amd_dlss5_mode_choices() end
         local generation = find_row(tree, "frame_generation")
-        if generation then generation.content = generation_choices() end
+        local fg_method
+        if generation then
+            generation.content = generation_choices()
+            fg_method = self:GetCurrentValue(path, generation.id, generation)
+        end
         local pip = find_row(tree, "frame_generation_pip")
-        if pip then pip.content = pip_generation_choices() end
-        -- Ask the options framework for its PENDING value, not the live console.
-        local method = self:GetCurrentValue(path, selector.id, selector)
+        if pip then pip.content = pip_generation_choices(fg_method) end
+        local preset = find_row(tree, "rt_preset")
+        if preset then preset.content = preset_choices(self:GetCurrentValue(path, preset.id, preset)) end
+        local selector = find_row(tree, "upscaler")
+        local method
+        if selector then
+            selector.content = upscaler_choices()
+            -- Ask the options framework for its PENDING value, not the live console.
+            method = self:GetCurrentValue(path, selector.id, selector)
+        end
         local visible = {}
         for key, value in pairs(tree) do visible[key] = value end
         visible.gr = {}
         for _, row in ipairs(tree.gr) do
-            if method_matches(row.upscaler_method, method) then
+            if not row.hidden and (not selector or method_matches(row.upscaler_method, method)) then
                 visible.gr[#visible.gr + 1] = row
             end
         end
@@ -163,6 +282,33 @@ local function install_dynamic_options()
             end
             -- Never destroy a combo box while its selection callback is running.
             self._upscaler_refresh = true
+        elseif path == "video/basic" and opt == "frame_generation" then
+            -- Refresh frame_generation_pip choices to match the selected FG runtime.
+            self._upscaler_refresh = true
+        elseif path == "video/basic" and value ~= nil then
+            local page = self:GetOption("video/basic")
+            local preset = find_row(page, "rt_preset")
+            local is_part = preset and (opt == preset.id or ray_tracing_presets[4][2][opt])
+            if not is_part then return end
+            local function pending(r) return self:GetCurrentValue(path, r.id, r) end
+            local shown = pending(preset)
+            if opt == preset.id then
+                for _, choice in ipairs(ray_tracing_presets) do
+                    if choice[1] == value then
+                        for id, part in pairs(choice[2]) do
+                            local row = find_row(page, id)
+                            if row then cache(self, path, id, part, row) end
+                        end
+                    end
+                end
+            end
+            -- The row always names what the values are, however they were changed.
+            local now = ray_tracing_preset(pending)
+            cache(self, path, preset.id, now, preset)
+            if opt == preset.id or now ~= shown then
+                self._upscaler_refresh = true
+                self._keep_scroll = self.scroll_opt:GetCurrentScrollPos()
+            end
         end
     end
     class.Update = function(self, ...)
@@ -171,7 +317,9 @@ local function install_dynamic_options()
             self._upscaler_refresh = nil
             if self.last_path == "video/basic" and self.last_curr_tree then
                 self:Reset_opt(self.last_curr_tree, self.last_path)
+                if self._keep_scroll then self.scroll_opt:SetScrollPos(self._keep_scroll) end
             end
+            self._keep_scroll = nil
         end
     end
     class.On_Accept = function(self, ...)
@@ -194,6 +342,7 @@ local function install_dynamic_options()
 end
 
 local function add_options()
+    local caps = support()
     local generation = generation_choices()
     local pip_generation = pip_generation_choices()
     local scope_resolution = scope_resolution_choices()
@@ -233,14 +382,19 @@ local function add_options()
                         if row.id == "dlss_mode" then return end
                     end
                     local function add(row) group.gr[#group.gr + 1] = row end
-                    -- A section at the end of the page, like those on the Advanced page,
-                    -- so that it does not take in the rows after it.
-                    add({id = "line", type = "line"})
-                    add({
-                        id = "title", type = "title", text = "ui_mm_header_upscaling",
-                        align = "l", clr = {255, 200, 200, 200},
-                    })
-                    -- Texture streaming On/Off first, shown whatever the upscaler.
+                    -- Sections at the end of the page, like those on the Advanced page, so that they do
+                    -- not take in the rows after them. A section shows only with the upscaler it is for.
+                    local function section(text, method)
+                        add({id = "line", type = "line", upscaler_method = method})
+                        add({
+                            id = "title", type = "title", text = text,
+                            align = "l", clr = {255, 200, 200, 200}, upscaler_method = method,
+                        })
+                    end
+                    if has_texture_streaming() or #content_for("r_smart_frame_cap", {{"on"}}) > 0 then
+                        section("ui_mm_header_slopray_performance")
+                    end
+                    -- Shown whatever the upscaler.
                     if has_texture_streaming() then
                         add({
                             id = "tex_stream", type = "list", val = 0, cmd = "r__tex_stream",
@@ -258,6 +412,158 @@ local function add_options()
                             content = smart_cap,
                         })
                     end
+                    -- Probe Light (r_rt): the engine reports rt=1 only when the card, the driver and the
+                    -- installed shaders can run it, rt_flashlight=1 when it can bounce the player's flashlight and
+                    -- rt_reflections=1 for RT Reflections, rt_wet=1 and rt_gun=1 for those on wet ground and on
+                    -- the held gun, rt_reflection_detail=1 for puddle ripples and leaves, rt_fog=1 for light beams and
+                    -- fog, rt_presets=1 for sun shadows, room light, flashlight shadows, trees that sway and lit smoke:
+                    -- the presets and the live window (ui_rt_live.script) set those and all the others, whose rows are then hidden. All live, no restart.
+                    if caps.rt == "1" then
+                        section("ui_mm_header_ray_tracing")
+                        -- Also without reflections (other shaders installed): then only what works is in the window.
+                        local live = caps.rt_presets == "1" or caps.rt_tracers == "1"
+                        if live then
+                            -- Only while a level is loaded, like the button for gamma and contrast.
+                            add({
+                                id = "rt_live", type = "button", functor_ui = {start_live_window},
+                                precondition = {ui_options.level_present},
+                            })
+                            add({
+                                id = "rt_preset", type = "list", val = 0, curr = {live_preset},
+                                content = preset_choices(),
+                            })
+                        end
+                        if caps.rt_presets == "1" then
+                            add({
+                                id = "rt_sun", type = "list", val = 0, cmd = "r_rt_sun", hidden = true,
+                                content = {{"0", "rt_reflections_off"}, {"1", "rt_reflections_on"}},
+                            })
+                            add({
+                                id = "rt_sun_soft", type = "track", val = 2, cmd = "r_rt_sun_soft", hidden = true,
+                                min = 0, max = 1, step = 0.05,
+                            })
+                            add({
+                                id = "rt_detail", type = "list", val = 0, cmd = "r_rt_detail", hidden = true,
+                                content = {{"0", "rt_reflections_off"}, {"1", "rt_reflections_on"}},
+                            })
+                            add({
+                                id = "rt_lamps", type = "list", val = 0, cmd = "r_rt_lamps", hidden = true,
+                                content = {{"0", "rt_reflections_off"}, {"1", "rt_reflections_on"}},
+                            })
+                            if caps.rt_lamp_shadows == "1" then -- of the lamps and fires near the player
+                                add({
+                                    id = "rt_lamp_shadows", type = "list", val = 0, cmd = "r_rt_lamp_shadows", hidden = true,
+                                    content = {{"0", "rt_reflections_off"}, {"1", "rt_reflections_on"}},
+                                })
+                            end
+                            add({
+                                id = "rt_tree_sway", type = "list", val = 0, cmd = "r_rt_tree_sway", hidden = true,
+                                content = {{"0", "rt_reflections_off"}, {"1", "rt_reflections_on"}},
+                            })
+                        end
+                        if live then
+                            add({
+                                id = "rt_particles", type = "list", val = 0, cmd = "r_rt_particles", hidden = true,
+                                content = {{"0", "rt_reflections_off"}, {"1", "rt_reflections_on"}},
+                            })
+                            if caps.rt_tracers == "1" then -- every fifth round glows and gives light
+                                add({
+                                    id = "rt_tracers", type = "list", val = 0, cmd = "r_rt_tracers", hidden = true,
+                                    content = {{"0", "rt_reflections_off"}, {"1", "rt_reflections_on"}},
+                                })
+                                add({
+                                    id = "rt_tracers_light", type = "track", val = 2, hidden = true,
+                                    cmd = "r_rt_tracers_light", min = 0, max = 3, step = 0.05,
+                                })
+                                add({
+                                    id = "rt_tracers_haze", type = "track", val = 2, hidden = true,
+                                    cmd = "r_rt_tracers_haze", min = 0, max = 2, step = 0.05,
+                                })
+                            end
+                        end
+                        add({
+                            id = "probe_light", type = "list", val = 0, cmd = "r_rt",
+                            content = {{"0", "probe_light_off"}, {"1", "probe_light_on"}},
+                        })
+                        add({
+                            id = "probe_light_strength", type = "track", val = 2,
+                            cmd = "r_rt_gi_strength", min = 0, max = 1, step = 0.05,
+                        })
+                        if caps.rt_bounce == "1" then
+                            add({
+                                id = "rt_bounce", type = "track", val = 2,
+                                cmd = "r_rt_bounce", min = 0, max = 2, step = 0.1,
+                            })
+                        end
+                        if caps.rt_flashlight == "1" then
+                            add({
+                                id = "rt_flashlight", type = "track", val = 2,
+                                cmd = "r_rt_flashlight", min = 0, max = 10, step = 0.5,
+                            })
+                        end
+                        if caps.rt_reflections == "1" then
+                            add({
+                                id = "rt_reflections", type = "list", val = 0, cmd = "r_rt_reflections",
+                                content = {{"0", "rt_reflections_off"}, {"1", "rt_reflections_on"}},
+                            })
+                        end
+                        if caps.rt_reflection_detail == "1" then
+                            add({
+                                id = "rt_puddle_ripples", type = "track", val = 2,
+                                cmd = "r_rt_puddle_ripples", min = 0, max = 1, step = 0.05,
+                            })
+                            add({
+                                id = "rt_tree_leaves", type = "list", val = 0, cmd = "r_rt_tree_leaves",
+                                content = {{"0", "rt_reflections_off"}, {"1", "rt_reflections_on"}},
+                            })
+                        end
+                        if caps.rt_wet == "1" then
+                            add({
+                                id = "rt_wet", type = "track", val = 2,
+                                cmd = "r_rt_wet", min = 0, max = 5, step = 0.5,
+                            })
+                        end
+                        if caps.rt_gun == "1" then
+                            add({
+                                id = "rt_gun", type = "list", val = 0, cmd = "r_rt_gun",
+                                content = {{"0", "rt_gun_off"}, {"1", "rt_gun_light"}, {"2", "rt_gun_full"}},
+                            })
+                            add({
+                                id = "rt_gun_shine", type = "track", val = 2,
+                                cmd = "r_rt_gun_shine", min = 0, max = 0.3, step = 0.01,
+                            })
+                        end
+                        if caps.rt_fog == "1" then
+                            add({
+                                id = "rt_fog", type = "list", val = 0, cmd = "r_rt_fog",
+                                content = {{"0", "rt_reflections_off"}, {"1", "rt_reflections_on"}},
+                            })
+                            add({
+                                id = "rt_fog_density", type = "track", val = 2,
+                                cmd = "r_rt_fog_density", min = 0, max = 1, step = 0.01,
+                            })
+                            add({
+                                id = "rt_fog_lamps", type = "track", val = 2,
+                                cmd = "r_rt_fog_lamps", min = 0, max = 2, step = 0.05,
+                            })
+                            add({
+                                id = "rt_fog_flashlight", type = "track", val = 2,
+                                cmd = "r_rt_fog_flashlight", min = 0, max = 2, step = 0.1,
+                            })
+                            add({
+                                id = "rt_fog_weather", type = "list", val = 0, cmd = "r_rt_fog_weather",
+                                content = {{"0", "rt_reflections_off"}, {"1", "rt_reflections_on"}},
+                            })
+                        end
+                        add({id = "rt_defaults", type = "button", functor_ui = {reset_ray_tracing}})
+                        -- With the live window the page keeps only its button and the presets.
+                        if live then
+                            for _, row in ipairs(group.gr) do
+                                if row.id == "rt_defaults" or (row.cmd and row.cmd:find("^r_rt")) then row.hidden = true end
+                            end
+                        end
+                    end
+                    section("ui_mm_header_upscaling")
                     -- Standard pending-value/Apply/Cancel handling. vid requests
                     -- ONE vid_restart after both console values have been applied.
                     if dual then
@@ -265,16 +571,6 @@ local function add_options()
                             id = "upscaler", type = "list", val = 0,
                             cmd = "r_upscaler", content = methods, vid = true,
                             curr = {current_method},
-                        })
-                    end
-                    -- AMD DLSS 5 / Spoofing Mode (r_amd_dlss5_mode): always visible in Upscaling
-                    -- (not hidden by upscaler_method) so AMD users can enable it before dlss appears.
-                    local amd_dlss5_modes = amd_dlss5_mode_choices()
-                    if #amd_dlss5_modes > 0 then
-                        add({
-                            id = "amd_dlss5_mode", type = "list", val = 0,
-                            cmd = "r_amd_dlss5_mode", content = amd_dlss5_modes, vid = true,
-                            def = "off",
                         })
                     end
                     if #generation > 0 then
@@ -288,6 +584,45 @@ local function add_options()
                             upscaler_method = dual and "either" or nil,
                         })
                     end
+                    -- DLSS Linear Input (r_dlss_hdr_input) has no row: it is always on,
+                    -- see force_fixed_settings().
+                    add({
+                        id = "dlss_sharpness", type = "track", val = 2,
+                        cmd = "r_dlss_sharpness", min = 0, max = 1, step = 0.05,
+                        upscaler_method = dual and "either" or nil,
+                    })
+                    section("ui_mm_header_nvidia_dlss", dual and "dlss" or nil)
+                    add({
+                        id = "dlss_mode", type = "list", val = 0,
+                        cmd = "r_dlss_quality", content = modes, vid = true,
+                        upscaler_method = dual and "dlss" or nil,
+                    })
+                    add({
+                        id = "dlss_preset", type = "list", val = 0,
+                        cmd = "r_dlss_preset", content = presets, vid = true,
+                        upscaler_method = dual and "dlss" or nil,
+                    })
+                    if dual then
+                        section("ui_mm_header_amd_fsr", "fsr")
+                        add({
+                            id = "fsr3_mode", type = "list", val = 0,
+                            cmd = "r_fsr3_quality", content = fsr_modes, vid = true,
+                            upscaler_method = "fsr",
+                        })
+                    end
+                    -- Neural Rendering (Mochi NNR): shown only when native runtime + dlssnr-amd are available,
+                    -- and only with FSR: it runs in the FSR 4 pass.
+                    -- bool_to_num converts the checkbox boolean to 1/0 for CCC_Integer r_nnr_enable.
+                    if caps.nnr == "1" then
+                        add({
+                            id = "nnr_enable", type = "check", val = 1,
+                            cmd = "r_nnr_enable", bool_to_num = true, def = false,
+                            upscaler_method = dual and "fsr" or nil,
+                        })
+                    end
+                    if #pip_generation > 0 or #scope_resolution > 0 then
+                        section("ui_mm_header_pip_scopes", dual and "either" or nil)
+                    end
                     if #pip_generation > 0 then
                         -- Applies at once (no vid): only the multiplier or an on/off
                         -- change while a PiP scope is aimed, never the runtime.
@@ -298,7 +633,7 @@ local function add_options()
                         })
                     end
                     if #scope_resolution > 0 then
-                        -- The scoped (PiP) image settings, next to scoped frame generation.
+                        -- The scoped image settings, next to scoped frame generation.
                         -- Both apply at once; the engine resizes the scope image itself.
                         add({
                             id = "svp_scope_res", type = "list", val = 0,
@@ -322,30 +657,6 @@ local function add_options()
                             upscaler_method = dual and "either" or nil,
                         })
                     end
-                    add({
-                        id = "dlss_mode", type = "list", val = 0,
-                        cmd = "r_dlss_quality", content = modes, vid = true,
-                        upscaler_method = dual and "dlss" or nil,
-                    })
-                    if dual then
-                        add({
-                            id = "fsr3_mode", type = "list", val = 0,
-                            cmd = "r_fsr3_quality", content = fsr_modes, vid = true,
-                            upscaler_method = "fsr",
-                        })
-                    end
-                    add({
-                        id = "dlss_preset", type = "list", val = 0,
-                        cmd = "r_dlss_preset", content = presets, vid = true,
-                        upscaler_method = dual and "dlss" or nil,
-                    })
-                    -- DLSS Linear Input (r_dlss_hdr_input) has no row: it is always on,
-                    -- see force_fixed_settings().
-                    add({
-                        id = "dlss_sharpness", type = "track", val = 2,
-                        cmd = "r_dlss_sharpness", min = 0, max = 1, step = 0.05,
-                        upscaler_method = dual and "either" or nil,
-                    })
                     -- Laser Fix (r_upscaler_post_after) has no row: it is always off,
                     -- see force_fixed_settings(). Its Effects quality row (sunshafts and
                     -- particles after the upscaler) only works with it on, so it is gone too.

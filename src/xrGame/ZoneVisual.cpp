@@ -74,6 +74,19 @@ void CVisualZone::Load(LPCSTR section)
 	        "attack_animation_start must be less then attack_animation_end");
 }
 
+// The zone's spatial centre follows its trigger shape, which can sit in another
+// sector (or under the floor). Portal culling must follow the visible model.
+Fvector CVisualZone::spatial_sector_point()
+{
+	IRenderVisual* visual = Visual();
+	if (!visual)
+		return inherited::spatial_sector_point();
+
+	Fvector center;
+	XFORM().transform_tiny(center, visual->getVisData().sphere.P);
+	return center;
+}
+
 void CVisualZone::UpdateBlowout()
 {
 	inherited::UpdateBlowout();

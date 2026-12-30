@@ -15,6 +15,33 @@
 #ifdef XR_DX12_BRIDGE
 #include "D3D12PresentBridge.h"
 #include "../xrRenderPC_R4/Dlss/FrameGeneration.h"
+
+namespace
+{
+static bool s_bridgeResetInProgress = false;
+struct ScopedBridgeReset
+{
+    bool& flag;
+    bool prev;
+    explicit ScopedBridgeReset(bool& f) : flag(f), prev(f) { flag = true; }
+    ~ScopedBridgeReset() { flag = prev; }
+};
+static void PrepareBridgeForModeSwitch(CHW& hw, D3D12PresentBridge* bridge)
+{
+    if (bridge)
+    {
+        bridge->SuspendGeneration();
+        bridge->WaitIdle();
+        bridge->WaitUpscalerIdle();
+    }
+    if (hw.pContext)
+        hw.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+    _RELEASE(hw.pBaseZB);
+    _RELEASE(hw.pBaseRT);
+    hw.secret_pBaseRT = nullptr;
+    hw.secret_pBaseZB = nullptr;
+}
+}
 #endif
 #include "../../xrEngine/XR_IOConsole.h"
 #include "../../xrEngine/renderdoc_integration.h"
@@ -762,9 +789,19 @@ void CHW::CreateDevice(HWND hwnd, bool move_window)
 void CHW::DestroyDevice()
 {
 #ifdef XR_DX12_BRIDGE
-    // Drain both queues before any renderer-owned resources are released.
-    if (m_presentBridge) m_presentBridge->WaitIdle();
-    if (pContext) pContext->ClearState();
+    ScopedBridgeReset resetGuard(s_bridgeResetInProgress);
+    // Suspend FG and drain both queues before any renderer-owned resources are released.
+    if (m_presentBridge)
+    {
+        m_presentBridge->SuspendGeneration();
+        m_presentBridge->WaitIdle();
+        m_presentBridge->WaitUpscalerIdle();
+    }
+    if (pContext)
+    {
+        pContext->OMSetRenderTargets(0, nullptr, nullptr);
+        pContext->ClearState();
+    }
 #endif
 #ifdef USE_DX11
     dlss::ShutdownDevice();
@@ -794,6 +831,9 @@ void CHW::DestroyDevice()
 #endif
 
     if (!is_windowed) {
+#ifdef XR_DX12_BRIDGE
+        PrepareBridgeForModeSwitch(*this, m_presentBridge);
+#endif
         m_pSwapChain->SetFullscreenState(FALSE, NULL);
 
         if (Core.ParamsData.test(ECoreParams::dxgi_old)) {
@@ -855,12 +895,43 @@ void CHW::Reset(HWND hwnd)
     BOOL bWindowed = (g_screenmode != 2);
 
 #ifdef XR_DX12_BRIDGE
-    RecreatePresentationBridgeIfNeeded();
+    ScopedBridgeReset resetGuard(s_bridgeResetInProgress);
+    if (bWindowed && hwnd && IsIconic(hwnd))
+    {
+        Msg("[DX12 bridge] Deferring Reset while window is minimized.");
+        return;
+    }
+    if (bWindowed && g_screenmode == 0 && hwnd)
+    {
+        RECT clientRect{};
+        GetClientRect(hwnd, &clientRect);
+        if (clientRect.right <= 0 || clientRect.bottom <= 0)
+        {
+            Msg("[DX12 bridge] Deferring Reset for zero-sized client area (%ldx%ld).",
+                clientRect.right, clientRect.bottom);
+            return;
+        }
+    }
 #endif
 
 #if defined(USE_DX11)
+    u32 targetWidth = cd.Width;
+    u32 targetHeight = cd.Height;
+    selectResolution(targetWidth, targetHeight, bWindowed);
+#ifdef XR_DX12_BRIDGE
+    if (targetWidth == 0 || targetHeight == 0)
+    {
+        Msg("[DX12 bridge] Deferring zero-sized Reset (%ux%u).", targetWidth, targetHeight);
+        return;
+    }
+    RecreatePresentationBridgeIfNeeded();
+#endif
+    cd.Width = targetWidth;
+    cd.Height = targetHeight;
     cd_fs.Windowed = bWindowed;
 #elif defined(USE_DX10)
+    DXGI_MODE_DESC& desc = m_ChainDesc.BufferDesc;
+    selectResolution(desc.Width, desc.Height, bWindowed);
     cd.Windowed = bWindowed;
 #endif
 
@@ -870,14 +941,11 @@ void CHW::Reset(HWND hwnd)
         SetForegroundWindow(hwnd);
     }
 
-    m_pSwapChain->SetFullscreenState(!bWindowed, bWindowed ? NULL : m_pOutput);
-
-#if defined(USE_DX11)
-    selectResolution(cd.Width, cd.Height, bWindowed);
-#elif defined(USE_DX10)
-    DXGI_MODE_DESC& desc = m_ChainDesc.BufferDesc;
-    selectResolution(desc.Width, desc.Height, bWindowed);
+#ifdef XR_DX12_BRIDGE
+    if (m_presentBridge)
+        PrepareBridgeForModeSwitch(*this, m_presentBridge);
 #endif
+    m_pSwapChain->SetFullscreenState(!bWindowed, bWindowed ? NULL : m_pOutput);
 
 	if (bWindowed)
 	{
@@ -1160,9 +1228,14 @@ DXGI_RATIONAL CHW::selectRefresh(u32 dwWidth, u32 dwHeight, DXGI_FORMAT fmt)
 extern bool use_reshade;
 extern bool init_reshade();
 extern void unregister_reshade();
+static bool s_reshadeWasActive = false;
 
 void CHW::OnAppActivate()
 {
+#ifdef XR_DX12_BRIDGE
+    if (s_bridgeResetInProgress)
+        return;
+#endif
 #if defined(USE_DX11)
     BOOL is_windowed = m_ChainDescFullscreen.Windowed;
 #elif defined(USE_DX10)
@@ -1171,6 +1244,11 @@ void CHW::OnAppActivate()
 
 	if (m_pSwapChain && !is_windowed)
 	{
+#ifdef XR_DX12_BRIDGE
+        ScopedBridgeReset resetGuard(s_bridgeResetInProgress);
+        if (m_presentBridge)
+            PrepareBridgeForModeSwitch(*this, m_presentBridge);
+#endif
         ShowWindow(m_hWnd, SW_RESTORE);
         m_pSwapChain->SetFullscreenState(TRUE, m_pOutput);
 
@@ -1191,7 +1269,20 @@ void CHW::OnAppActivate()
         }
 
 #ifdef XR_DX12_BRIDGE
-        R_CHK(ResizePresentation(cd.Width, cd.Height, cd.Format, flags));
+        if (m_presentBridge)
+        {
+            if (cd.Width && cd.Height)
+                R_CHK(ResizePresentation(cd.Width, cd.Height, cd.Format, flags));
+        }
+        else
+        {
+            m_pSwapChain->ResizeBuffers(
+                cd.BufferCount,
+                cd.Width,
+                cd.Height,
+                cd.Format,
+                flags);
+        }
 #else
         m_pSwapChain->ResizeBuffers(
             cd.BufferCount,
@@ -1204,8 +1295,11 @@ void CHW::OnAppActivate()
         UpdateViews();
 #endif
 
-		if (use_reshade)
-            init_reshade();
+        if (s_reshadeWasActive)
+        {
+            use_reshade = init_reshade();
+            s_reshadeWasActive = false;
+        }
     }
 
 #if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
@@ -1227,6 +1321,10 @@ void CHW::OnAppActivate()
 
 void CHW::OnAppDeactivate()
 {
+#ifdef XR_DX12_BRIDGE
+    if (s_bridgeResetInProgress)
+        return;
+#endif
 #if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
     if (!m_resetInProgress)
     {
@@ -1244,8 +1342,16 @@ void CHW::OnAppDeactivate()
 	if (m_pSwapChain && !is_windowed)
 	{
 		if (use_reshade)
+        {
+            s_reshadeWasActive = true;
             unregister_reshade();
-		
+            use_reshade = false;
+        }
+#ifdef XR_DX12_BRIDGE
+        ScopedBridgeReset resetGuard(s_bridgeResetInProgress);
+        if (m_presentBridge)
+            PrepareBridgeForModeSwitch(*this, m_presentBridge);
+#endif
         m_pSwapChain->SetFullscreenState(FALSE, NULL);
 
 #ifdef USE_DX11
@@ -1265,7 +1371,20 @@ void CHW::OnAppDeactivate()
         }
 
 #ifdef XR_DX12_BRIDGE
-        R_CHK(ResizePresentation(cd.Width, cd.Height, cd.Format, flags));
+        if (m_presentBridge)
+        {
+            if (cd.Width && cd.Height)
+                R_CHK(ResizePresentation(cd.Width, cd.Height, cd.Format, flags));
+        }
+        else
+        {
+            m_pSwapChain->ResizeBuffers(
+                cd.BufferCount,
+                cd.Width,
+                cd.Height,
+                cd.Format,
+                flags);
+        }
 #else
         m_pSwapChain->ResizeBuffers(
             cd.BufferCount,
@@ -1571,6 +1690,8 @@ void fill_vid_mode_list(CHW* _hw)
 #ifdef XR_DX12_BRIDGE
 extern u32 ps_r_frame_generation;
 extern int ps_r_fg_diagnostics;
+extern int ps_r_hdr;
+extern float ps_r_hdr_white;
 
 // "[FG DIAG]" and "[DX12 bridge stats]" lines are diagnostics, logged only with
 // r_fg_diagnostics (latched when the bridge is created). Status, warnings and
@@ -1596,23 +1717,13 @@ static const char* PresentRuntimeName(PresentRuntime runtime)
 // FSR FG owns the swapchain; Off and DLSS share Streamline (Reflex stays available).
 static PresentRuntime DesiredPresentRuntime()
 {
-    return ps_r_frame_generation == 2 ? PresentRuntime::Fsr : PresentRuntime::Streamline;
+    return (ps_r_frame_generation == 2 || (ps_r_frame_generation >= 5 && ps_r_frame_generation <= 8))
+        ? PresentRuntime::Fsr : PresentRuntime::Streamline;
 }
 
 void CHW::CreatePresentationBridge()
 {
-    const bool allowLocalD3d12 = r_amd_dlss5_allow_local_d3d12();
-    const bool allowUnsignedProxy = r_amd_dlss5_allow_unsigned_proxy();
-#if defined(USE_DX11)
-    if (ps_r_amd_dlss5_mode != 0)
-    {
-        const u32 effectiveOs = r_amd_dlss5_effective_os();
-        const char* osProfile = effectiveOs == 2 ? "Linux/Proton" : effectiveOs == 3 ? "Windows" : "off";
-        const char* source = ps_r_amd_dlss5_mode == 1 ? "auto-detected" : "explicit";
-        Msg("[DX12 bridge] AMD DLSS 5 OS profile: %s (%s); local_d3d12=%s, unsigned_proxy=%s.",
-            osProfile, source, allowLocalD3d12 ? "on" : "off", allowUnsignedProxy ? "on" : "off");
-    }
-#endif
+    const bool allowUnsignedProxy = ps_r_upscaler_allow_unsigned_proxy != 0;
     const PresentRuntime desired = DesiredPresentRuntime();
     const PresentRuntime order[]{desired, PresentRuntime::Streamline, PresentRuntime::Plain};
     for (unsigned i = 0; i < 3 && !m_presentBridge; ++i)
@@ -1622,9 +1733,10 @@ void CHW::CreatePresentationBridge()
             continue;
         m_presentBridge = xr_new<D3D12PresentBridge>();
         bridgeDiagnostics = ps_r_fg_diagnostics != 0;
+        m_presentBridge->SetHdr(ps_r_hdr != 0, ps_r_hdr_white);
         const HRESULT R = m_presentBridge->Initialize(m_pFactory, m_pAdapter, pDevice, pContext, m_hWnd, m_ChainDesc,
             Core.ParamsData.test(ECoreParams::dxgi_dbg), runtime, &BridgeLog, ps_r_fg_diagnostics != 0,
-            allowLocalD3d12, allowUnsignedProxy);
+            allowUnsignedProxy);
         if (SUCCEEDED(R)) break;
         Msg("! [DX12 bridge] %s presentation unavailable at %s (0x%08X); trying the next runtime.",
             PresentRuntimeName(runtime), m_presentBridge->LastFailure(), unsigned(R));
@@ -1648,19 +1760,20 @@ void CHW::CreatePresentationBridge()
     if (ps_r4_hdr10_on && SUCCEEDED(swapchain3->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, &color_space_supported)) &&
         (color_space_supported & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT))
         R_CHK(swapchain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020));
-    else
+    else if (!m_presentBridge->HdrActive()) // r_hdr: the bridge has set it
     {
         if (ps_r4_hdr10_on) Log("HDR10 color space unsupported, failed to enable HDR10 output");
         R_CHK(swapchain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709));
     }
     _RELEASE(swapchain3);
-    Msg("[DX12 bridge] Active: DX11 rendering with DX12 presentation through %s. r_frame_generation off|dlss|fsr; diagnostics %s.",
+    Msg("[DX12 bridge] Active: DX11 rendering with DX12 presentation through %s. r_frame_generation off|dlss|dlss3x|dlss4x|fsr|fsr3x|fsr4x|fsr5x|fsr6x; diagnostics %s.",
         m_presentBridge->RuntimeName(), ps_r_fg_diagnostics ? "on" : "off");
 }
 
 void CHW::RecreatePresentationBridgeIfNeeded()
 {
     if (!m_presentBridge) return;
+    ScopedBridgeReset resetGuard(s_bridgeResetInProgress);
     const PresentRuntime desired = DesiredPresentRuntime();
     const PresentRuntime active = m_presentBridge->Runtime();
     // A runtime that failed this session is not retried on every vid_restart.
@@ -1676,15 +1789,8 @@ void CHW::RecreatePresentationBridgeIfNeeded()
     Msg("[DX12 bridge] Frame generation method changed; rebuilding presentation (%s -> %s).",
         PresentRuntimeName(active), PresentRuntimeName(desired));
     RCache.OnFrameEnd();
-    _RELEASE(pBaseRT);
-    _RELEASE(pBaseZB);
-    // Leave nothing dangling for SetActive to restore into HW.pBaseRT between
-    // here and the next AcquirePresentationFrame / UpdateViews, so the null
-    // guard in phase_pp can actually do its job.
-    secret_pBaseRT = nullptr;
-    secret_pBaseZB = nullptr;
     fg::Reset();
-    m_presentBridge->WaitIdle();
+    PrepareBridgeForModeSwitch(*this, m_presentBridge);
     // DXGI allows one swapchain per window: release the old one completely first.
     m_pSwapChain->SetFullscreenState(FALSE, nullptr);
     _RELEASE(m_pSwapChain);
@@ -1695,6 +1801,7 @@ void CHW::RecreatePresentationBridgeIfNeeded()
 void CHW::AcquirePresentationFrame()
 {
     fg::BeginRender();
+    m_presentBridge->SetHdr(ps_r_hdr != 0, ps_r_hdr_white);
     R_CHK(m_presentBridge->AcquireFrame());
     _RELEASE(pBaseRT);
     R_CHK(m_presentBridge->GetRenderTargetView(&pBaseRT));
@@ -1739,6 +1846,7 @@ HRESULT CHW::ResizePresentation(UINT width, UINT height, DXGI_FORMAT format, UIN
     secret_pBaseRT = nullptr;
     secret_pBaseZB = nullptr;
     fg::Reset();
+    m_presentBridge->SetHdr(ps_r_hdr != 0, ps_r_hdr_white);
     return m_presentBridge->Resize(width, height, format, flags);
 }
 #endif

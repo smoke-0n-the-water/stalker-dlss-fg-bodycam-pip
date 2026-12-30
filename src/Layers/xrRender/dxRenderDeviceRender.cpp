@@ -6,6 +6,9 @@
 #if defined(USE_DX11)
 #include "../xrRenderDX10/dx10GpuTimeline.h"
 #endif
+#ifdef XR_DX12_BRIDGE
+#include "../xrRenderDX10/D3D12PresentBridge.h"
+#endif
 
 // the $user$ name of a bus lane's texture or target, or of its float or uint buffer view
 void bus_alias(LPSTR out, u32 size, LPCSTR id, bool buffer, bool uint_rows)
@@ -167,6 +170,15 @@ void dxRenderDeviceRender::Reset(HWND hWnd, u32& dwWidth, u32& dwHeight, float& 
 
 	// a reset or a resize invalidates the cached device state, poll for real next call
 	m_device_state_poll_countdown = 0;
+
+#ifdef XR_DX12_BRIDGE
+	if (auto* bridge = HW.PresentationBridge())
+	{
+		bridge->SuspendGeneration();
+		bridge->WaitIdle();
+		bridge->WaitUpscalerIdle();
+	}
+#endif
 
 	bus_textures_release();
 #if defined(USE_DX10) || defined(USE_DX11)

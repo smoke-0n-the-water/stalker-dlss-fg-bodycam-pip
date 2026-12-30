@@ -24,6 +24,7 @@ public:
 	virtual void Load(LPCSTR N, IReader* data, u32 dwFlags);
 	virtual void Copy(dxRender_Visual* pFrom);
 	virtual void Release();
+	const Fmatrix& tree_xform() const { return xform; }
 
 	FTreeVisual(void);
 	virtual ~FTreeVisual(void);
@@ -52,6 +53,7 @@ private:
 	FSlideWindowItem* pSWI;
 	u32 last_lod;
 public:
+	const FSlideWindowItem* slide_windows() const { return pSWI; }
 	FTreeVisual_PM(void);
 	virtual ~FTreeVisual_PM(void);
 

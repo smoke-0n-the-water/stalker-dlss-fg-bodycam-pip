@@ -41,6 +41,9 @@ public:
 		C.r_dx10Texture("s_half_depth", r2_RT_half_depth);
 		C.r_dx10Texture("ssfx_ao", r2_RT_ssfx_temp);
 		C.r_dx10Texture("ssfx_il", r2_RT_ssfx_temp2);
+		C.r_dx10Texture("s_probe_light", "$user$probe_light"); // only in the Probe Light copy
+		C.r_dx10Texture("s_fog_room", "$user$rt_fog_room");
+		C.r_dx10Texture("s_probe_cover", "$user$probe_cover");
 		C.r_dx10Texture("s_motion_vectors", r2_RT_ssfx_motion_vectors);
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss);
 		jitter(C);
@@ -231,6 +234,13 @@ bool CRenderTarget::scope_reference_prepare_capture()
 		return false;
 	scope_reference_camera_frame = Device.dwFrame;
 	return true;
+}
+
+// the capture with Probe Light's patched combine (rt/probe_light.cpp)
+void create_reference_capture_shader(ref_shader& shader)
+{
+	SvpReferenceCaptureBlender blender;
+	shader.create(&blender, "scope_reference_capture");
 }
 
 bool CRenderTarget::scope_reference_capture_begin()

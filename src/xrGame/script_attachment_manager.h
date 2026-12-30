@@ -383,6 +383,7 @@ public:
 	void RemoveBoneCallback(LPCSTR bone) { RemoveBoneCallback(bone_id(bone)); }
 
 	Fmatrix GetTransform() { return renderable.xform; }
+	Fmatrix GetTransformScript() const; // world space, like bone_transform
 	Fmatrix& XFORM() { return renderable.xform; }
     const Fmatrix& XFORM_prev() { return m_previous_matrix; }
 	bool InHudFrame() const;

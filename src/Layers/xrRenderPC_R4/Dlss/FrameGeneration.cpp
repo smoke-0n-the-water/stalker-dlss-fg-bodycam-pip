@@ -8,6 +8,7 @@
 
 extern u32 ps_r_frame_generation;
 extern u32 ps_r_frame_generation_pip;
+extern int ps_r_fg_fsr_frames_max;
 extern int ps_r_fg_diagnostics;
 extern int ps_framelimiter;
 extern u32 ps_r_smart_frame_cap;
@@ -28,28 +29,33 @@ float previousFov{};
 u32 previousFrame{};
 const char* lastReason{};
 
-enum Method : u32 { Off = 0, Dlss = 1, Fsr = 2, Dlss3x = 3, Dlss4x = 4 };
+enum Method : u32 { Off = 0, Dlss = 1, Fsr = 2, Dlss3x = 3, Dlss4x = 4, Fsr3x = 5, Fsr4x = 6, Fsr5x = 7, Fsr6x = 8 };
+
+bool IsFsrMode(u32 mode)
+{
+    return mode == Fsr || (mode >= Fsr3x && mode <= Fsr6x);
+}
 
 void Status(const char* reason)
 {
     if (reason == lastReason) return;
     lastReason = reason;
-    if (ps_r_frame_generation) Msg("[%s FG] %s", ps_r_frame_generation == Fsr ? "FSR" : "DLSS", reason);
+    if (ps_r_frame_generation) Msg("[%s FG] %s", IsFsrMode(ps_r_frame_generation) ? "FSR" : "DLSS", reason);
 }
 
 // The bridge runtime is fixed until vid_restart rebuilds it for the selected method.
 bool RuntimeMatchesSetting(const D3D12PresentBridge& bridge)
 {
     const PresentRuntime runtime = bridge.Runtime();
-    return ps_r_frame_generation == Fsr ? runtime == PresentRuntime::Fsr : runtime == PresentRuntime::Streamline;
+    return IsFsrMode(ps_r_frame_generation) ? runtime == PresentRuntime::Fsr : runtime == PresentRuntime::Streamline;
 }
 
 // r_frame_generation, or r_frame_generation_pip's choice while a true-PiP scope is up.
-// Only DLSS-G can change multiplier; FSR frame generation is a fixed 2x, so there the
-// per-scope choice is limited to pausing it. The runtime (DLSS vs FSR) always follows
-// r_frame_generation, which is what vid_restart builds the bridge from.
+// Both DLSS-G (2x-4x) and FSR MFG via NoExcuse-FG (2x-6x) can change multiplier per scope;
+// with stock FSR (2x only), the per-scope choice clamps to 2x (or off). The runtime (DLSS vs FSR)
+// always follows r_frame_generation, which is what vid_restart builds the bridge from.
 // The scope state the multiplier follows, held for a few frames after each change: every change
-// reconfigures DLSS-G (slDLSSGSetOptions with a new frame count), which repaces its output, so the
+// reconfigures frame generation with a new frame count, which repaces its output, so the
 // raise and lower transitions, where the scope state can flicker, must not switch it repeatedly.
 bool ScopedForGeneration()
 {
@@ -76,14 +82,35 @@ u32 EffectiveMode()
     if (!pip || !ps_r_frame_generation) return ps_r_frame_generation;
     if (!ScopedForGeneration()) return ps_r_frame_generation;
     if (pip == 1) return Off;
-    if (ps_r_frame_generation == Fsr) return ps_r_frame_generation;
+    if (IsFsrMode(ps_r_frame_generation))
+    {
+        if (pip >= 5 && pip <= 9)
+        {
+            const u32 mapped = pip == 5 ? u32(Fsr) : (pip - 1u); // 5->2, 6->5, 7->6, 8->7, 9->8
+            const u32 maxGen = u32(ps_r_fg_fsr_frames_max > 1 ? (ps_r_fg_fsr_frames_max < 5 ? ps_r_fg_fsr_frames_max : 5) : 1);
+            const u32 maxMode = maxGen == 1 ? u32(Fsr) : (u32(Fsr3x) + (maxGen - 2u));
+            if (mapped == Fsr) return Fsr;
+            return mapped > maxMode ? maxMode : mapped;
+        }
+        return ps_r_frame_generation;
+    }
+    if (pip >= 5) return ps_r_frame_generation;
     return pip == 2 ? u32(Dlss) : pip; // pip ids 3/4 are the same as Dlss3x/Dlss4x
 }
 
-// Generated frames per rendered frame for DLSS-G: 1 = 2x, 2 = 3x, 3 = 4x.
+// Generated frames per rendered frame: 1 = 2x, 2 = 3x, 3 = 4x, 4 = 5x, 5 = 6x.
 UINT FramesToGenerate(u32 mode)
 {
-    return mode == Dlss4x ? 3 : mode == Dlss3x ? 2 : 1;
+    switch (mode)
+    {
+    case Dlss3x:
+    case Fsr3x: return 2;
+    case Dlss4x:
+    case Fsr4x: return 3;
+    case Fsr5x: return 4;
+    case Fsr6x: return 5;
+    default: return 1;
+    }
 }
 
 bool Eligible()
@@ -94,7 +121,7 @@ bool Eligible()
     if (!bridge) return false;
     if (!RuntimeMatchesSetting(*bridge))
     {
-        Status(ps_r_frame_generation != Fsr && !StreamlineIntegration::CanInitialize() ?
+        Status(!IsFsrMode(ps_r_frame_generation) && !StreamlineIntegration::CanInitialize() ?
             "DLSS frame generation needs a game restart after FSR frame generation was used." :
             "Selected method is not active: Apply/vid_restart to switch, or it failed to start (see [DX12 bridge] lines).");
         return false;
@@ -201,7 +228,7 @@ void EndPresent()
     else if (!bridge || bridge->GenerationFailed() || !bridge->FrameGenerationReady())
         SetFrameGenerationError("Frame generation is unavailable. See the game log.");
     else if (!RuntimeMatchesSetting(*bridge))
-        SetFrameGenerationError(ps_r_frame_generation != Fsr && !StreamlineIntegration::CanInitialize() ?
+        SetFrameGenerationError(!IsFsrMode(ps_r_frame_generation) && !StreamlineIntegration::CanInitialize() ?
             "DLSS frame generation needs a game restart after using FSR frame generation." :
             "Selected frame generation method is not active. Apply again or see the game log.");
     // Upscaling Off is the player's choice, not an error: the menu hides the frame
@@ -339,8 +366,11 @@ const char* RuntimeVersions()
     ModuleVersion(L"nvngx_dlssg.dll", dlssg, sizeof(dlssg));
     ModuleVersion(L"sl.dlss_g.dll", sl, sizeof(sl));
     const char* fsr = bridge->FsrFrameGenerationVersion();
-    xr_sprintf(text, "runtime %s, FSR frame generation %s, nvngx_dlssg %s, sl.dlss_g %s",
-        bridge->RuntimeName(), fsr && *fsr ? fsr : "none", dlssg, sl);
+    string64 mfg{};
+    if (bridge->HasNoExcuseFg())
+        xr_sprintf(mfg, ", NoExcuse-FG max %ux", bridge->FsrMaxFramesToGenerate() + 1u);
+    xr_sprintf(text, "runtime %s, FSR frame generation %s, nvngx_dlssg %s, sl.dlss_g %s%s",
+        bridge->RuntimeName(), fsr && *fsr ? fsr : "none", dlssg, sl, mfg);
     return text;
 }
 
@@ -434,7 +464,7 @@ float SmartFrameCapFps()
     if (!ps_r_smart_frame_cap)
         return 0.f;
     auto* bridge = HW.PresentationBridge();
-    if (!bridge || !bridge->GetStreamline() || Device.Paused() || IsMainMenuActive())
+    if (!bridge || (!bridge->GetStreamline() && bridge->Runtime() != PresentRuntime::Fsr) || Device.Paused() || IsMainMenuActive())
         return 0.f;
     const float hz = WindowRefreshHz();
     if (hz <= 30.f)
@@ -446,9 +476,9 @@ float SmartFrameCapFps()
 bool ReflexLimitsFrames()
 {
     auto* bridge = HW.PresentationBridge();
-    // Menus and pause keep the engine's own eco limiter.
-    return ps_framelimiter > 0 && bridge && bridge->GetStreamline() && !bridge->GenerationFailed() &&
-        !Device.Paused() && !IsMainMenuActive();
+    // Menus and pause keep the engine's own eco limiter. Reflex also applies Smart Frame Cap when active.
+    return (ps_framelimiter > 0 || SmartFrameCapFps() > 0.f) && bridge && bridge->GetStreamline() &&
+        !bridge->GenerationFailed() && !Device.Paused() && !IsMainMenuActive();
 }
 
 float FrameLimitScale()

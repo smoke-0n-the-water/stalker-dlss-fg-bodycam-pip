@@ -4,6 +4,9 @@
     <ClInclude Include="..\xrRenderDX10\D3D12PresentBridge.h">
       <Filter>Kernel</Filter>
     </ClInclude>
+    <ClInclude Include="..\xrRenderDX10\HdrOutput.h">
+      <Filter>Kernel</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="Kernel">
@@ -438,6 +441,27 @@
       <Filter>Core_Target</Filter>
     </ClInclude>
     <ClInclude Include="svp_frame_burst.h">
+      <Filter>Core_Target</Filter>
+    </ClInclude>
+    <ClInclude Include="rt\probe_light.h">
+      <Filter>Core_Target</Filter>
+    </ClInclude>
+    <ClInclude Include="rt\probe_movers.h">
+      <Filter>Core_Target</Filter>
+    </ClInclude>
+    <ClInclude Include="rt\probe_pictures.h">
+      <Filter>Core_Target</Filter>
+    </ClInclude>
+    <ClInclude Include="rt\probe_objects.h">
+      <Filter>Core_Target</Filter>
+    </ClInclude>
+    <ClInclude Include="rt\probe_scene.h">
+      <Filter>Core_Target</Filter>
+    </ClInclude>
+    <ClInclude Include="rt\probe_shaders.h">
+      <Filter>Core_Target</Filter>
+    </ClInclude>
+    <ClInclude Include="rt\probe_tracer.h">
       <Filter>Core_Target</Filter>
     </ClInclude>
     <ClInclude Include="r4_shader_warmup.h">
@@ -978,6 +1002,27 @@
     <ClCompile Include="r4_rendertarget_phase_3dss_reticle.cpp">
       <Filter>Core_Target</Filter>
     </ClCompile>
+    <ClCompile Include="rt\probe_light.cpp">
+      <Filter>Core_Target</Filter>
+    </ClCompile>
+    <ClCompile Include="rt\probe_movers.cpp">
+      <Filter>Core_Target</Filter>
+    </ClCompile>
+    <ClCompile Include="rt\probe_pictures.cpp">
+      <Filter>Core_Target</Filter>
+    </ClCompile>
+    <ClCompile Include="rt\probe_objects.cpp">
+      <Filter>Core_Target</Filter>
+    </ClCompile>
+    <ClCompile Include="rt\probe_scene.cpp">
+      <Filter>Core_Target</Filter>
+    </ClCompile>
+    <ClCompile Include="rt\probe_shaders.cpp">
+      <Filter>Core_Target</Filter>
+    </ClCompile>
+    <ClCompile Include="rt\probe_tracer.cpp">
+      <Filter>Core_Target</Filter>
+    </ClCompile>
     <ClCompile Include="r4_shader_warmup.cpp">
       <Filter>Core_Target</Filter>
     </ClCompile>
@@ -1315,6 +1360,9 @@
       <Filter>Core_Target\ColorMap</Filter>
     </ClCompile>
     <ClCompile Include="..\xrRenderDX10\D3D12PresentBridge.cpp">
+      <Filter>Kernel</Filter>
+    </ClCompile>
+    <ClCompile Include="..\xrRenderDX10\HdrOutput.cpp">
       <Filter>Kernel</Filter>
     </ClCompile>
     <ClCompile Include="..\xrRenderDX10\dx10HW.cpp">

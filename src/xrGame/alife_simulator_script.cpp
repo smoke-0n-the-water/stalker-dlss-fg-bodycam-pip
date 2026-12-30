@@ -26,6 +26,8 @@
 
 #include <luabind/iterator_policy.hpp>
 #include <luabind/iterator_pair_policy.hpp>
+#include <luabind/detail/convert_to_lua.hpp>
+#include <luabind/detail/class_registry.hpp>
 
 using namespace luabind;
 
@@ -39,6 +41,80 @@ SPAWN_STORY_PAIRS spawn_story_ids;
 CALifeSimulator* alife()
 {
 	return (const_cast<CALifeSimulator*>(ai().get_alife()));
+}
+
+// 0: scripts look objects up the old way, 1: by id table, 2: by id table, compared with the registry on every call
+int g_fast_id_lookup = 1;
+
+namespace
+{
+constexpr LPCSTR kQuarkAlifeObjectFallbackRegistryKey = "QUARK_ENGINE.alife_object_fallback";
+
+CSE_ALifeDynamicObject* script_object_by_id(const CALifeSimulator& simulator, ALife::_OBJECT_ID id)
+{
+	CSE_ALifeDynamicObject* const object = simulator.objects().object_by_id(id);
+	if (g_fast_id_lookup < 2)
+		return object;
+
+	CSE_ALifeDynamicObject* const expected = simulator.objects().object(id, true);
+	static u32 reported = 0;
+	if (object != expected && reported < 20)
+	{
+		++reported;
+		Msg("! [fast_id_lookup] id %u: table %p, registry %p", u32(id), object, expected);
+	}
+	return expected;
+}
+
+// A whole number that is a valid object id. Everything else goes to the original function.
+bool script_object_id(lua_State* L, int index, ALife::_OBJECT_ID& id)
+{
+	if (lua_type(L, index) != LUA_TNUMBER)
+		return false;
+	const lua_Number number = lua_tonumber(L, index);
+	if (!(number >= 0 && number < 0xffff))
+		return false;
+	id = static_cast<ALife::_OBJECT_ID>(number);
+	return number == static_cast<lua_Number>(id);
+}
+
+// alife_object(id), installed over the _G.script function by CScriptEngine::init
+int script_alife_object_fast_lua(lua_State* L)
+{
+	ALife::_OBJECT_ID id;
+	const CALifeSimulator* const simulator = g_fast_id_lookup ? ai().get_alife() : nullptr;
+	if (simulator && script_object_id(L, 1, id))
+	{
+		luabind::detail::convert_to_lua(L, script_object_by_id(*simulator, id));
+		return 1;
+	}
+
+	lua_getfield(L, LUA_REGISTRYINDEX, kQuarkAlifeObjectFallbackRegistryKey);
+	lua_insert(L, 1);
+	lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+	return lua_gettop(L);
+}
+
+// alife():object(id). The luabind overloads stay in upvalue 1 for every other call.
+int script_alife_object_method_lua(lua_State* L)
+{
+	ALife::_OBJECT_ID id;
+	const CALifeSimulator* const simulator = g_fast_id_lookup ? ai().get_alife() : nullptr;
+	if (simulator && lua_gettop(L) == 2 && script_object_id(L, 2, id))
+	{
+		const luabind::detail::object_rep* const self = luabind::detail::is_class_object(L, 1);
+		if (self && self->ptr() == simulator)
+		{
+			luabind::detail::convert_to_lua(L, script_object_by_id(*simulator, id));
+			return 1;
+		}
+	}
+
+	lua_pushvalue(L, lua_upvalueindex(1));
+	lua_insert(L, 1);
+	lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+	return lua_gettop(L);
+}
 }
 
 CSE_ALifeDynamicObject* alife_object(const CALifeSimulator* self, ALife::_OBJECT_ID object_id)
@@ -462,6 +538,11 @@ void IterateInfo(const CALifeSimulator* alife, const ALife::_OBJECT_ID& id, cons
 
 CSE_Abstract* reprocess_spawn(CALifeSimulator* self, CSE_Abstract* object)
 {
+	// spawn_item3 has already registered the object when its parent is offline or missing. Destroying it here would leave
+	// a dangling pointer in the object registry, which the next object with the same id gets back from alife():object().
+	if (ai().alife().objects().object(object->ID, true) == object)
+		return (object);
+
 	NET_Packet packet;
 	packet.w_begin(M_SPAWN);
 	packet.w_stringZ(object->s_name);
@@ -750,6 +831,19 @@ void CALifeSimulator::script_register(lua_State* L)
 
 		, def("alife", &alife)
 	];
+
+	lua_pushcfunction(L, &script_alife_object_fast_lua);
+	lua_setglobal(L, "__quark_alife_object_fast");
+
+	if (luabind::detail::class_rep* simulator_class =
+		luabind::detail::class_registry::get_registry(L)->find_class(LUABIND_TYPEID(CALifeSimulator)))
+	{
+		simulator_class->get_table(L);
+		lua_getfield(L, -1, "object");
+		lua_pushcclosure(L, &script_alife_object_method_lua, 1);
+		lua_setfield(L, -2, "object");
+		lua_pop(L, 1);
+	}
 
 	{
 		if (story_ids.empty())

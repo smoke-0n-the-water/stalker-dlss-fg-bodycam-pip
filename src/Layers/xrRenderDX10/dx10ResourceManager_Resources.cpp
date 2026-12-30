@@ -12,6 +12,7 @@
 #include <D3DX10Core.h>
 
 #include "../xrRender/ResourceManager.h"
+#include "../xrRenderPC_R4/rt/probe_shaders.h"
 
 extern int ps_r__tex_holder_diag; // xrRender_console.cpp
 u32 g_tex_level_gen = 0; // ++ at each R4 level_Load, stamped into CTexture::DiagLevelGen
@@ -191,6 +192,8 @@ static HRESULT compile_vs(LPCSTR source, LPCSTR name, int skinning, SVS* target)
 		strncpy(shName, source, size);
 		shName[size] = 0;
 	}
+	const bool variant = probe_shaders::IsVariant(source);
+	if (variant) *strchr(shName, '@') = 0; // a patched copy of an installed file
 
 	string_path cname;
 	strconcat(sizeof(cname), cname, ::Render->getShaderPath(),/*source*/shName, ".vs");
@@ -209,9 +212,11 @@ static HRESULT compile_vs(LPCSTR source, LPCSTR name, int skinning, SVS* target)
 		FS.update_path(cname, "$game_shaders$", cname);
 		file = FS.r_open(cname);
 	}
-	u32 const size = file->length();
+	xr_string patched;
+	const bool use_patched = variant && probe_shaders::PatchFile(xr_string(shName).append(".vs").c_str(), (const char*)file->pointer(), file->length(), patched);
+	u32 const size = use_patched ? u32(patched.size()) : file->length();
 	char* const data = (LPSTR)_alloca(size + 1);
-	CopyMemory(data, file->pointer(), size);
+	CopyMemory(data, use_patched ? (const void*)patched.data() : file->pointer(), size);
 	data[size] = 0;
 	FS.r_close(file);
 
@@ -245,6 +250,14 @@ static HRESULT compile_ps(LPCSTR source, LPCSTR name, int skinning, SPS* target)
 	strncpy(shName, source, strSize);
 	shName[strSize] = 0;
 
+	if (probe_shaders::IsVariant(source))
+	{
+		if (LPCSTR text = probe_shaders::BuiltIn(source))
+			return ::Render->shader_compile(name, (DWORD const*)text, xr_strlen(text), "main", "ps_2_0",
+			                                D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, skinning, (void*&)target);
+		*strchr(shName, '@') = 0; // a patched copy of an installed file
+	}
+
 	// Open file
 	string_path cname;
 	strconcat(sizeof(cname), cname, ::Render->getShaderPath(),/*source*/shName, ".ps");
@@ -266,9 +279,16 @@ static HRESULT compile_ps(LPCSTR source, LPCSTR name, int skinning, SPS* target)
 	}
 
 	R_ASSERT2(file, cname);
-	u32 const size = file->length();
+	xr_string patched;
+	bool use_patched = false;
+	if (probe_shaders::IsVariant(source))
+	{
+		xr_strcat(shName, ".ps");
+		use_patched = probe_shaders::PatchFile(shName, (const char*)file->pointer(), file->length(), patched);
+	}
+	u32 const size = use_patched ? u32(patched.size()) : file->length();
 	char* const data = (LPSTR)_alloca(size + 1);
-	CopyMemory(data, file->pointer(), size);
+	CopyMemory(data, use_patched ? (const void*)patched.data() : file->pointer(), size);
 	data[size] = 0;
 	FS.r_close(file);
 
@@ -347,6 +367,7 @@ SVS* CResourceManager::_CreateVS(LPCSTR _name)
 
 		_vs->source = _name;
 		HRESULT const _hr = compile_vs(_name, name, m_skinning, _vs);
+		if (FAILED(_hr) && probe_shaders::IsVariant(_name)) return register_vs(_vs); // never fatal: vs stays null
 
 		VERIFY(SUCCEEDED(_hr));
 
@@ -372,6 +393,7 @@ void CResourceManager::_DeleteVS(const SVS* vs)
 		for (iDecl = v_declarations.begin(); iDecl != v_declarations.end(); ++iDecl)
 		{
 			xr_map<ID3DBlob*, ID3DInputLayout*>::iterator iLayout;
+			if (!vs->signature) break; // a variant that did not compile
 			iLayout = (*iDecl)->vs_to_layout.find(vs->signature->signature);
 			if (iLayout != (*iDecl)->vs_to_layout.end())
 			{

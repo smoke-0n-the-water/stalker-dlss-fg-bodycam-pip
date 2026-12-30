@@ -4,6 +4,7 @@
 #include "svp_optics.h"
 #include "svp_stats.h"
 #include "svp_target.h"
+#include "rt/probe_light.h"
 #include "../xrRender/SkeletonX.h"
 
 namespace
@@ -317,7 +318,9 @@ void CRender::renderMainHud(bool clearGraph)
 		const bool exact_pose = !clearGraph && scope_svp_enabled >= 2 && ps_r__svp_weapon_continuity && Device.true_pip_on;
 		SvpHudPoseScope pose(exact_pose ? ESvpHudPose::frozen_history : ESvpHudPose::live);
 		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_HUD);
+		probe_light::BeginGunMark(Target);
 		GMBase.r_dsgraph_render_hud(clearGraph);
+		probe_light::StopGunMark();
 		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_HUD);
 	}
 

@@ -10,6 +10,7 @@
 
 #include "xrServer_Objects_ALife.h"
 #include "profiler.h"
+#include <array>
 
 #pragma warning(push)
 #pragma warning(disable:4995)
@@ -24,6 +25,8 @@ public:
 
 protected:
 	OBJECT_REGISTRY m_objects;
+	// The same objects by id, for script lookups. m_objects stays the owner: every insert and erase updates both.
+	std::array<CSE_ALifeDynamicObject*, 65536> m_object_by_id{};
 
 private:
 	void save(IWriter& memory_stream, CSE_ALifeDynamicObject* object, u32& object_count);
@@ -41,6 +44,7 @@ public:
 	IC void add(CSE_ALifeDynamicObject* object);
 	IC void remove(const ALife::_OBJECT_ID& id, bool no_assert = false);
 	IC CSE_ALifeDynamicObject* object(const ALife::_OBJECT_ID& id, bool no_assert = false) const;
+	IC CSE_ALifeDynamicObject* object_by_id(ALife::_OBJECT_ID id) const { return m_object_by_id[id]; }
 	IC const OBJECT_REGISTRY& objects() const;
 	IC OBJECT_REGISTRY& objects();
 };

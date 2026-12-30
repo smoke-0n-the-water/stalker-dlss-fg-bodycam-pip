@@ -8,6 +8,7 @@
 #include "../xrcdb/ISpatial.h"
 #include "IGame_Persistent.h"
 #include "render.h"
+#include "x_ray.h"
 #include "xr_object.h"
 
 #include "../Include/xrRender/DrawUtils.h"
@@ -150,6 +151,28 @@ void _draw_cam_pos(CGameFont* pFont)
 	pFont->Out(10, 600, "CAMERA POSITION:  [%3.2f,%3.2f,%3.2f]", VPUSH(Device.vCameraPosition));
 	pFont->SetHeight(sz);
 	pFont->OnRender();
+}
+
+// Ray tracing waits for its shaders (probe_light::OnFrame): the frame that said so last, and how far they are.
+ENGINE_API u32 g_rt_prepare_frame = 0;
+ENGINE_API u32 g_rt_prepare_percent = 0;
+ENGINE_API u32 g_rt_neural_frame = 0; // the last frame ray tracing says that neural rendering keeps it off
+
+static void draw_rt_prepare()
+{
+	const bool neural = g_rt_neural_frame && g_rt_neural_frame == Device.dwFrame;
+	const bool prepare = g_rt_prepare_frame && g_rt_prepare_frame == Device.dwFrame;
+	if ((!neural && !prepare) || !pApp || !pApp->pFontSystem) return;
+	CGameFont& font = *pApp->pFontSystem;
+	font.Clear();
+	font.SetColor(color_rgba(230, 230, 230, 255));
+	font.SetAligment(CGameFont::alCenter);
+	font.OutSet(Device.dwWidth * .5f, Device.dwHeight * .12f);
+	if (neural)
+		font.OutNext("Ray tracing is off while Neural Rendering is on. Turn Neural Rendering off to use it.");
+	else
+		font.OutNext("Preparing ray tracing (first time only): %u%%", g_rt_prepare_percent);
+	font.OnRender();
 }
 
 void CStats::Show()
@@ -425,6 +448,7 @@ void CStats::Show()
 		pFont->OnRender();
 	};
 
+	draw_rt_prepare();
 	if (/*psDeviceFlags.test(rsStatistic) ||*/ psDeviceFlags.test(rsCameraPos))
 	{
 		_draw_cam_pos(pFont);

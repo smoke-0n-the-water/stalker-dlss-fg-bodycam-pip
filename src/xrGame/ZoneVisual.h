@@ -15,6 +15,7 @@ public:
 	virtual void SwitchZoneState(EZoneState new_state);
 	virtual void Load(LPCSTR section);
 	virtual void UpdateBlowout();
+	virtual Fvector spatial_sector_point();
 protected:
 private:
 };

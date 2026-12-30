@@ -142,7 +142,7 @@ void CRenderTarget::svp_objective_hud_prepare(bool svp_follows)
 	// F8: this view draws HUD-frame matrices, so the eye and the camera are taken in the HUD frame; the camera
 	// build measured its near plane through this same view
 	extern Fvector g_svp_cam_pos_hud;
-	svp_objective_hud_view(Device.matrices[1].mProject, g_svp_cam_pos_hud, s_svp_objective_hud.view, s_svp_objective_hud.projection);
+	svp_objective_hud_view(Device.matrices[1].mProjectHud, g_svp_cam_pos_hud, s_svp_objective_hud.view, s_svp_objective_hud.projection);
 	// The weapon is part of the sight, as the reticle is: it maps through the authored lens chart and so
 	// grows and shrinks with the glass at every ADS closeness, while the world image keeps its magnification.
 	s_svp_objective_hud.projection._11 /= vp.svp_reticle_scale;

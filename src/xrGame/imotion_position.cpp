@@ -300,6 +300,25 @@ void imotion_position::state_end()
 	update_callback.motion = 0;
 	KA->SetUpdateTracksCalback(0);
 
+	// the animation can play on after this motion is deleted
+	struct clear_callback : public IterateBlendsCallback, private xray::noncopyable
+	{
+		void* const param;
+
+		clear_callback(void* p): param(p)
+		{
+		}
+
+		virtual void operator ()(CBlend& B)
+		{
+			if (B.CallbackParam != param)
+				return;
+			B.Callback = 0;
+			B.CallbackParam = 0;
+		}
+	} clear_blends(static_cast<interactive_motion*>(this));
+	KA->LL_IterateBlends(clear_blends);
+
 #if 0
 
 			DBG_OpenCashedDraw();

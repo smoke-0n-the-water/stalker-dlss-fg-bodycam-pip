@@ -4,6 +4,7 @@
 
 #include 	"SkeletonCustom.h"
 #include	"SkeletonX.h"
+#include	"WallmarksEngine.h"
 #include	"../../xrEngine/fmesh.h"
 #ifndef _EDITOR
 #include	"../../xrEngine/Render.h"
@@ -106,9 +107,11 @@ CKinematics::CKinematics()
 
 CKinematics::~CKinematics()
 {
-	IBoneInstances_Destroy();
 	// wallmarks
 	ClearWallmarks();
+	if (::RImplementation.Wallmarks)
+		::RImplementation.Wallmarks->RemoveSkeletonWallmarksFromModel(this);
+	IBoneInstances_Destroy();
 
 	if (m_lod)
 	{
@@ -831,9 +834,12 @@ struct zero_wm_pred
 void CKinematics::CalculateWallmarks()
 {
 	PROF_EVENT("Calculate Wallmarks", PROF_CAT(VFX));
-	xrCriticalSectionGuard guard(wallmarks_cs);
-	if (!wallmarks.empty() && (wm_frame != RDEVICE.dwFrame))
+	SkeletonWMVec visible;
 	{
+		xrCriticalSectionGuard guard(wallmarks_cs);
+		if (wallmarks.empty() || wm_frame == RDEVICE.dwFrame)
+			return;
+
 		wm_frame = RDEVICE.dwFrame;
 		for (SkeletonWMVecIt it = wallmarks.begin(); it != wallmarks.end();)
 		{
@@ -851,7 +857,7 @@ void CKinematics::CalculateWallmarks()
 				// append wm to WallmarkEngine
 				if (::Render->ViewBase.testSphere_dirty(wm->m_Bounds.P, wm->m_Bounds.R))
 				{
-					::RImplementation.add_SkeletonWallmark(std::move(wm));
+					visible.push_back(std::move(wm));
 					it = wallmarks.erase(it);
 				}
 				else
@@ -867,6 +873,10 @@ void CKinematics::CalculateWallmarks()
 			}
 		}
 	}
+
+	// hand over without the lock, so it is never held together with the engine's
+	for (intrusive_ptr<CSkeletonWallmark>& wm : visible)
+		::RImplementation.add_SkeletonWallmark(std::move(wm));
 }
 
 // The bones a wallmark vertex really uses (same branches as the skinning below):
@@ -1207,8 +1217,8 @@ void CKinematics::AddGpuWound(const Fmatrix* parent_xform, const Fvector3& start
 	}
 }
 
-// The wounds are drawn by the body's own deferred pixel shader. A shader mod that replaces deffer_base_*
-// without gpu_blood_wounds.h has no gpu_wound_meta constant, and the wounds would be invisible.
+// The wounds are drawn by the body's own deferred pixel shader (deffer_body_*, see uber_deffer). A setup
+// without those files has no gpu_wound_meta constant, and the wounds would be invisible.
 bool CKinematics::SupportsGpuWounds() const
 {
 	static shared_str meta("gpu_wound_meta");

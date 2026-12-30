@@ -376,9 +376,7 @@ void CWallmarksEngine::AddSkeletonWallmark(const Fmatrix* xf, CKinematics* obj, 
 	}
 
 	RDEVICE.WaitSceneRendered(); // GameThread changes this only outside the scene render
-	lock.Enter();
-	obj->AddWallmark(xf, start, dir, sh, size, ttl);
-	lock.Leave();
+	obj->AddWallmark(xf, start, dir, sh, size, ttl); // takes the model's own wallmark lock
 }
 
 void CWallmarksEngine::AddSkeletonWallmark(intrusive_ptr<CSkeletonWallmark> wm)
@@ -424,7 +422,7 @@ ICF void FlushStream(ref_geom hGeom, ref_shader shader, u32& w_offset, FVF::LIT*
 	}
 }
 
-void CWallmarksEngine::RemoveSkeletonWallmarksFromObject(CKinematics* obj)
+void CWallmarksEngine::RemoveSkeletonWallmarksFromObject(const Fmatrix* xf)
 {
     xrCriticalSectionGuard g(lock);
     for (wm_slot* slot : marks)
@@ -433,10 +431,20 @@ void CWallmarksEngine::RemoveSkeletonWallmarksFromObject(CKinematics* obj)
         (
             slot->skeleton_items.begin(),
             slot->skeleton_items.end(),
-            [obj](const intrusive_ptr<CSkeletonWallmark>& wm) { return wm && wm->Parent() == obj; }
+            [xf](const intrusive_ptr<CSkeletonWallmark>& wm) { return wm && wm->XFORM() == xf; }
         ),
         slot->skeleton_items.end()
         );
+    }
+}
+
+void CWallmarksEngine::RemoveSkeletonWallmarksFromModel(const CKinematics* K)
+{
+    xrCriticalSectionGuard g(lock);
+    for (wm_slot* slot : marks)
+    {
+        auto& items = slot->skeleton_items;
+        items.erase(std::remove_if(items.begin(), items.end(), [K](const intrusive_ptr<CSkeletonWallmark>& wm) { return wm && wm->Parent() == K; }), items.end());
     }
 }
 
@@ -446,8 +454,8 @@ void CWallmarksEngine::UpdateWallmarks()
     if (marks.empty())
         return;
 
-    // Toggle the lock if update is going to be in a separate thread
-    // xrCriticalSectionGuard g(lock);
+    // models can be freed on the loading thread
+    xrCriticalSectionGuard g(lock);
     for (wm_slot* slot : marks)
     {
         // static wallmarks

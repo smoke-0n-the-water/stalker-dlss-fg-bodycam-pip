@@ -527,6 +527,22 @@ int get_ref_count(IUnknown* ii)
 		return 0;
 }
 
+extern Fvector3 ssfx_wetness_multiplier;
+
+// seconds to fully wet or dry at multiplier 1
+static const float WETNESS_CHANGE_TIME = 166.f;
+
+// Also while the weather editor holds the weather: its rain falls, so it wets the ground
+static void UpdateWetness(float& wetness, float rain_density)
+{
+	if (rain_density > 0.f)
+		wetness += rain_density * ssfx_wetness_multiplier.x * Device.fTimeDelta / WETNESS_CHANGE_TIME;
+	else
+		wetness -= ssfx_wetness_multiplier.y * Device.fTimeDelta / WETNESS_CHANGE_TIME;
+
+	clamp(wetness, 0.f, 1.f);
+}
+
 void CEnvironment::lerp(float& current_weight)
 {
 	if (bWFX && (wfx_time <= 0.f)) StopWFX();
@@ -553,6 +569,7 @@ void CEnvironment::lerp(float& current_weight)
 	// final lerp
 	if (!m_paused)
 		CurrentEnv->lerp(this, *Current[0], *Current[1], current_weight, EM, mpower);
+	UpdateWetness(wetness_factor, CurrentEnv->rain_density);
 
 	//Msg("Puddles amount: %f", wetness_factor);
 }

@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r__dsgraph_bus_mask.h"
+#include "../xrRenderPC_R4/rt/probe_light.h"
 
 #include "../../xrEngine/render.h"
 #include "../../xrEngine/irenderable.h"
@@ -9,6 +10,7 @@
 
 #include "FBasicVisual.h"
 #include "CHudInitializer.h"
+#include "svp_depth_split.h"
 
 #include "fhierrarhyvisual.h"
 #include "SkeletonCustom.h"
@@ -305,6 +307,9 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 
     if constexpr (!BusMask)
         std::sort(graph.begin(), graph.end());
+#ifdef USE_DX11
+	const bool lit_particles = !BusMask && probe_light::BeginParticles(RImplementation.Target);
+#endif
 
 	for (auto& item : graph)
 	{
@@ -396,6 +401,11 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 #endif
 		RImplementation.apply_object(item.pObject);
 		RImplementation.apply_lmaterial();
+#ifdef USE_DX11
+		if constexpr (!BusMask)
+			if (probe_light::g_markGun) probe_light::MarkHudItem(item.bus_tag & ShaderBus::hud_lens ? u8(hud_unknown) : item.hud_role);
+		if (lit_particles) probe_light::g_particlePass = item.pSE->passes[0]._get();
+#endif
 		//if (item.b_hud_mode)
 		//{
 		//	//new feature
@@ -409,6 +419,9 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 		}
 #endif
 	}
+#ifdef USE_DX11
+	if (lit_particles) probe_light::EndParticles();
+#endif
 
 	if (_clear)
 		graph.clear();
@@ -427,6 +440,8 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 	RCache.set_xform_world_prev(Fidentity);
 	if (!static_geometry)
 		prune_dynamic_world_prev();
+	// smoke is drawn here: particles are never strictly sorted
+	const bool lit_particles = !BusMask && !static_geometry && _priority == 1 && !queues[1][0].empty() && probe_light::BeginParticles(RImplementation.Target);
 #endif
 
 	for (u32 iPass = 0; iPass < SHADER_PASSES_MAX; ++iPass)
@@ -578,7 +593,17 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 			if constexpr (BusMask)
 				bus_mask_apply(value);
 #endif
+#ifdef USE_DX11
+			if (lit_particles && item.pVisual->dcast_ParticleCustom())
+			{
+				probe_light::g_particlePass = item.pSE->passes[iPass]._get();
+				pVS = nullptr; // it may get another one
+			}
+#endif
 			item.pVisual->Render(LOD);
+#ifdef USE_DX11
+			if (lit_particles) probe_light::g_particlePass = nullptr;
+#endif
 		}
 
 		if (_clear)
@@ -589,6 +614,7 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 	}
 
 #ifdef USE_DX11
+	if (lit_particles) probe_light::EndParticles();
 	if (!static_geometry)
 		RCache.set_xform_world_prev(Fidentity);
 #endif
@@ -1358,7 +1384,7 @@ void CDSGraphManager::r_dsgraph_render_svp_lasers(bool include_world_lasers)
 			RCache.set_CullMode(CULL_CCW);
 			RCache.set_Stencil(FALSE);
 			RCache.set_ColorWriteEnable();
-			r_dsgraph_render_graph_sorted(hud_laser_beams, true);
+			svp_draw_split([&](bool last) { r_dsgraph_render_graph_sorted(hud_laser_beams, last); });
 			// Composite the isolated beam additively with exclusive edge-to-center optical blur.
 			T->svp_laser_beam_blur_composite(savedRT0);
 			T->u_setrt(T->Width, T->Height, savedRT0, savedRT1, savedRT2, savedZB);
@@ -1366,7 +1392,7 @@ void CDSGraphManager::r_dsgraph_render_svp_lasers(bool include_world_lasers)
 		else
 		{
 			RImplementation.rmNormal();
-			r_dsgraph_render_graph_sorted(hud_laser_beams, true);
+			svp_draw_split([&](bool last) { r_dsgraph_render_graph_sorted(hud_laser_beams, last); });
 		}
 	}
 	if (!hud_laser_dots.empty())
@@ -1588,7 +1614,7 @@ void CDSGraphManager::r_dsgraph_render_sorted_hud()
 			if (!classify_svp_laser_item(item, is_dot))
 				non_laser_hud.push_back(item);
 		}
-		r_dsgraph_render_graph_sorted(non_laser_hud, true);
+		svp_draw_split([&](bool last) { r_dsgraph_render_graph_sorted(non_laser_hud, last); });
 		if (clear_hud)
 			RGraph.mapHUDSorted.Sorted.clear();
 	}
@@ -1626,12 +1652,18 @@ void CDSGraphManager::r_dsgraph_render_emissive(bool clear, bool renderHUD)
 		RImplementation.rmNear();
 	s_svp_objective_suppress_wpnfx = objective_hud;
 	s_svp_objective_hud_bucket = objective_hud ? "emissive" : nullptr;
-	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Emissive, clear);
+	if (objective_hud)
+		svp_draw_split([&](bool last) { r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Emissive, clear && last); });
+	else
+		r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Emissive, clear);
 	
 	if (renderHUD)
 	{
 		s_svp_objective_hud_bucket = objective_hud ? "sorted" : nullptr;
-		r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Sorted, false);
+		if (objective_hud)
+			svp_draw_split([&](bool) { r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Sorted, false); });
+		else
+			r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Sorted, false);
 	}
 	s_svp_objective_suppress_wpnfx = false;
 	s_svp_objective_hud_bucket = nullptr;
@@ -1649,12 +1681,16 @@ void CDSGraphManager::r_dsgraph_render_water_ssr()
 	static shared_str c_cam_pos = "cam_pos";
 	static shared_str c_m_current = "m_current";
 	static shared_str c_m_previous = "m_previous";
+	const bool rt_reflections = probe_light::Reflecting(RImplementation.Target);
 	for (auto& N : RGraph.mapWater)
 	{
 		dxRender_Visual* V = N.pVisual;
 		VERIFY(V);
 
-		RCache.set_Shader(RImplementation.Target->s_ssfx_water_ssr);
+		ref_shader water = rt_reflections ? probe_light::WaterShader() : RImplementation.Target->s_ssfx_water_ssr;
+		RCache.set_Shader(water);
+		if (rt_reflections)
+			probe_light::SetReflectionConstants();
 
 		RCache.set_xform_world(*N.pMatrix);
 		RImplementation.apply_object(N.pObject);
@@ -1737,7 +1773,10 @@ void CDSGraphManager::r_dsgraph_render_wmarks()
 		RImplementation.rmNear();
 	s_svp_objective_suppress_wpnfx = objective_hud;
 	s_svp_objective_hud_bucket = objective_hud ? "wmark" : nullptr;
-	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Wmark, clear_wmark);
+	if (objective_hud)
+		svp_draw_split([&](bool last) { r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Wmark, clear_wmark && last); });
+	else
+		r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Wmark, clear_wmark);
 	s_svp_objective_suppress_wpnfx = false;
 	s_svp_objective_hud_bucket = nullptr;
 	RImplementation.rmNormal();
@@ -1775,7 +1814,10 @@ void CDSGraphManager::r_dsgraph_render_distort()
 		RImplementation.rmNear();
 	s_svp_objective_suppress_wpnfx = objective_hud;
 	s_svp_objective_hud_bucket = objective_hud ? "distort" : nullptr;
-	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Distort, _clear);
+	if (objective_hud)
+		svp_draw_split([&](bool last) { r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Distort, _clear && last); });
+	else
+		r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Distort, _clear);
 	s_svp_objective_suppress_wpnfx = false;
 	s_svp_objective_hud_bucket = nullptr;
 	RImplementation.rmNormal();

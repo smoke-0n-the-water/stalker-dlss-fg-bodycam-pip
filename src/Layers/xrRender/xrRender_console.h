@@ -25,26 +25,47 @@ enum
 };
 extern ECORE_API u32 ps_r_upscaler_sunshafts;
 extern ECORE_API int ps_r_dlss_hdr_input;
-#if defined(USE_DX11)
-// 1 = allow probing NGX/DLSS/DLSS-G on non-NVIDIA GPUs (e.g. AMD with proxy/reimplementation); needs vid_restart.
-extern ECORE_API int ps_r_dlss_allow_non_nvidia;
-// 0=off, 1=auto (detect Wine/Proton), 2=linux, 3=windows; needs vid_restart.
-extern ECORE_API u32 ps_r_amd_dlss5_mode;
-extern ECORE_API xr_token amd_dlss5_mode_token[];
-extern ECORE_API bool r_amd_dlss5_is_wine_proton();
-extern ECORE_API u32 r_amd_dlss5_effective_os(); // returns 0 (off), 2 (linux), or 3 (windows)
-extern ECORE_API bool r_amd_dlss5_allow_non_nvidia();
-#endif
 #ifdef XR_DX12_BRIDGE
 // 1 = run DLSS SR on D3D12PresentBridge (NVSDK_NGX_D3D12_*) instead of DX11 NGX (falls back to DX11).
 extern ECORE_API int ps_r_dlss_dx12;
-// 1 = allow loading a local <exe_dir>\d3d12.dll proxy before System32.
-extern ECORE_API int ps_r_dx12_allow_local_dll;
 // 1 = warn instead of rejecting unsigned amd_fidelityfx_loader_dx12.dll / sl.interposer.dll proxies.
 extern ECORE_API int ps_r_upscaler_allow_unsigned_proxy;
-extern ECORE_API bool r_amd_dlss5_use_dlss_dx12();
-extern ECORE_API bool r_amd_dlss5_allow_unsigned_proxy();
-extern ECORE_API bool r_amd_dlss5_allow_local_d3d12();
+// Native Neural Rendering (r_nnr_*) cvars.
+extern ECORE_API int ps_r_nnr_enable;
+extern ECORE_API int ps_r_nnr_model;
+extern ECORE_API int ps_r_nnr_style;
+extern ECORE_API int ps_r_nnr_style_grade;
+extern ECORE_API float ps_r_nnr_intensity;
+extern ECORE_API float ps_r_nnr_detail_strength;
+extern ECORE_API float ps_r_nnr_color_strength;
+extern ECORE_API float ps_r_nnr_local_tone;
+extern ECORE_API float ps_r_nnr_local_structure;
+extern ECORE_API float ps_r_nnr_skin_structure;
+extern ECORE_API int ps_r_nnr_auto_mask;
+extern ECORE_API float ps_r_nnr_scale;
+extern ECORE_API int ps_r_nnr_passes;
+extern ECORE_API int ps_r_nnr_cascade_detail;
+extern ECORE_API int ps_r_nnr_anti_halo;
+extern ECORE_API float ps_r_nnr_anti_halo_margin;
+extern ECORE_API int ps_r_nnr_temporal;
+extern ECORE_API float ps_r_nnr_history_strength;
+extern ECORE_API int ps_r_nnr_history_precision;
+extern ECORE_API int ps_r_nnr_use_depth;
+extern ECORE_API float ps_r_nnr_smooth_threshold;
+extern ECORE_API float ps_r_nnr_smooth_strength;
+extern ECORE_API int ps_r_nnr_smooth_residual;
+extern ECORE_API float ps_r_nnr_max_ratio;
+extern ECORE_API float ps_r_nnr_white_point;
+extern ECORE_API int ps_r_nnr_linear_input;
+extern ECORE_API int ps_r_nnr_enlarge_mode;
+extern ECORE_API int ps_r_nnr_classic_scaler;
+extern ECORE_API int ps_r_nnr_preprocess;
+extern ECORE_API int ps_r_nnr_preprocess_exposure;
+extern ECORE_API float ps_r_nnr_preprocess_bias_ev;
+extern ECORE_API int ps_r_nnr_preprocess_curve;
+extern ECORE_API float ps_r_nnr_preprocess_contrast;
+extern ECORE_API float ps_r_nnr_preprocess_saturation;
+extern ECORE_API int ps_r_nnr_aco;
 #endif
 #if defined(USE_DX11)
 // 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable).
@@ -259,6 +280,9 @@ extern ECORE_API int ps_r__light_shadow_cache_vram_pct;
 // true when the static shadow cache can keep lights (lights_render.cpp)
 bool light_shadow_cache_active();
 extern ECORE_API int ps_r__spike_log;
+extern ECORE_API int ps_r_rt;
+extern ECORE_API float ps_r_rt_gi_strength;
+extern ECORE_API int ps_r_rt_debug;
 // Main-thread render times of the current frame, for the r__spike_log line (r4_R_render.cpp)
 struct FrameSpikeTimes
 {

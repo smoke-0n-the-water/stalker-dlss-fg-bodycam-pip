@@ -3,6 +3,7 @@
 
 #include	"xrRender_console.h"
 #include	"dxRenderDeviceRender.h"
+#include	"rt_streaks.h"
 
 #include "../../build_config_defines.h"
 #include "Debug/renderdoc_app.h" // r__rdc_capture
@@ -37,42 +38,6 @@ xr_token upscaler_sunshafts_token[] = {
     {"raw", UPSCALER_SUNSHAFTS_RAW}, {nullptr, 0}
 };
 int ps_r_dlss_hdr_input = 1;
-#if defined(USE_DX11)
-// 1 = allow probing NGX/DLSS/DLSS-G on non-NVIDIA GPUs when a proxy/reimplementation is installed; needs vid_restart.
-int ps_r_dlss_allow_non_nvidia = 0;
-// 0=off, 1=auto (detect Wine/Proton), 2=linux, 3=windows; needs vid_restart.
-u32 ps_r_amd_dlss5_mode = 0;
-xr_token amd_dlss5_mode_token[] = {
-	{"off", 0},
-	{"auto", 1},
-	{"linux", 2},
-	{"windows", 3},
-	{nullptr, 0}
-};
-
-bool r_amd_dlss5_is_wine_proton()
-{
-	static const bool isWine = []() {
-		HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-		return ntdll != nullptr && GetProcAddress(ntdll, "wine_get_version") != nullptr;
-	}();
-	return isWine;
-}
-
-u32 r_amd_dlss5_effective_os()
-{
-	if (ps_r_amd_dlss5_mode == 1u)
-		return r_amd_dlss5_is_wine_proton() ? 2u : 3u;
-	if (ps_r_amd_dlss5_mode == 2u || ps_r_amd_dlss5_mode == 3u)
-		return ps_r_amd_dlss5_mode;
-	return 0u;
-}
-
-bool r_amd_dlss5_allow_non_nvidia()
-{
-	return ps_r_dlss_allow_non_nvidia != 0 || ps_r_amd_dlss5_mode != 0;
-}
-#endif
 #if defined(USE_DX11)
 // 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable).
 int ps_r_upscaler_no_ads_reset = 1;
@@ -196,13 +161,15 @@ xr_token screenshot_mode_token [ ] = {
 u32 ps_r_frame_generation = 0;
 int ps_r_fg_diagnostics = 0; // Latched at bridge creation.
 // dlss = DLSS 2x; dlss3x/dlss4x ask Streamline for 2/3 generated frames (RTX 50, or
-// RTX 20/30/40 with an MFG unlock). Ids 1/3/4 are DLSS, 2 stays FSR so saved configs keep working.
-static xr_token frame_generation_token[] = {{"off",0},{"dlss",1},{"dlss3x",3},{"dlss4x",4},{"fsr",2},{nullptr,0}};
+// RTX 20/30/40 with an MFG unlock). fsr = FSR 2x; fsr3x..fsr6x ask NoExcuse-FG for 2..5
+// generated frames. Ids 1/3/4 are DLSS, 2 stays FSR so saved configs keep working.
+static xr_token frame_generation_token[] = {{"off",0},{"dlss",1},{"dlss3x",3},{"dlss4x",4},{"fsr",2},{"fsr3x",5},{"fsr4x",6},{"fsr5x",7},{"fsr6x",8},{nullptr,0}};
 // Frame generation while a true-PiP scope is up (r__svpscope 2, scope aimed). same = keep
 // r_frame_generation; off = pause generation while scoped; dlss/dlss3x/dlss4x = that DLSS-G
-// multiplier while scoped. Only meaningful with r_frame_generation on; FSR has a fixed 2x.
+// multiplier while scoped; fsr/fsr3x..fsr6x = that FSR MFG multiplier while scoped.
+// Only meaningful with r_frame_generation on.
 u32 ps_r_frame_generation_pip = 0;
-static xr_token frame_generation_pip_token[] = {{"same",0},{"off",1},{"dlss",2},{"dlss3x",3},{"dlss4x",4},{nullptr,0}};
+static xr_token frame_generation_pip_token[] = {{"same",0},{"off",1},{"dlss",2},{"dlss3x",3},{"dlss4x",4},{"fsr",5},{"fsr3x",6},{"fsr4x",7},{"fsr5x",8},{"fsr6x",9},{nullptr,0}};
 static bool FrameGenerationPipSupported(unsigned id); // defined after DlssIntegration.h is included
 // Developer test for frame generation afterimages: a centred square, this percent of the
 // screen height from centre to edge, is filled from its border in the HUD-less image
@@ -216,6 +183,8 @@ int ps_r_fg_laser_fill_view = 0;
 // The most generated frames DLSS-G last reported (1 = 2x only), 0 = never started.
 // Hides 3x/4x in sessions that start without DLSS-G; updated whenever it starts.
 int ps_r_fg_dlss_frames_max = 0;
+// The most generated frames FSR FG last reported (0 = unknown, 1 = stock 2x, up to 5 = NoExcuse-FG 6x).
+int ps_r_fg_fsr_frames_max = 0;
 // While frame generation runs: the most rendered frames in flight to the DX12 bridge, the one being built
 // included. Reflex cannot see the DX11 queue, which otherwise filled every bridge slot (0 = no cap).
 int ps_r_fg_queue_frames = 2;
@@ -225,30 +194,53 @@ int ps_r_fg_queue_frames = 2;
 // for G-SYNC/FreeSync displays; on a fixed-refresh composed swapchain a cap just under the refresh
 // repeats a frame every ~15 and looked less smooth than uncapped (Walter, 2026-12-17).
 u32 ps_r_smart_frame_cap = 0;
+// HDR output (DX12): the finished frame, still drawn in SDR, sent to the display as HDR10 (HdrOutput.h).
+// r_hdr needs vid_restart and HDR turned on in Windows; r_hdr_white is the brightness of SDR white in nits.
+int ps_r_hdr = 0;
+float ps_r_hdr_white = 200.f;
 // a token, so the menu can tell an engine that has it (an integer has no token list)
 static xr_token smart_frame_cap_token[] = {{"off", 0}, {"on", 1}, {nullptr, 0}};
 // DX12-only: AMD FSR through the bridge (FSR 4 on supported Radeon GPUs).
 static xr_token upscaler_token_dx12[] = {{"off", 0}, {"dlss", 1}, {"fsr3", 2}, {"fsr4", 3}, {nullptr, 0}};
 // Opt-in DX12/AMD proxy controls (all default 0 for zero regression).
 int ps_r_dlss_dx12 = 0;
-int ps_r_dx12_allow_local_dll = 0;
 int ps_r_upscaler_allow_unsigned_proxy = 0;
-#if defined(USE_DX11)
-bool r_amd_dlss5_use_dlss_dx12()
-{
-	return ps_r_dlss_dx12 != 0 || ps_r_amd_dlss5_mode != 0;
-}
-
-bool r_amd_dlss5_allow_unsigned_proxy()
-{
-	return ps_r_upscaler_allow_unsigned_proxy != 0 || ps_r_amd_dlss5_mode != 0;
-}
-
-bool r_amd_dlss5_allow_local_d3d12()
-{
-	return ps_r_dx12_allow_local_dll != 0 || r_amd_dlss5_effective_os() == 3u;
-}
-#endif
+// Native Neural Rendering (r_nnr_*) cvars.
+int ps_r_nnr_enable = 0;
+int ps_r_nnr_model = 0;
+int ps_r_nnr_style = 2;
+int ps_r_nnr_style_grade = 1;
+float ps_r_nnr_intensity = 1.0f;
+float ps_r_nnr_detail_strength = 1.0f;
+float ps_r_nnr_color_strength = 1.0f;
+float ps_r_nnr_local_tone = 1.0f;
+float ps_r_nnr_local_structure = 1.0f;
+float ps_r_nnr_skin_structure = -1.0f;
+int ps_r_nnr_auto_mask = 1;
+float ps_r_nnr_scale = 1.0f;
+int ps_r_nnr_passes = 1;
+int ps_r_nnr_cascade_detail = 0;
+int ps_r_nnr_anti_halo = 0;
+float ps_r_nnr_anti_halo_margin = 0.05f;
+int ps_r_nnr_temporal = 1;
+float ps_r_nnr_history_strength = 1.0f;
+int ps_r_nnr_history_precision = 0;
+int ps_r_nnr_use_depth = 0;
+float ps_r_nnr_smooth_threshold = 0.0f;
+float ps_r_nnr_smooth_strength = 0.0f;
+int ps_r_nnr_smooth_residual = 0;
+float ps_r_nnr_max_ratio = 2.0f;
+float ps_r_nnr_white_point = 1.0f;
+int ps_r_nnr_linear_input = 0;
+int ps_r_nnr_enlarge_mode = 0;
+int ps_r_nnr_classic_scaler = 1;
+int ps_r_nnr_preprocess = 0;
+int ps_r_nnr_preprocess_exposure = 1;
+float ps_r_nnr_preprocess_bias_ev = 0.0f;
+int ps_r_nnr_preprocess_curve = 3;
+float ps_r_nnr_preprocess_contrast = 1.0f;
+float ps_r_nnr_preprocess_saturation = 1.0f;
+int ps_r_nnr_aco = 1;
 #endif
 
 
@@ -434,6 +426,39 @@ int ps_r__light_shadow_cache_mb = -1;
 int ps_r__light_shadow_cache_vram_pct = 95;
 // 1 logs frames whose main-thread render time is far over the recent average, split by phase ([FrameSpike]).
 int ps_r__spike_log = 0;
+// Probe Light (docs/probe_light): ray traced indirect light, in the DX12 and DX11-AVX exes
+int ps_r_rt = 0;
+float ps_r_rt_flashlight = 1.f; // bounced light of the player's flashlight, needs r_rt 1: 0 = off, 1 = true to its beam, more = stronger
+float ps_r_rt_gi_strength = 1.f;
+float ps_r_rt_bounce = 1.f; // colour of the bounced light, needs r_rt 1: 0 = as the surfaces are painted, more = they tint it more and bounce more of the sun
+int ps_r_rt_reflections = 0; // docs/rt_reflections: water and puddles, needs r_rt 1
+int ps_r_rt_gun = 2; // the held gun, needs r_rt 1: 1 = mirrors the light of the room, 2 = all of it gets rays too (r_rt_reflections 1)
+float ps_r_rt_gun_shine = 0.1f; // with r_rt_gun 2: 0 = as smooth as its textures say, 1 would be polished metal, more than 0.3 looks bad (Walter)
+int ps_r_rt_tree_leaves = 1; // needs r_rt_reflections 1: trees in reflections with every leaf cut out; 0 = as few whole triangles, cheaper
+float ps_r_rt_puddle_ripples = .1f; // needs r_rt_reflections 1: how much the ripples bend what puddles mirror; 0 = a level mirror, 1 = as the installed shaders
+float ps_r_rt_wet = 2.f; // needs r_rt_reflections 1: open ground and roads mirror while they are wet; 0 = off, 1 = like a film of water, more = stronger
+int ps_r_rt_fog_weather = 1; // with r_rt_fog: the weather's fog takes the light of the room inside buildings
+int ps_r_rt_fog = 0; // docs/rt_fog: traced sun beams and room haze in place of the installed sun shafts, needs r_rt 1
+float ps_r_rt_fog_density = .07f; // how thick the haze is; Walter picked .07 in game
+float ps_r_rt_fog_lamps = .35f; // halos and beams of lamps and fires; 0 = none, the installed lamp beams stay
+float ps_r_rt_fog_flashlight = 1.f; // the same for the player's flashlight
+int ps_r_rt_particles = 0; // docs/rt_particles: smoke, dust and debris take the light around them, needs r_rt_fog 1
+float ps_r_rt_particles_lift = 1.f; // how far strong light may lift them above their installed brightness, 0 = never
+float ps_r_rt_particles_min = 0.f; // the least share of their installed brightness that is left in the dark
+int ps_r_rt_tree_sway = 1; // the rays see trees move in the wind as the picture does, the near ones leaf by leaf; 0 = they stand still, cheaper
+int ps_r_rt_sun = 0; // docs/rt_sun: everything but grass shades the sun by rays, the shadow maps are drawn for grass and the PiP Scope only; needs r_rt 1, r_rt_reflections 1 and r_rt_fog 1
+int ps_r_rt_detail = 0; // docs/rt_detail: soft shading and colour from what is close by, on top of the installed corner shading; needs r_rt 1
+int ps_r_rt_lamps = 0; // docs/rt_lamps: the player's flashlight casts its shadows by rays, its shadow map is drawn for grass and the PiP Scope only; needs r_rt 1 and r_rt_reflections 1
+int ps_r_rt_lamp_shadows = 0; // the same for the three lamps and fires that light the picture most
+int ps_r_rt_lamp_shadows_all = 0; // with it: lamps the game gives no shadow count too, so they stop shining through walls
+float ps_r_rt_sun_soft = 0.3f; // how wide the sun is for them: 0 = hard edges everywhere, 1 = as the real one
+float ps_r_rt_sun_maps = .4f; // with r_rt_sun: the blur left on the shadow maps, 1 = as installed
+int ps_r_rt_tracers = 0; // docs/rt_tracers: every fifth round is a tracer that lights walls, haze and puddles on its way, the others have no streak; needs r_rt 1
+float ps_r_rt_tracers_light = .1f; // how bright they are
+float ps_r_rt_tracers_haze = .5f; // how strongly the haze around them glows, 0 = not at all; needs r_rt_fog 1
+xr_vector<RtStreak> g_rt_streaks;
+bool g_rt_streaks_on = false;
+int ps_r_rt_debug = 0; // 1 log the trace time every 5 seconds
 // Sun shadow cascade refresh: frames each far cascade reuses its last shadow map before drawing it again
 // (0 = every frame). The near cascade always redraws. A camera turn, move or sun change redraws at once.
 int ps_r__sun_cache_mid = 1;
@@ -838,6 +863,7 @@ float r_rain_k = 99.0f;
 
 #if defined(USE_DX11)
 #include "../xrRenderPC_R4/Dlss/DlssIntegration.h"
+#include "../xrRenderPC_R4/rt/probe_light.h"
 
 // Offers only choices this GPU/runtime supports to the options menu and console tips.
 // Parsing and saving keep the full list, so configs stay valid on other hardware,
@@ -877,10 +903,13 @@ static bool TexStreamBudgetSupported(unsigned id)
 }
 
 #ifdef XR_DX12_BRIDGE
-// same/off are always valid; the DLSS multipliers follow r_frame_generation's own support test.
+// same/off are always valid; the DLSS and FSR multipliers follow r_frame_generation's own support test.
 static bool FrameGenerationPipSupported(unsigned id)
 {
-    return id < 2 || dlss::FrameGenerationSupported(id == 2 ? 1u : id);
+    if (id < 2) return true;
+    if (id <= 4) return dlss::FrameGenerationSupported(id == 2 ? 1u : id);
+    if (id <= 9) return dlss::FrameGenerationSupported(id == 5 ? 2u : id - 1u);
+    return false;
 }
 #endif
 
@@ -899,6 +928,8 @@ public:
     {
         if (!HW.pDevice) { xr_strcpy(status, "unknown"); return; }
         dlss::SupportSummary(status, sizeof(status));
+        if (probe_light::Supported()) xr_strcat(status, " rt=1 rt_flashlight=1 rt_fog=1 rt_tracers=1 rt_bounce=1");
+        if (probe_light::ReflectionsSupported()) xr_strcat(status, " rt_reflections=1 rt_wet=1 rt_gun=1 rt_reflection_detail=1 rt_presets=1 rt_lamp_shadows=1");
     }
     void Save(IWriter*) override {}
 };
@@ -2356,14 +2387,53 @@ void xrRender_initconsole()
     CMD4(CCC_Integer, "r_fg_laser_fill", &ps_r_fg_laser_fill, 0, 1);
     CMD4(CCC_UnsavedInteger, "r_fg_laser_fill_view", &ps_r_fg_laser_fill_view, 0, 1);
     CMD4(CCC_Integer, "r_fg_dlss_frames_max", &ps_r_fg_dlss_frames_max, 0, 5);
+    CMD4(CCC_Integer, "r_fg_fsr_frames_max", &ps_r_fg_fsr_frames_max, 0, 5);
     CMD4(CCC_Integer, "r_fg_queue_frames", &ps_r_fg_queue_frames, 0, 3);
     CMD3(CCC_Token, "r_smart_frame_cap", &ps_r_smart_frame_cap, smart_frame_cap_token);
+#ifdef XR_DX12_BRIDGE
+    CMD4(CCC_Integer, "r_hdr", &ps_r_hdr, 0, 1);
+    CMD4(CCC_Float, "r_hdr_white", &ps_r_hdr_white, 80.f, 500.f);
+#endif
     // Run DLSS SR on D3D12PresentBridge (NVSDK_NGX_D3D12_*) instead of DX11 NGX; needs vid_restart.
     CMD4(CCC_Integer, "r_dlss_dx12", &ps_r_dlss_dx12, 0, 1);
-    // Allow loading a local <exe_dir>\d3d12.dll proxy before System32; needs vid_restart.
-    CMD4(CCC_Integer, "r_dx12_allow_local_dll", &ps_r_dx12_allow_local_dll, 0, 1);
     // Warn instead of hard-rejecting unsigned amd_fidelityfx_loader_dx12.dll / sl.interposer.dll proxies.
     CMD4(CCC_Integer, "r_upscaler_allow_unsigned_proxy", &ps_r_upscaler_allow_unsigned_proxy, 0, 1);
+    // Native Neural Rendering (r_nnr_*) cvars.
+    CMD4(CCC_Integer, "r_nnr_enable", &ps_r_nnr_enable, 0, 1);
+    CMD4(CCC_Integer, "r_nnr_model", &ps_r_nnr_model, 0, 3);
+    CMD4(CCC_Integer, "r_nnr_style", &ps_r_nnr_style, 0, 2);
+    CMD4(CCC_Integer, "r_nnr_style_grade", &ps_r_nnr_style_grade, 0, 1);
+    CMD4(CCC_Float, "r_nnr_intensity", &ps_r_nnr_intensity, 0.0f, 2.0f);
+    CMD4(CCC_Float, "r_nnr_detail_strength", &ps_r_nnr_detail_strength, 0.0f, 2.0f);
+    CMD4(CCC_Float, "r_nnr_color_strength", &ps_r_nnr_color_strength, 0.0f, 4.0f);
+    CMD4(CCC_Float, "r_nnr_local_tone", &ps_r_nnr_local_tone, 0.0f, 2.0f);
+    CMD4(CCC_Float, "r_nnr_local_structure", &ps_r_nnr_local_structure, 0.0f, 2.0f);
+    CMD4(CCC_Float, "r_nnr_skin_structure", &ps_r_nnr_skin_structure, -1.0f, 2.0f);
+    CMD4(CCC_Integer, "r_nnr_auto_mask", &ps_r_nnr_auto_mask, 0, 1);
+    CMD4(CCC_Float, "r_nnr_scale", &ps_r_nnr_scale, 0.25f, 1.0f);
+    CMD4(CCC_Integer, "r_nnr_passes", &ps_r_nnr_passes, 1, 6);
+    CMD4(CCC_Integer, "r_nnr_cascade_detail", &ps_r_nnr_cascade_detail, 0, 1);
+    CMD4(CCC_Integer, "r_nnr_anti_halo", &ps_r_nnr_anti_halo, 0, 1);
+    CMD4(CCC_Float, "r_nnr_anti_halo_margin", &ps_r_nnr_anti_halo_margin, 0.0f, 0.5f);
+    CMD4(CCC_Integer, "r_nnr_temporal", &ps_r_nnr_temporal, 0, 1);
+    CMD4(CCC_Float, "r_nnr_history_strength", &ps_r_nnr_history_strength, 0.0f, 1.0f);
+    CMD4(CCC_Integer, "r_nnr_history_precision", &ps_r_nnr_history_precision, 0, 1);
+    CMD4(CCC_Integer, "r_nnr_use_depth", &ps_r_nnr_use_depth, 0, 1);
+    CMD4(CCC_Float, "r_nnr_smooth_threshold", &ps_r_nnr_smooth_threshold, 0.0f, 1.0f);
+    CMD4(CCC_Float, "r_nnr_smooth_strength", &ps_r_nnr_smooth_strength, 0.0f, 1.0f);
+    CMD4(CCC_Integer, "r_nnr_smooth_residual", &ps_r_nnr_smooth_residual, 0, 1);
+    CMD4(CCC_Float, "r_nnr_max_ratio", &ps_r_nnr_max_ratio, 1.0f, 8.0f);
+    CMD4(CCC_Float, "r_nnr_white_point", &ps_r_nnr_white_point, 0.01f, 10.0f);
+    CMD4(CCC_Integer, "r_nnr_linear_input", &ps_r_nnr_linear_input, 0, 2);
+    CMD4(CCC_Integer, "r_nnr_enlarge_mode", &ps_r_nnr_enlarge_mode, 0, 2);
+    CMD4(CCC_Integer, "r_nnr_classic_scaler", &ps_r_nnr_classic_scaler, 0, 3);
+    CMD4(CCC_Integer, "r_nnr_preprocess", &ps_r_nnr_preprocess, 0, 1);
+    CMD4(CCC_Integer, "r_nnr_preprocess_exposure", &ps_r_nnr_preprocess_exposure, 0, 2);
+    CMD4(CCC_Float, "r_nnr_preprocess_bias_ev", &ps_r_nnr_preprocess_bias_ev, -8.0f, 8.0f);
+    CMD4(CCC_Integer, "r_nnr_preprocess_curve", &ps_r_nnr_preprocess_curve, 0, 6);
+    CMD4(CCC_Float, "r_nnr_preprocess_contrast", &ps_r_nnr_preprocess_contrast, 0.5f, 2.0f);
+    CMD4(CCC_Float, "r_nnr_preprocess_saturation", &ps_r_nnr_preprocess_saturation, 0.05f, 2.0f);
+    CMD4(CCC_Integer, "r_nnr_aco", &ps_r_nnr_aco, 0, 1);
 #endif
 	CMD3(CCC_Token, "r_fsr3_quality", &ps_r_fsr3_quality, fsr3_quality_token);
 	CMD3(CCC_Token, "r_dlss_preset", &ps_r_dlss_preset, dlss_preset_token);
@@ -2379,10 +2449,6 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r_upscaler_scope_after", &ps_r_upscaler_scope_after, 0, 1);
 	// Linear HDR input for DLSS, with a reversible curve around it; needs vid_restart
 	CMD4(CCC_Integer, "r_dlss_hdr_input", &ps_r_dlss_hdr_input, 0, 1);
-	// Allow probing NGX/DLSS/DLSS-G on non-NVIDIA GPUs when a proxy/reimplementation is installed; needs vid_restart
-	CMD4(CCC_Integer, "r_dlss_allow_non_nvidia", &ps_r_dlss_allow_non_nvidia, 0, 1);
-	// OS-aware AMD DLSS5 spoofing mode: off, auto (detect Wine/Proton), linux, windows; needs vid_restart
-	CMD3(CCC_Token, "r_amd_dlss5_mode", &ps_r_amd_dlss5_mode, amd_dlss5_mode_token);
 	// 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable)
 	CMD4(CCC_Integer, "r_upscaler_no_ads_reset", &ps_r_upscaler_no_ads_reset, 0, 1);
 	// 1 = upscaler input (render resolution, stretched), 2 = motion vectors
@@ -2588,6 +2654,36 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r__light_shadow_cache_mb", &ps_r__light_shadow_cache_mb, -1, 8192);
 	CMD4(CCC_Integer, "r__light_shadow_cache_vram_pct", &ps_r__light_shadow_cache_vram_pct, 0, 100);
 	CMD4(CCC_Integer, "r__spike_log", &ps_r__spike_log, 0, 1);
+	CMD4(CCC_Integer, "r_rt", &ps_r_rt, 0, 1);
+	CMD4(CCC_Float, "r_rt_gi_strength", &ps_r_rt_gi_strength, 0.f, 1.f);
+	CMD4(CCC_Float, "r_rt_bounce", &ps_r_rt_bounce, 0.f, 2.f);
+	CMD4(CCC_Float, "r_rt_flashlight", &ps_r_rt_flashlight, 0.f, 20.f);
+	CMD4(CCC_Integer, "r_rt_reflections", &ps_r_rt_reflections, 0, 1);
+	CMD4(CCC_Integer, "r_rt_gun", &ps_r_rt_gun, 0, 2);
+	CMD4(CCC_Float, "r_rt_gun_shine", &ps_r_rt_gun_shine, 0.f, 0.3f);
+	CMD4(CCC_Float, "r_rt_wet", &ps_r_rt_wet, 0.f, 5.f);
+	CMD4(CCC_Integer, "r_rt_tree_leaves", &ps_r_rt_tree_leaves, 0, 1);
+	CMD4(CCC_Float, "r_rt_puddle_ripples", &ps_r_rt_puddle_ripples, 0.f, 1.f);
+	CMD4(CCC_Integer, "r_rt_fog", &ps_r_rt_fog, 0, 1);
+	CMD4(CCC_Integer, "r_rt_fog_weather", &ps_r_rt_fog_weather, 0, 1);
+	CMD4(CCC_Float, "r_rt_fog_density", &ps_r_rt_fog_density, 0.f, 5.f);
+	CMD4(CCC_Float, "r_rt_fog_lamps", &ps_r_rt_fog_lamps, 0.f, 5.f);
+	CMD4(CCC_Float, "r_rt_fog_flashlight", &ps_r_rt_fog_flashlight, 0.f, 5.f);
+	CMD4(CCC_Integer, "r_rt_particles", &ps_r_rt_particles, 0, 1);
+	CMD4(CCC_Float, "r_rt_particles_lift", &ps_r_rt_particles_lift, 0.f, 2.f);
+	CMD4(CCC_Float, "r_rt_particles_min", &ps_r_rt_particles_min, 0.f, 1.f);
+	CMD4(CCC_Integer, "r_rt_tree_sway", &ps_r_rt_tree_sway, 0, 1);
+	CMD4(CCC_Integer, "r_rt_sun", &ps_r_rt_sun, 0, 1);
+	CMD4(CCC_Integer, "r_rt_detail", &ps_r_rt_detail, 0, 1);
+	CMD4(CCC_Integer, "r_rt_lamps", &ps_r_rt_lamps, 0, 1);
+	CMD4(CCC_Integer, "r_rt_lamp_shadows", &ps_r_rt_lamp_shadows, 0, 1);
+	CMD4(CCC_Integer, "r_rt_lamp_shadows_all", &ps_r_rt_lamp_shadows_all, 0, 1);
+	CMD4(CCC_Float, "r_rt_sun_soft", &ps_r_rt_sun_soft, 0.f, 5.f);
+	CMD4(CCC_Float, "r_rt_sun_maps", &ps_r_rt_sun_maps, 0.1f, 1.f);
+	CMD4(CCC_Integer, "r_rt_tracers", &ps_r_rt_tracers, 0, 1);
+	CMD4(CCC_Float, "r_rt_tracers_light", &ps_r_rt_tracers_light, 0.f, 5.f);
+	CMD4(CCC_Float, "r_rt_tracers_haze", &ps_r_rt_tracers_haze, 0.f, 2.f);
+	CMD4(CCC_Integer, "r_rt_debug", &ps_r_rt_debug, 0, 1);
 	CMD4(CCC_Integer, "r__sun_cache_mid", &ps_r__sun_cache_mid, 0, 3);
 	CMD4(CCC_Integer, "r__sun_cache_far", &ps_r__sun_cache_far, 0, 3);
 	CMD4(CCC_Integer, "r2_wait_sleep", &ps_r2_wait_sleep, 0, 1);

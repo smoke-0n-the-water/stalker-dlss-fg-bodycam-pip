@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "RenderDimensions.h"
+#include "../xrRenderPC_R4/rt/probe_light.h"
 
 
 IC bool SortLights(light* i, light* j)
@@ -220,7 +221,10 @@ void CRenderTarget::phase_ssfx_ssr()
 	RCache.Vertex.Unlock(4, g_combine->vb_stride);
 
 	// Draw COLOR
-	RCache.set_Element(s_ssfx_ssr->E[5]);
+	const bool rt_reflections = probe_light::Reflecting(this);
+	RCache.set_Element((rt_reflections ? probe_light::PuddleShader() : s_ssfx_ssr)->E[5]);
+	if (rt_reflections)
+		probe_light::SetGlossConstants();
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 	///////////////////////////////////////////////////////////////////////////
@@ -248,7 +252,9 @@ void CRenderTarget::phase_ssfx_ssr()
 	RCache.Vertex.Unlock(4, g_combine->vb_stride);
 
 	//Set pass
-	RCache.set_Element(s_ssfx_ssr->E[0]);
+	RCache.set_Element((rt_reflections ? probe_light::PuddleShader() : s_ssfx_ssr)->E[0]);
+	if (rt_reflections)
+		probe_light::SetReflectionConstants();
 	RCache.set_c("m_current", Matrix_current);
 	RCache.set_c("m_previous", Matrix_previous);
 	RCache.set_c("cam_pos", ::Random.randF(-1.0, 1.0), ::Random.randF(-1.0, 1.0), 0.0f, 0.0f);

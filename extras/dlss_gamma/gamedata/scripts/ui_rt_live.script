@@ -1,0 +1,186 @@
+-- Ray tracing window over the running game, like the one for gamma, contrast and brightness
+-- (ui_ctrl_lighting.script): every change is seen at once. Opened from the ray tracing section of the video
+-- options by modxml_dlss_options.script, which hands over its rows, presets and defaults.
+
+local order = {
+    "probe_light", "probe_light_strength", "rt_bounce", "rt_detail", "rt_flashlight",
+    "rt_reflections", "rt_puddle_ripples", "rt_tree_leaves", "rt_wet", "rt_gun", "rt_gun_shine",
+    "rt_sun", "rt_sun_soft", "rt_tree_sway", "rt_lamps", "rt_lamp_shadows",
+    "rt_fog", "rt_fog_density", "rt_fog_lamps", "rt_fog_flashlight", "rt_fog_weather", "rt_particles",
+    "rt_tracers", "rt_tracers_light", "rt_tracers_haze",
+}
+
+-- What has to be on for a setting to do anything, besides Probe Light. Its name is dim while it does nothing.
+local needs = {
+    rt_puddle_ripples = {"rt_reflections"}, rt_tree_leaves = {"rt_reflections"}, rt_wet = {"rt_reflections"},
+    rt_gun_shine = {"rt_reflections", "rt_gun"}, rt_lamps = {"rt_reflections"},
+    rt_lamp_shadows = {"rt_reflections"},
+    rt_sun = {"rt_reflections", "rt_fog"}, rt_sun_soft = {"rt_sun", "rt_reflections", "rt_fog"},
+    rt_fog_density = {"rt_fog"}, rt_fog_lamps = {"rt_fog"}, rt_fog_flashlight = {"rt_fog"},
+    rt_fog_weather = {"rt_fog"}, rt_particles = {"rt_fog"},
+    rt_tracers_light = {"rt_tracers"}, rt_tracers_haze = {"rt_tracers", "rt_fog"},
+}
+
+local function text_of(row, value)
+    for _, choice in ipairs(row.content) do
+        if choice[1] == value then return game.translate_string("ui_mm_lst_" .. choice[2]) end
+    end
+    return value
+end
+
+GUI = nil -- instance, don't touch
+function start(menu)
+    exec_console_cmd("main_menu off")
+    hide_hud_inventory()
+    if not GUI then GUI = UIRayTracingLive(menu) end
+    if not GUI:IsShown() then
+        GUI:Opened()
+        GUI:ShowDialog(true)
+        Register_UI("UIRayTracingLive", "ui_rt_live")
+    end
+end
+
+class "UIRayTracingLive" (CUIScriptWnd)
+
+function UIRayTracingLive:__init(menu) super()
+    self.menu = menu
+    self:InitControls()
+end
+
+function UIRayTracingLive:__finalize()
+end
+
+function UIRayTracingLive:InitControls()
+    self:SetWndRect(Frect():set(0, 0, 1024, 768))
+    self:SetAutoDelete(true)
+    local xml = CScriptXmlInit()
+    xml:ParseFile("ui_rt_live.xml")
+    self.dialog = xml:InitStatic("rt_live", self)
+    xml:InitFrame("rt_live:frame", self.dialog)
+    self.title = xml:InitStatic("rt_live:title", self.dialog)
+
+    local function button(node, name, text, parent, action)
+        local ctrl = xml:Init3tButton("rt_live:" .. node, parent)
+        if text then ctrl:TextControl():SetText(game.translate_string(text)) end
+        self:Register(ctrl, name)
+        self:AddCallback(name, ui_events.BUTTON_CLICKED, action, self)
+        return ctrl
+    end
+
+    for i, preset in ipairs(self.menu.presets) do
+        local ctrl = button("preset", "preset_" .. preset[1], "ui_mm_lst_rt_preset_" .. preset[1], self.dialog,
+            function() self:Set(preset[2]) end)
+        ctrl:SetWndPos(vector2():set(10 + (i - 1) * 70, 30))
+    end
+
+    self.rows = {}
+    local y = 60
+    for _, id in ipairs(order) do
+        local row = self.menu.row(id)
+        if row then
+            local line = xml:InitStatic("rt_live:line", self.dialog)
+            line:SetWndPos(vector2():set(10, y))
+            y = y + 19
+            local shown = {row = row, id = id, name = xml:InitStatic("rt_live:name", line)}
+            shown.name:TextControl():SetText(game.translate_string("ui_rt_live_" .. id))
+            if row.type == "track" then
+                shown.track = xml:InitTrackBar("rt_live:track", line)
+                shown.track:SetStep(row.step)
+                shown.track:SetOptFBounds(row.min, row.max)
+                shown.num = xml:InitTextWnd("rt_live:num", line)
+            else
+                shown.button = button("switch", "switch_" .. id, nil, line, function() self:Next(shown) end)
+            end
+            self.rows[#self.rows + 1] = shown
+        end
+    end
+
+    button("undo", "undo", "ui_rt_live_undo", self.dialog, function() self:Set(self.before) end)
+    button("reset", "reset", "ui_rt_live_reset", self.dialog, function()
+        local values = {}
+        for _, default in ipairs(self.menu.defaults) do values[default[1]] = default[2] end
+        self:Set(values)
+    end)
+    button("close", "close", "ui_rt_live_close", self.dialog, function() self:Close() end)
+end
+
+function UIRayTracingLive:Opened()
+    self.before = {}
+    for _, shown in ipairs(self.rows) do self.before[shown.id] = get_console_cmd(0, shown.row.cmd) end
+    self.changed = false
+    self:Refresh()
+end
+
+-- values by row id; what is not in there stays
+function UIRayTracingLive:Set(values)
+    for _, shown in ipairs(self.rows) do
+        local value = values[shown.id]
+        if value ~= nil then exec_console_cmd(shown.row.cmd .. " " .. value) end
+    end
+    self.changed = true
+    self:Refresh()
+end
+
+-- A switch goes on to its next choice, and from the last one back to the first.
+function UIRayTracingLive:Next(shown)
+    local content, value = shown.row.content, get_console_cmd(0, shown.row.cmd)
+    local at = 0
+    for i, choice in ipairs(content) do
+        if choice[1] == value then at = i end
+    end
+    self:Set({[shown.id] = content[at % #content + 1][1]})
+end
+
+-- Shows what the engine holds.
+function UIRayTracingLive:Refresh()
+    local values = {}
+    for _, shown in ipairs(self.rows) do
+        local row, value = shown.row, get_console_cmd(0, shown.row.cmd)
+        values[shown.id] = value
+        if shown.track then
+            shown.value = round_idp(clamp(tonumber(value) or row.min, row.min, row.max), 3)
+            shown.track:SetFValue(shown.value)
+            shown.num:SetText(tostring(shown.value))
+        else
+            shown.button:TextControl():SetText(text_of(row, value))
+        end
+    end
+    for _, shown in ipairs(self.rows) do
+        local works = values.probe_light ~= "0" and (shown.track or values[shown.id] ~= "0")
+        for _, id in ipairs(needs[shown.id] or {}) do works = works and values[id] ~= "0" end
+        local light = works and 230 or 120
+        shown.name:TextControl():SetTextColor(GetARGB(255, light, light, light))
+    end
+    self.title:TextControl():SetText(game.translate_string("ui_rt_live_title") .. ": " ..
+        game.translate_string("ui_mm_lst_rt_preset_" .. self.menu.preset()))
+end
+
+function UIRayTracingLive:Update()
+    CUIScriptWnd.Update(self)
+    for _, shown in ipairs(self.rows) do
+        if shown.track then
+            local value = round_idp(shown.track:GetFValue(), 3)
+            if value ~= shown.value then
+                shown.value = value
+                shown.num:SetText(tostring(value))
+                exec_console_cmd(shown.row.cmd .. " " .. value)
+                self.changed = true
+            end
+        end
+    end
+end
+
+function UIRayTracingLive:OnKeyboard(dik, keyboard_action)
+    local res = CUIScriptWnd.OnKeyboard(self, dik, keyboard_action)
+    if res == false and keyboard_action == ui_events.WINDOW_KEY_PRESSED and dik == DIK_keys.DIK_ESCAPE then
+        self:Close()
+    end
+    return res
+end
+
+function UIRayTracingLive:Close()
+    if self.changed then exec_console_cmd("cfg_save") end
+    self:HideDialog()
+    self:Show(false)
+    Unregister_UI("UIRayTracingLive")
+end

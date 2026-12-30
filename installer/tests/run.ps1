@@ -1914,59 +1914,70 @@ $scenarios['S71_glossy_debris_pip'] = {
     Check (-not (Test-Path -LiteralPath "$a\gp_debris_mat.ps")) "uninstall removes the debris copies"
 }
 
-# --- v0.8.0: GPU Blood built from the player's shaders, Trohm's fixes, near blur, optional blood art ---------
-$trohmAddon = 'Add-on - Trohm Blood and Shader Fixes'
-$xtrohm     = '9 - xTrohm Blood Decals (optional)'
-function Add-TrohmZips ($s) {
-    New-Zip "$($s.Pack)\STEP 3 - Optional\$trohmAddon.zip" @{ 'gamedata\shaders\r3\pp_blur.ps' = 'trohm pp_blur'; 'gamedata\shaders\r3\depth_of_field.ps' = 'trohm dof'; 'meta.ini' = "[General]`r`n" }
+# --- v0.8.1: Trohm's shader add-on is gone (the engine does the blood), its 3DSS battery script stays; blood art ----
+$xtrohm = '9 - xTrohm Blood Decals (optional)'
+$scenarios['S80_old_trohm_addon_removed'] = {
+    $s = New-Scenario 'S80_old_trohm_addon_removed'
+    $old = 'Add-on - Trohm Blood and Shader Fixes'
     New-Zip "$($s.Pack)\STEP 2 - MO2 mods\$xtrohm.zip" @{ 'gamedata\shaders\r3\gpu_blood_wounds.h' = 'xtrohm header' }
-}
-function Add-BodyShaders ($s, $mod, [switch]$Odd) {
-    $d = "$($s.Root)\GAMMA\mods\$mod\gamedata\shaders\r3"
-    $ps = "#include `"common.h`"`r`n#include `"sload.h`"`r`nf_deffer main( p_bumped I )`r`n{`r`n`tsurface_bumped S = sload(I);`r`n`tfloat3 Ne = mul(float3x3(I.M1, I.M2, I.M3), S.normal);`r`n}`r`n"
-    $fl = "#include `"sload.h`"`r`nf_deffer main( p_flat I )`r`n{`r`n`tfloat ms = xmaterial;`r`n`tO = pack_gbuffer(Ne, P, float4( D.rgb, def_gloss ));`r`n}`r`n"
-    $sk = (0..4 | ForEach-Object { "v2p_flat main(v_model_skinned_$_ v) { return _main(skinning_$_(v)); }" }) -join "`r`n"
-    $vs = "v2p_flat _main( v_model I )`r`n{`r`n`tv2p_flat O;`r`n`treturn O;`r`n}`r`nv2p_flat main(v_model v) { return _main(v); }`r`n$sk`r`n"
-    foreach ($f in 'deffer_base_bump.ps', 'deffer_base_aref_bump.ps') { W "$d\$f" $ps }
-    foreach ($f in 'deffer_base_flat.ps', 'deffer_base_aref_flat.ps') { W "$d\$f" $fl }
-    W "$d\deffer_model_bump.vs" $vs
-    W "$d\deffer_model_flat.vs" $(if ($Odd) { 'something new' } else { $vs })
-    Add-ModLine $s "+$mod"
-}
-$scenarios['S80_gpu_blood_addon'] = {
-    $s = New-Scenario 'S80_gpu_blood_addon'
-    Add-TrohmZips $s
-    Add-BodyShaders $s 'My Shaders'
-    W "$($s.Root)\GAMMA\mods\Trohm Slop Fixes\gamedata\shaders\r3\deffer_base_bump.ps" 'trohm test build bind_data'
-    Add-ModLine $s '+Trohm Slop Fixes'
-    W "$($s.Root)\GAMMA\mods\My Shaders\gamedata\shaders\r3\pp_blur.ps" 'not a version we know'
-    $pre = Snap $s.Root
+    # what v0.8.0 left: the add-on, one file of it changed by the player
+    $names = @((Get-Content -LiteralPath "$PSScriptRoot\..\catalogue.json" -Raw -Encoding UTF8 | ConvertFrom-Json).modNames)
+    Check ($names -contains $old) "the real catalogue knows the old add-on"
+    $p = "$($s.Pack)\catalogue.json"; $cat = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json
+    $cat.modNames = @($cat.modNames) + $old
+    W $p ($cat | ConvertTo-Json -Depth 4)
+    $a = "$($s.Root)\GAMMA\mods\$old\gamedata"
+    W "$a\shaders\r3\pp_blur.ps" 'compat 0.71'                # in the test catalogue = proven ours
+    W "$a\scripts\z_3dss_thermal_battery.script" 'changed by the player'
+    W "$($s.Root)\GAMMA\mods\Trohm Slop Fixes\gamedata\shaders\r3\deffer_base_bump.ps" 'trohm test build'
+    Add-ModLine $s "+$old"; Add-ModLine $s '+Trohm Slop Fixes'
     $c = Install $s
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    $a = "$($s.Root)\GAMMA\mods\$trohmAddon\gamedata\shaders\r3"
-    Check (@(Get-ChildItem -LiteralPath $a -File).Count -eq 6) "six body shaders, nothing else"
-    Check ((T "$a\deffer_base_bump.ps") -match 'surface_bumped S[\s\S]*apply_gpu_blood_wounds_view\(I\.RDrops[\s\S]*float3 Ne') "bump: wounds go between the surface and its normal, from the player's file"
-    Check ((T "$a\deffer_base_flat.ps") -match 'float4\( D\.rgb, wound_gloss \)') "flat: the gbuffer takes the wound gloss"
-    Check (([regex]::Matches((T "$a\deffer_model_flat.vs"), 'u_position\(v\.P\)')).Count -eq 5) "all five skinned mains pass the bind position"
-    Check (-not (Test-Path -LiteralPath "$a\pp_blur.ps")) "a pp_blur.ps that is not the original of Trohm's fix is left alone"
+    Check (-not (Test-Path -LiteralPath "$($s.Root)\GAMMA\mods\$old")) "the old add-on is removed"
+    Check (-not ((ML $s) -match [regex]::Escape($old))) "its line in MO2 too"
+    Check (@(Get-ChildItem -LiteralPath "$($s.Root)\.slopray\recovery" -Recurse -Filter z_3dss_thermal_battery.script).Count -eq 1) "the player's changed file is in the recovery folder"
     Check ((ML $s) -contains '-Trohm Slop Fixes') "Trohm's own test build is unticked"
-    Check ((ML $s) -contains "+$trohmAddon") "add-on ticked"
-    Check ([Array]::IndexOf((ML $s), "+$trohmAddon") -lt [Array]::IndexOf((ML $s), '+My Shaders')) "add-on is above the player's shaders"
-    Check ((ML $s) -contains "-$xtrohm") "xTrohm Blood Decals installed unticked"
-    W "$($s.Root)\$mlRel" (((ML $s) -replace [regex]::Escape("-$xtrohm"), "+$xtrohm") -join "`r`n")
+    Check ((ML $s) -contains "+$xtrohm") "xTrohm Blood Decals installed ticked"
+    W "$($s.Root)\$mlRel" (((ML $s) -replace [regex]::Escape("+$xtrohm"), "-$xtrohm") -join "`r`n")
     $c = Install $s
     Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ((ML $s) -contains "+$xtrohm") "re-run keeps xTrohm ticked when the player ticked it"
-    Check (([regex]::Matches((T "$a\deffer_base_bump.ps"), 'gpu_blood_wounds\.h')).Count -eq 1) "re-run: patched once"
-}
-$scenarios['S81_gpu_blood_unknown_layout'] = {
-    $s = New-Scenario 'S81_gpu_blood_unknown_layout'
-    Add-TrohmZips $s
-    Add-BodyShaders $s 'Odd Shaders' -Odd
+    Check ((ML $s) -contains "-$xtrohm") "re-run keeps xTrohm unticked when the player unticked it"
+    # what a v0.8.0 install left behind: unticked, and no note in the record
+    $rj = "$($s.Root)\.slopray\record.json"
+    $rec = Get-Content -LiteralPath $rj -Raw -Encoding UTF8 | ConvertFrom-Json
+    Check ($rec.bloodDecalsOn -eq $true) "the record remembers the tick"
+    $rec.PSObject.Properties.Remove('bloodDecalsOn')
+    W $rj ($rec | ConvertTo-Json -Depth 8)
     $c = Install $s
-    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Check (-not (Test-Path -LiteralPath "$($s.Root)\GAMMA\mods\$trohmAddon")) "one unknown shader: no body shader is changed"
-    Check ($script:lastOut -match 'keeps the old blood') "and the installer says so"
+    Check ($c -eq 0) "update from v0.8.0 exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$xtrohm") "update from v0.8.0 ticks xTrohm once"
+    W "$($s.Root)\$mlRel" (((ML $s) -replace [regex]::Escape("+$xtrohm"), "-$xtrohm") -join "`r`n")
+    $c = Install $s
+    Check ((ML $s) -contains "-$xtrohm") "unticked again by the player after that: stays unticked"
+}
+$scenarios['S81_thermal_battery_fix'] = {
+    $z = 'Add-on - Thermal Battery Fix'; $g = 'gamedata\scripts\z_3dss_thermal_battery.script'
+    foreach ($case in 'fits', 'other version', 'no 3DSS battery') {
+        $s = New-Scenario "S81_battery_$($case -replace ' ', '_')"
+        New-Zip "$($s.Pack)\STEP 3 - Optional\$z.zip" @{ $g = 'fixed battery' }
+        # the test pack's "original" of the script is this text
+        $f = "$($s.Pack)\install.ps1"
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $hash = -join ($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes("battery original`n")) | ForEach-Object { $_.ToString('x2') })
+        W $f ((T $f) -replace "('scripts\\z_3dss_thermal_battery\.script' = )'[0-9a-f]{64}'", "`$1'$hash'")
+        if ($case -ne 'no 3DSS battery') { W "$($s.Root)\GAMMA\mods\410- 3DSS for GAMMA\$g" $(if ($case -eq 'fits') { "battery original`r`n" } else { 'a newer 3DSS' }) }
+        $c = Install $s
+        Check ($c -eq 0) "$case`: exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        if ($case -ne 'fits') { Check (-not (Test-Path -LiteralPath "$($s.Root)\GAMMA\mods\$z") -and -not ((ML $s) -match $z)) "$case`: not installed"; continue }
+        Check ((T "$($s.Root)\GAMMA\mods\$z\$g") -eq 'fixed battery') "$case`: installed"
+        Check ([Array]::IndexOf((ML $s), "+$z") -ge 0 -and [Array]::IndexOf((ML $s), "+$z") -lt [Array]::IndexOf((ML $s), '+410- 3DSS for GAMMA')) "$case`: ticked, above 3DSS"
+        # 3DSS is updated afterwards: the old copy must not stay on over it
+        W "$($s.Root)\GAMMA\mods\410- 3DSS for GAMMA\$g" 'a newer 3DSS'
+        $c = Install $s
+        Check ($c -eq 0 -and (ML $s) -contains "-$z") "after a 3DSS update: unticked (got $c)"
+        $c = Uninstall $s
+        Check (-not (Test-Path -LiteralPath "$($s.Root)\GAMMA\mods\$z\$g")) "uninstall removes it (got $c)"
+    }
 }
 $scenarios['S82_near_blur_once'] = {
     foreach ($case in @(@('0.', '0.02', 'the 0 an older pack wrote becomes 0.02'), @('1.', '0.02', 'the old engine default 1 becomes 0.02'), @('0.5', '0.5', 'a value the player set stays'))) {
@@ -1987,6 +1998,27 @@ $scenarios['S82_near_blur_once'] = {
         $c = Install $s
         if ($case[0] -ne '0.5') { Check ((T $ltx) -match '(?m)^r__svp_near_blur 0\s*$') "switched off again by the player after that: stays off" }
     }
+}
+
+# v0.8.1: the PiP laser look. v0.8.0's saved defaults are replaced once, the player's own values stay
+$scenarios['S96_laser_defaults_once'] = {
+    $s = New-Scenario 'S96_laser_defaults_once'
+    $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+    W $ltx ((T $ltx).TrimEnd() + "`r`nr__svp_laser_blur_boost 1.5`r`nr__svp_laser_blur_falloff 1.6`r`nr__svp_laser_blur_inner 0.15`r`nr__svp_laser_blur_strength 25.`r`nr__svp_laser_flicker_strength 1.`r`n")
+    $pre = Snap $s.Root
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    foreach ($l in 'blur_boost 0.5', 'blur_falloff 0.5', 'blur_inner 0.', 'flicker_strength 1.05') {
+        Check ((T $ltx) -match "(?m)^r__svp_laser_$([regex]::Escape($l))\s*`$") "old default replaced: $l"
+    }
+    Check ((T $ltx) -match '(?m)^r__svp_laser_blur_strength 25\.\s*$') "a value the player set stays"
+    Check ((T $ltx) -notmatch 'laser_dust_strength') "a missing setting is left to the engine"
+    W $ltx ((T $ltx) -replace '(?m)^r__svp_laser_blur_boost \S+', 'r__svp_laser_blur_boost 1.5')
+    $c = Install $s
+    Check ($c -eq 0 -and (T $ltx) -match '(?m)^r__svp_laser_blur_boost 1\.5\s*$') "set back by the player after that: stays (got $c)"
+    W $ltx ((T $ltx) -replace '(?m)^r__svp_laser_blur_boost \S+', 'r__svp_laser_blur_boost 0.5')
+    $c = Uninstall $s
+    Assert-BackToOriginal $pre $s.Root "uninstall puts the old values back"
 }
 
 # --- v0.8.0: renamed copies of the engine archive that the game still loads (player reports 2026-12-22) ----------
@@ -2107,61 +2139,257 @@ $scenarios['S87_no_fps_regression'] = {
     Check ((T $ltx) -match '(?m)^r__svp_lens_after_upscale 1\s*$') "switched on by the player after that: stays on"
 }
 
-# DLSS 5 for AMD: unpacked and built before anything changes; a bad model falls back to the FSR install
+# DLSS 5 for AMD: unpacked and built before anything changes; a failed build or a wrong model falls back to the FSR install
 $scenarios['S92_amd_dlss5'] = {
-    $exe = "$base\extract.exe"
+    $exe = "$base\python.exe"
     [void][IO.Directory]::CreateDirectory($base)
-    Add-Type -OutputType ConsoleApplication -OutputAssembly $exe -TypeDefinition 'class P { static int Main(string[] a) { foreach (string f in new[]{"dlssnr.bin","dlssnr-small.bin"}) System.IO.File.WriteAllText(a[1] + "\\" + f, "model of " + System.IO.File.ReadAllText(a[0]) + f); return 0; } }'
-    foreach ($bad in $false, $true) {
-        $s = New-Scenario "S92_amd_dlss5_$bad"
+    # stand-in for the bundled Python: the two steps that matter here are reading the DLL and writing the model
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $exe -TypeDefinition 'using System; using System.IO; class P { static string V(string[] a, string k) { return a[Array.IndexOf(a, k) + 1]; } static int Main(string[] a) { int i = Array.FindIndex(a, x => x.EndsWith(".py")); if (i < 0 || !File.Exists(a[i])) return 2; if (File.Exists(AppDomain.CurrentDomain.BaseDirectory + "fail.txt")) { Console.Error.WriteLine("Traceback"); Console.Error.WriteLine("OSError: disk is full"); return 1; } string n = Path.GetFileName(a[i]); if (n == "inspect_nr.py") File.WriteAllText(Path.Combine(Path.GetDirectoryName(V(a, "--output")), "dll.txt"), File.ReadAllText(a[i + 1])); if (n == "pack_model.py") { string o = V(a, "--out"); File.WriteAllText(o, "model of " + File.ReadAllText(Path.Combine(V(a, "--root"), "dll.txt")) + Path.GetFileName(o)); } return 0; } }'
+    foreach ($case in 'good', 'wrong', 'crash') {
+        $s = New-Scenario "S92_amd_dlss5_$case"
         $s8 = "$($s.Pack)\STEP 8 - AMD DLSS 5"; $bin = "$($s.Root)\Anomaly\bin"; $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
-        New-Zip "$s8\AMDNR-v1.zip" @{ 'OptiScaler.dll' = 'amdnr'; 'AMDNRFinalImageFlow.dll' = 'flow'; 'OptiScaler\libxess.dll' = 'amd xess'; 'README.md' = 'readme' }
         W "$s8\m\MochizukiNrRuntime.dll" 'mochi'; W "$s8\m\dlssnr-amd\shaders\a.spv" 'spv'
-        [void][IO.Directory]::CreateDirectory("$s8\m\model-tools"); Copy-Item -LiteralPath $exe "$s8\m\model-tools\dlssnr_extract_model.exe"
         [IO.Compression.ZipFile]::CreateFromDirectory("$s8\m", "$s8\AMDNR-Mochi-1.zip"); Remove-Item -LiteralPath "$s8\m" -Recurse -Force
-        W "$s8\OptiScaler_AMD_Windows.ini" 'amd ini'
-        $sum = foreach ($f in 'dlssnr.bin', 'dlssnr-small.bin') { W "$base\h" "model of $(if ($bad) { 'other' } else { 'dlss 5 model' })$f"; "$(Sha "$base\h")  $f" }
+        [void][IO.Directory]::CreateDirectory("$s8\py"); Copy-Item -LiteralPath $exe "$s8\py\python.exe"
+        if ($case -eq 'crash') { W "$s8\py\fail.txt" 'fail' }
+        [IO.Compression.ZipFile]::CreateFromDirectory("$s8\py", "$s8\python-1-embed-amd64.zip"); Remove-Item -LiteralPath "$s8\py" -Recurse -Force
+        foreach ($f in 'inspect_nr.py', 'unpack_swin_family.py', 'unpack_splitswin.py', 'unpack_vit.py', 'unpack_preblock.py', 'unpack_postblock.py', 'pack_model.py', 'descriptor.json', 'descriptor-small.json') { W "$s8\linux-model-tools\$f" 'x' }
+        $sum = foreach ($f in 'dlssnr.bin', 'dlssnr-small.bin') { W "$base\h" "model of $(if ($case -eq 'wrong') { 'other' } else { 'dlss 5 model' })$f"; "$(Sha "$base\h")  $f" }
         W "$s8\model.sha256" ($sum -join "`n")
         $pre = Snap $s.Root
-        $oldTemp = $env:TEMP; $env:TEMP = "$base\temp_$bad"; [void][IO.Directory]::CreateDirectory($env:TEMP)   # its own: tests run side by side
+        $oldTemp = $env:TEMP; $env:TEMP = "$base\temp $case"; [void][IO.Directory]::CreateDirectory($env:TEMP)   # its own: tests run side by side; the space is on purpose
         try { $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'AMD Radeon RX 9070 XT', '-Amd', '-AmdDlss5') } finally { $left = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'slopray_amd_*'); $env:TEMP = $oldTemp }
-        Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-        if ($bad) {
-            Check ($script:lastOut -match 'was not built correctly' -and -not (Test-Path -LiteralPath "$bin\dxgi.dll") -and -not (Test-Path -LiteralPath "$bin\dlssnr-amd")) "wrong model: nothing of AMD DLSS 5 installed, and said so"
-            Check ((T $ltx) -match '(?m)^r_upscaler fsr3' -and (T $ltx) -notmatch 'r_amd_dlss5_mode') "wrong model: plain FSR settings"
+        Check ($c -eq 0) "$case exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        if ($case -ne 'good') {
+            $why = $(if ($case -eq 'wrong') { 'was not built correctly' } else { 'inspect_nr\.py \(exit code 1\): OSError: disk is full' })
+            Check ($script:lastOut -match $why -and $script:lastOut -match 'FSR is installed as normal') "$case model: says why and that FSR is installed"
+            Check (-not (Test-Path -LiteralPath "$bin\MochizukiNrRuntime.dll") -and -not (Test-Path -LiteralPath "$bin\dlssnr-amd")) "$case model: nothing of AMD DLSS 5 installed"
+            Check ((Test-Path -LiteralPath "$bin\AnomalyDX12.exe") -and (T $ltx) -match '(?m)^r_upscaler fsr3' -and (T $ltx) -notmatch 'r_nnr_enable') "$case model: the engine is installed with plain FSR, playable"
         } else {
-            Check ((T "$bin\dxgi.dll") -eq 'amdnr' -and (T "$bin\OptiScaler.ini") -eq 'amd ini' -and (T "$bin\OptiScaler\libxess.dll") -eq 'amd xess' -and (Test-Path -LiteralPath "$bin\MochizukiNrRuntime.dll")) "AMDNR and Mochi in Anomaly\bin"
-            Check ((T "$bin\dlssnr-amd\dlssnr.bin") -eq 'model of dlss 5 modeldlssnr.bin' -and (Test-Path -LiteralPath "$bin\dlssnr-amd\shaders\a.spv")) "model built from the pack's NVIDIA file"
-            Check (-not (Test-Path -LiteralPath "$bin\README.md") -and -not (Test-Path -LiteralPath "$bin\model-tools")) "only what the game needs is copied"
-            Check ((T $ltx) -match '(?m)^r_upscaler fsr4' -and (T $ltx) -match '(?m)^r_amd_dlss5_mode auto') "FSR 4 and the AMD mode set"
+            Check ((T "$bin\MochizukiNrRuntime.dll") -eq 'mochi' -and -not (Test-Path -LiteralPath "$bin\dxgi.dll") -and -not (Test-Path -LiteralPath "$bin\OptiScaler.ini")) "Mochi in Anomaly\bin, no OptiScaler"
+            Check ((T "$bin\dlssnr-amd\dlssnr.bin") -eq 'model of dlss 5 modeldlssnr.bin' -and (T "$bin\dlssnr-amd\dlssnr-small.bin") -eq 'model of dlss 5 modeldlssnr-small.bin' -and (Test-Path -LiteralPath "$bin\dlssnr-amd\shaders\a.spv")) "both models built from the pack's NVIDIA file"
+            Check (-not (Test-Path -LiteralPath "$bin\python.exe") -and -not (Test-Path -LiteralPath "$bin\inspect_nr.py")) "only what the game needs is copied"
+            Check ((T $ltx) -match '(?m)^r_upscaler fsr4' -and (T $ltx) -notmatch 'r_nnr_enable') "FSR 4 set, neural rendering left off"
         }
-        Check ($script:lastOut -match 'about a minute' -and $left.Count -eq 0) "unpacked in the temp folder, and that is removed"
+        Check (-not (Test-Path -LiteralPath "$s8\linux-model-tools\__pycache__") -and $left.Count -eq 0) "$case the pack is not written to and the temp folder is removed"
         $c = Uninstall $s
         Assert-BackToOriginal $pre $s.Root "uninstall removes it all"
     }
 }
 
-# the pack's real AMD zips (3,000 files), only when SLOPRAY_AMD_ZIPS names their folder. The model tool is a stand-in.
+# Neural Rendering (DLSS 5 for AMD) is off after every install, also where an earlier pack had written r_nnr_enable 1
+$scenarios['S92_amd_dlss5_off'] = {
+    $s = New-Scenario 'S92_amd_dlss5_off'
+    $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"; $amd = @('-GpuName', 'AMD Radeon RX 6900 XT', '-Amd')
+    $c = Run "$($s.Pack)\install.ps1" $s.Root $amd
+    Check ($c -eq 0 -and (T $ltx) -notmatch 'r_nnr_enable') "fresh install: nothing written, the engine's own default is off (got $c)"
+    foreach ($gpu in $amd, @('-GpuName', 'AMD Radeon RX 6900 XT')) {
+        W $ltx ((T $ltx) -replace '(?m)^r_nnr_enable.*\r?\n', '').TrimEnd()
+        W $ltx ((T $ltx) + "`r`nr_nnr_enable 1`r`nr_nnr_style 2`r`n")
+        $c = Run "$($s.Pack)\install.ps1" $s.Root $gpu
+        Check ($c -eq 0) "update exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        Check ((T $ltx) -match '(?m)^r_nnr_enable 0\s*$' -and (T $ltx) -notmatch '(?m)^r_nnr_enable 1') "left on by an earlier pack: switched off"
+        Check ((T $ltx) -match '(?m)^r_nnr_style 2\s*$') "its other settings stay"
+    }
+    $s = New-Scenario 'S92_amd_dlss5_off_back'
+    $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+    W $ltx ((T $ltx).TrimEnd() + "`r`nr_nnr_enable 1`r`n")
+    $pre = Snap $s.Root
+    $c = Run "$($s.Pack)\install.ps1" $s.Root $amd
+    Check ($c -eq 0 -and (T $ltx) -match '(?m)^r_nnr_enable 0\s*$') "first install by this installer: off (got $c)"
+    $c = Uninstall $s
+    Assert-BackToOriginal $pre $s.Root "uninstall puts the old line back"
+}
+
+# FSR frame gen 3x to 6x: RX 9000 gets NoExcuse-FG over AMD's DLL, every other card keeps AMD's
+$scenarios['S95_amd_fsr_mfg'] = {
+    $dll = 'amd_fidelityfx_framegeneration_dx12.dll'
+    $n = 0
+    foreach ($t in @('AMD Radeon RX 9070 XT / AMD Radeon(TM) Graphics', $true, $true), @('AMD Radeon RX 7900 XTX', $true, $false),
+                   @('AMD Radeon RX 6800', $true, $false), @('NVIDIA GeForce RTX 5080', $false, $false),
+                   @('NVIDIA GeForce RTX 4090 / AMD Radeon RX 9070', $true, $false), @('AMD Radeon RX 9070 XT', $false, $false)) {
+        $gpuName, $amdBat, $want = $t; $n++
+        $s = New-Scenario "S95_amd_fsr_mfg_$n"
+        $s7 = "$($s.Pack)\STEP 7 - Frame generation"; $bin = "$($s.Root)\Anomaly\bin"
+        W "$s7\bin\$dll" 'stock fg'
+        W "$s7\AMD RX 9000 only - FSR frame gen 3x to 6x\bin\$dll" 'noexcuse fg'
+        W "$s7\AMD RX 9000 only - FSR frame gen 3x to 6x\bin\fsr402_core.dll" 'stock fg'
+        W "$s7\AMD RX 9000 only - FSR frame gen 3x to 6x\READ ME.txt" 'readme'
+        $pre = Snap $s.Root
+        $opt = @('-GpuName', $gpuName) + $(if ($amdBat) { '-Amd' })
+        $c = Run "$($s.Pack)\install.ps1" $s.Root $opt
+        Check ($c -eq 0) "$gpuName$(if ($amdBat) { ' -Amd' }): exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        Check ((T "$bin\$dll") -eq $(if ($want) { 'noexcuse fg' } else { 'stock fg' }) -and (Test-Path -LiteralPath "$bin\fsr402_core.dll") -eq $want) "$gpuName$(if ($amdBat) { ' -Amd' }): $(if ($want) { 'NoExcuse-FG and its core' } else { "AMD's own DLL" })"
+        Check (-not (Test-Path -LiteralPath "$bin\READ ME.txt")) "its readme stays in the pack"
+        if ($want) {
+            $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'NVIDIA GeForce RTX 5080')
+            Check ($c -eq 0 -and (T "$bin\$dll") -eq 'stock fg') "card changed to NVIDIA: AMD's own DLL again (got $c)"; Show-OnFail ($c -eq 0)
+        }
+        $c = Uninstall $s
+        Assert-BackToOriginal $pre $s.Root "uninstall removes it all"
+    }
+}
+
+# v0.8.0's DLSS 5 for AMD was OptiScaler as dxgi.dll: an update takes it out, an RTX player's OptiScaler stays
+$scenarios['S94_amd_optiscaler_retired'] = {
+    $amd = @('-GpuName', 'AMD Radeon RX 9070 XT', '-Amd')
+    foreach ($own in $false, $true) {
+        $s = New-Scenario "S94_amd_optiscaler_retired_$own"
+        $bin = "$($s.Root)\Anomaly\bin"; $f = "$($s.Pack)\install.ps1"; $now = T $f
+        if ($own) { W "$bin\AMDNRFinalImageFlow.dll" 'the players own' }
+        $pre = Snap $s.Root
+        # stand-in for the v0.8.0 installer: the same record, those files in the plan
+        $old8 = "$($s.Pack)\old amd"
+        W "$old8\dxgi.dll" 'amdnr'; W "$old8\AMDNRFinalImageFlow.dll" 'flow'; W "$old8\OptiScaler.ini" 'amd ini'; W "$old8\OptiScaler\libxess.dll" 'amd xess'
+        W $f ($now -replace '(?m)^\$oldAmd = @\(\)', "`$oldAmd = @(); Add-Set 'old' '$old8' 'Anomaly\bin'")
+        $c = Run $f $s.Root $amd
+        Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'amdnr' -and (T "$bin\OptiScaler\libxess.dll") -eq 'amd xess') "v0.8.0 stand-in in place (got $c)"; Show-OnFail ($c -eq 0)
+        W "$bin\OptiScaler.ini" 'changed in its menu'
+        W $f $now
+        $before = Snap $s.Root
+        $env:SLOPRAY_TEST_FAIL_AFTER = '3'
+        try { $c = Run $f $s.Root $amd } finally { $env:SLOPRAY_TEST_FAIL_AFTER = $null }
+        Check ($c -ne 0) "stopped half way (got $c)"
+        Assert-BackToOriginal $before $s.Root "a failed update puts them back"
+        $c = Run $f $s.Root $amd
+        Check ($c -eq 0 -and $script:lastOut -match 'old AMD DLSS 5 files removed') "update exit 0 and says so (got $c)"; Show-OnFail ($c -eq 0)
+        Check (-not (Test-Path -LiteralPath "$bin\dxgi.dll") -and -not (Test-Path -LiteralPath "$bin\AMDNRFinalImageFlow.dll") -and -not (Test-Path -LiteralPath "$bin\OptiScaler.ini") -and -not (Test-Path -LiteralPath "$bin\OptiScaler")) "OptiScaler and its folder are gone"
+        Check (@(Get-ChildItem -LiteralPath "$($s.Root)\.slopray\recovery" -Recurse -File -Filter 'OptiScaler.ini').Count -eq 1) "the changed OptiScaler.ini is kept in recovery"
+        $c = Run $f $s.Root $amd
+        Check ($c -eq 0 -and $script:lastOut -notmatch 'old AMD DLSS 5') "a second run has nothing left to do (got $c)"
+        $c = Uninstall $s
+        Assert-BackToOriginal $pre $s.Root "uninstall is back to the original"
+    }
+    $s = New-Scenario 'S94_amd_optiscaler_retired_rtx'
+    foreach ($i in 1, 2) { $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'NVIDIA GeForce RTX 3060') }
+    Check ($c -eq 0 -and (Test-Path -LiteralPath "$($s.Root)\Anomaly\bin\dxgi.dll")) "RTX 30: OptiScaler stays (got $c)"
+}
+
+# v0.8.1: the uninstaller clears OptiScaler leftovers out of bin (player report 2026-12-24)
+function New-OptiDll ($path) {
+    # only the version info is read: a compiled stub named OptiScaler.dll carries it
+    if (-not (Test-Path -LiteralPath "$base\OptiScaler.dll")) {
+        [void][IO.Directory]::CreateDirectory($base)
+        Add-Type -OutputType Library -OutputAssembly "$base\OptiScaler.dll" -TypeDefinition 'public class SrOptiStub {}'
+    }
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+    Copy-Item -LiteralPath "$base\OptiScaler.dll" -Destination $path -Force
+}
+$optiJunk = @('winmm.dll', 'OptiScaler.ini', 'OptiScaler.log', 'Remove_OptiScaler.bat', 'fakenvapi.ini', 'nvapi64.dll',
+              'plugins\OptiPatcher.asi', 'OptiScaler\libxess.dll', 'OptiScaler\D3D12_OptiScaler\D3D12Core.dll')
+function Add-OptiJunk ($bin) {
+    foreach ($f in $optiJunk) { if ($f -eq 'winmm.dll') { New-OptiDll "$bin\$f" } else { W "$bin\$f" "left by OptiScaler: $f" } }
+}
+function Left-Junk ($bin) { @($optiJunk | Where-Object { Test-Path -LiteralPath "$bin\$_" }) }
+
+$scenarios['S97_optiscaler_leftovers_no_install'] = {
+    $s = New-Scenario 'S97_optiscaler_leftovers_no_install'
+    $bin = "$($s.Root)\Anomaly\bin"
+    W "$bin\dxgi.dll" 'ReShade'                      # not OptiScaler: stays
+    $pre = Snap $s.Root
+    Add-OptiJunk $bin
+    $with = Snap $s.Root
+    $c = Run "$($s.Pack)\uninstall.ps1" $s.Root @('-DryRun')
+    Check ($c -eq 0 -and $script:lastOut -match 'winmm\.dll' -and -not (Compare-Snap $with (Snap $s.Root)).Count) "dry run lists them and changes nothing (got $c)"; Show-OnFail ($c -eq 0)
+    $c = Run "$($s.Pack)\uninstall.ps1" $s.Root
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Assert-BackToOriginal $pre $s.Root "only the OptiScaler files left; ReShade and other dlls stay"
+    Check (-not (Test-Path -LiteralPath "$bin\OptiScaler") -and -not (Test-Path -LiteralPath "$bin\plugins")) "emptied folders removed"
+    $kept = @(Get-ChildItem -LiteralPath "$($s.Root)\.slopray\recovery" -Recurse -File)
+    Check ($kept.Count -eq $optiJunk.Count) "all of them are in the recovery folder ($($kept.Count))"
+    Check (-not (Test-Path -LiteralPath "$($s.Root)\.slopray\record.json")) "no install record made"
+    $c = Run "$($s.Pack)\uninstall.ps1" $s.Root
+    Check ($c -eq 0 -and $script:lastOut -match 'nothing to do') "second run has nothing to do (got $c)"
+    W "$bin\nvapi64.dll" 'no fakenvapi beside it'
+    $c = Run "$($s.Pack)\uninstall.ps1" $s.Root
+    Check (Test-Path -LiteralPath "$bin\nvapi64.dll") "nvapi64.dll without fakenvapi files stays"
+}
+$scenarios['S98_optiscaler_leftovers_uninstall'] = {
+    $s = New-Scenario 'S98_optiscaler_leftovers_uninstall'
+    $bin = "$($s.Root)\Anomaly\bin"
+    $pre = Snap $s.Root
+    New-OptiDll "$bin\dxgi.dll"                      # the player's own OptiScaler, from before Slop-Ray
+    Add-OptiJunk $bin
+    $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'NVIDIA GeForce RTX 3060')
+    Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler dll') "installed over it (got $c)"; Show-OnFail ($c -eq 0)
+    W "$bin\OptiScaler.ini" 'changed in its menu'
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0, complete (got $c)"; Show-OnFail ($c -eq 0)
+    Assert-BackToOriginal $pre $s.Root "back to GAMMA, without the player's OptiScaler either"
+    Check ((Left-Junk $bin).Count -eq 0 -and -not (Test-Path -LiteralPath "$bin\dxgi.dll")) "no OptiScaler file left: $(Left-Junk $bin)"
+    Check ($script:lastOut -match 'OptiScaler file\(s\) to \.slopray\\recovery') "says where they went"
+    $c = Uninstall $s
+    Check ($c -eq 0 -and $script:lastOut -match 'already uninstalled') "second run has nothing to do (got $c)"; Show-OnFail ($c -eq 0)
+    Add-OptiJunk $bin
+    $c = Uninstall $s
+    Check ($c -eq 0 -and (Left-Junk $bin).Count -eq 0) "leftovers that turn up later go on the next run (got $c)"; Show-OnFail ($c -eq 0)
+    Assert-BackToOriginal $pre $s.Root "and nothing else moved"
+}
+
+$scenarios['S99_optiscaler_leftovers_install'] = {
+    foreach ($gpu in 'NVIDIA GeForce RTX 5080', 'NVIDIA GeForce RTX 3060', 'AMD Radeon RX 7800 XT') {
+        $card = ($gpu -split ' ')[-2] + ($gpu -split ' ')[-1]
+        $s = New-Scenario "S99_optiscaler_leftovers_install_$card"
+        $bin = "$($s.Root)\Anomaly\bin"
+        $pre = Snap $s.Root
+        $extra = @('-GpuName', $gpu); if ($gpu -like 'AMD*') { $extra += '-Amd' }
+        Add-OptiJunk $bin
+        New-OptiDll "$bin\version.dll"
+        $with = Snap $s.Root
+        $c = Run "$($s.Pack)\install.ps1" $s.Root ($extra + '-DryRun')
+        Check ($c -eq 0 -and $script:lastOut -match 'winmm\.dll' -and -not (Compare-Snap $with (Snap $s.Root)).Count) "$card dry run lists them and changes nothing (got $c)"; Show-OnFail ($c -eq 0)
+        $env:SLOPRAY_TEST_FAIL_AFTER = '9999'
+        try { $c = Run "$($s.Pack)\install.ps1" $s.Root $extra } finally { $env:SLOPRAY_TEST_FAIL_AFTER = $null }
+        Check ($c -eq 0) "$card install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        # RTX 30 installs the pack's OptiScaler: its ini is the pack's, every other leftover still goes
+        $gone = @($optiJunk + 'version.dll' | Where-Object { $_ -ne 'OptiScaler.log' -and -not ($gpu -like '*3060' -and $_ -in 'OptiScaler.ini', 'OptiScaler\libxess.dll') })
+        $left = @($gone | Where-Object { Test-Path -LiteralPath "$bin\$_" })
+        Check ($left.Count -eq 0) "$card leftovers moved out of bin (still there: $left)"
+        Check (Test-Path -LiteralPath "$bin\OptiScaler.log") "$card the log is left alone"
+        Check (@(Get-ChildItem -LiteralPath "$($s.Root)\.slopray\recovery" -Recurse -File -Filter 'winmm.dll').Count -eq 1) "$card they are in the recovery folder"
+        if ($gpu -like '*3060') { Check ((T "$bin\dxgi.dll") -eq 'optiscaler dll') "$card the pack's OptiScaler stays" }
+        $c = Run "$($s.Pack)\install.ps1" $s.Root $extra
+        Check ($c -eq 0 -and $script:lastOut -notmatch 'leftover file') "$card a second run has nothing to move, the pack's own files stay (got $c)"; Show-OnFail ($c -eq 0)
+    }
+    # an RTX 40/30 install, then the same folder on an RTX 50 (new card): the pack's recorded OptiScaler stays
+    $s = New-Scenario 'S99_optiscaler_leftovers_install_newcard'
+    $bin = "$($s.Root)\Anomaly\bin"
+    $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'NVIDIA GeForce RTX 3060')
+    W "$bin\OptiScaler.ini" 'changed in its menu'
+    $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'NVIDIA GeForce RTX 5080')
+    Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler dll' -and (T "$bin\OptiScaler.ini") -eq 'changed in its menu' -and
+           $script:lastOut -match 'still in Anomaly\\bin') "recorded files stay, with the same note as before (got $c)"; Show-OnFail ($c -eq 0)
+    # a failed install puts the moved leftovers back
+    $s = New-Scenario 'S99_optiscaler_leftovers_install_rollback'
+    Add-OptiJunk "$($s.Root)\Anomaly\bin"
+    $pre = Snap $s.Root
+    $env:SLOPRAY_TEST_FAIL_AFTER = '16'               # after the leftovers moved, in the MO2 mods
+    try { $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'NVIDIA GeForce RTX 5080') } finally { $env:SLOPRAY_TEST_FAIL_AFTER = $null }
+    Check ($c -ne 0 -and $script:lastOut -match 'leftover OptiScaler files') "stopped after the leftovers moved (got $c)"; Show-OnFail ($c -ne 0)
+    Assert-BackToOriginal $pre $s.Root "a failed install puts the leftovers back"
+}
+
+# the pack's real AMD files (STEP 8 zips, Python, model tools, the STEP 6 NVIDIA DLL): a real model build,
+# only when SLOPRAY_AMD_ZIPS names that STEP 8 folder
 if ($env:SLOPRAY_AMD_ZIPS) { $scenarios['S93_amd_real_zips'] = {
-    $exe = "$base\extract.exe"
-    [void][IO.Directory]::CreateDirectory($base)
-    Add-Type -OutputType ConsoleApplication -OutputAssembly $exe -TypeDefinition 'class P { static int Main(string[] a) { foreach (string f in new[]{"dlssnr.bin","dlssnr-small.bin"}) System.IO.File.WriteAllText(a[1] + "\\" + f, f); return 0; } }'
     $s = New-Scenario "S93_amd_real_zips"
     $s8 = "$($s.Pack)\STEP 8 - AMD DLSS 5"; $bin = "$($s.Root)\Anomaly\bin"
     [void][IO.Directory]::CreateDirectory($s8)
-    Copy-Item -Path "$env:SLOPRAY_AMD_ZIPS\AMDNR-*.zip" -Destination $s8
-    $z = [IO.Compression.ZipFile]::Open((Get-ChildItem -LiteralPath $s8 -Filter 'AMDNR-Mochi-*.zip')[0].FullName, 'Update')
-    $z.GetEntry('model-tools/dlssnr_extract_model.exe').Delete()
-    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $exe, 'model-tools/dlssnr_extract_model.exe'); $z.Dispose()
-    W "$s8\OptiScaler_AMD_Windows.ini" 'amd ini'
-    W "$s8\model.sha256" ($(foreach ($f in 'dlssnr.bin', 'dlssnr-small.bin') { W "$base\h" $f; "$(Sha "$base\h")  $f" }) -join "`n")
+    foreach ($f in 'AMDNR-Mochi-*.zip', 'python-*-embed-amd64.zip', 'model.sha256') { Copy-Item -Path "$env:SLOPRAY_AMD_ZIPS\$f" -Destination $s8 }
+    Copy-Item -Path "$env:SLOPRAY_AMD_ZIPS\linux-model-tools" -Destination $s8 -Recurse
+    $dll = Get-Item -Path "$env:SLOPRAY_AMD_ZIPS\..\STEP 6*\nvngx_dlssnr.dll"
+    Copy-Item -LiteralPath $dll.FullName -Destination (Get-ChildItem -LiteralPath $s.Pack -Directory -Filter 'STEP 6*')[0].FullName -Force
     $pre = Snap $s.Root
     $t = [Diagnostics.Stopwatch]::StartNew()
     $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'AMD Radeon RX 9070 XT', '-Amd', '-AmdDlss5')
     Write-Host "    install: $([int]$t.Elapsed.TotalSeconds) s"
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    foreach ($l in Get-Content -LiteralPath "$s8\model.sha256") {
+        $h, $f = $l.Trim() -split '\s+', 2
+        Check ((Test-Path -LiteralPath "$bin\dlssnr-amd\$f") -and (Get-FileHash -LiteralPath "$bin\dlssnr-amd\$f").Hash -eq $h) "$f installed, exactly the tested model"
+    }
     $n = @(Get-ChildItem -LiteralPath "$bin\dlssnr-amd" -Recurse -File).Count
-    Check ($n -gt 2900 -and (Test-Path -LiteralPath "$bin\dxgi.dll") -and (Test-Path -LiteralPath "$bin\AMDNRFinalImageFlow.dll") -and (Test-Path -LiteralPath "$bin\MochizukiNrRuntime.dll")) "all runtime files placed ($n in dlssnr-amd)"
+    Check ($n -gt 2900 -and -not (Test-Path -LiteralPath "$bin\dxgi.dll") -and (Test-Path -LiteralPath "$bin\MochizukiNrRuntime.dll")) "all runtime files placed ($n in dlssnr-amd)"
     $t.Restart(); $c = Uninstall $s; Write-Host "    uninstall: $([int]$t.Elapsed.TotalSeconds) s"
     Assert-BackToOriginal $pre $s.Root "uninstall removes all of it"
 } }

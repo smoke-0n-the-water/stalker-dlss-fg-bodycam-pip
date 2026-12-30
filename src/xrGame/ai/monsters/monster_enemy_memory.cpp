@@ -178,22 +178,21 @@ void CMonsterEnemyMemory::remove_non_actual()
 	TTime cur_time = Device.dwTimeGlobal;
 
 	// удалить 'старых' врагов и тех, расстояние до которых > 30м и др.
-	for (ENEMIES_MAP_IT it = m_objects.begin(), nit;
-	     it != m_objects.end();
-	     it = nit)
+	// is_useful() runs scripts. A script action given there updates this memory again, so no iterator survives the call.
+	for (ENEMIES_MAP_IT it = m_objects.begin(); it != m_objects.end();)
 	{
-		nit = it;
-		++nit;
+		const CEntityAlive* const enemy = it->first;
 		// проверить условия удаления
 		if (!it->first ||
 			!it->first->g_Alive() ||
 			it->first->getDestroy() ||
 			(it->second.time + time_memory < cur_time) ||
 			(it->first->g_Team() == monster->g_Team()) ||
-			!monster->memory().enemy().is_useful(it->first))
+			!monster->memory().enemy().is_useful(enemy))
 		{
-			m_objects.erase(it);
+			m_objects.erase(enemy);
 		}
+		it = m_objects.upper_bound(enemy);
 	}
 }
 

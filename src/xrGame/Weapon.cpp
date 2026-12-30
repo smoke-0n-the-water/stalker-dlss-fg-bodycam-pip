@@ -186,6 +186,7 @@ CWeapon::CWeapon()
 extern int scope_2dtexactive; //crookr
 CWeapon::~CWeapon()
 {
+	xr_delete(m_zoom_params.m_pVision);
 	xr_delete(m_UIScope);
 	delete_data(m_scopes);
 }
@@ -1367,6 +1368,7 @@ BOOL CWeapon::net_Spawn(CSE_Abstract* DC)
 
 void CWeapon::net_Destroy()
 {
+	xr_delete(m_zoom_params.m_pVision);
 	inherited::net_Destroy();
 
 	//óäàëèòü îáúåêòû ïàðòèêëîâ

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "../../xrEngine/peak_volumetric_debug.h"
 #include "../xrRender/du_cone.h"
+#include "rt/probe_light.h"
 #include "..\xrRender\CHudInitializer.h"
 
 //extern Fvector du_cone_vertices[DU_CONE_NUMVERTEX];
@@ -35,6 +36,8 @@ void CRenderTarget::accum_spot(light* L)
 			shader_msaa = s_accum_spot_msaa;
 		}
 	}
+	const bool rays = probe_light::LampRays(this, L);
+	if (rays) shader = probe_light::LampShader(L);
 
 	Irect scissor_rect;
 	BOOL scissored = FALSE;
@@ -171,6 +174,7 @@ void CRenderTarget::accum_spot(light* L)
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 		RCache.set_c("m_texgen", m_Texgen);
 		RCache.set_c("m_texgen_J", m_Texgen_J);
+		if (rays) probe_light::SetLampConstants(L);
 		RCache.set_c("m_shadow", m_Shadow);
 		RCache.set_ca("m_lmap", 0, m_Lmap._11, m_Lmap._21, m_Lmap._31, m_Lmap._41);
 		RCache.set_ca("m_lmap", 1, m_Lmap._12, m_Lmap._22, m_Lmap._32, m_Lmap._42);

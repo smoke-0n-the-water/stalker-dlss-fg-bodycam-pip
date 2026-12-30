@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="windows-1251" ?>
+<w>
+	<rt_live x="10" y="110" width="300" height="576" stretch="1">
+		<frame x="0" y="0" width="300" height="576" stretch="1">
+			<texture r="0" g="0" b="0" a="150">ui_icons_PDA_tooltips</texture>
+		</frame>
+		<title x="0" y="4" width="300" height="24" stretch="1">
+			<text r="250" g="250" b="250" font="letterica18" align="c" vert_align="c"/>
+		</title>
+		<preset x="10" y="30" width="69" height="22" stretch="1">
+			<texture>ui_button_ordinary</texture>
+			<text r="220" g="220" b="220" font="letterica16" align="c" vert_align="c"/>
+		</preset>
+		<line x="10" y="0" width="280" height="19"/>
+		<name x="0" y="0" width="145" height="18" stretch="1">
+			<text r="230" g="230" b="230" font="letterica16" align="l" vert_align="c"/>
+		</name>
+		<track x="148" y="1" width="92" height="16" stretch="1" step="1.0"/>
+		<num x="246" y="0" width="34" height="18" stretch="1">
+			<text r="200" g="150" b="100" font="letterica16" align="l" vert_align="c"/>
+		</num>
+		<switch x="148" y="0" width="92" height="18" stretch="1">
+			<texture>ui_button_ordinary</texture>
+			<text r="200" g="150" b="100" font="letterica16" align="c" vert_align="c"/>
+		</switch>
+		<undo x="10" y="544" width="92" height="22" stretch="1">
+			<texture>ui_button_ordinary</texture>
+			<text r="220" g="220" b="220" font="letterica16" align="c" vert_align="c"/>
+		</undo>
+		<reset x="104" y="544" width="92" height="22" stretch="1">
+			<texture>ui_button_ordinary</texture>
+			<text r="220" g="220" b="220" font="letterica16" align="c" vert_align="c"/>
+		</reset>
+		<close x="198" y="544" width="92" height="22" stretch="1">
+			<texture>ui_button_ordinary</texture>
+			<text r="220" g="220" b="220" font="letterica16" align="c" vert_align="c"/>
+		</close>
+	</rt_live>
+</w>

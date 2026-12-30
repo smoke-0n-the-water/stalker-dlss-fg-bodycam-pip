@@ -235,6 +235,7 @@ protected:
 		u32 delta_time
 	);
 	void __stdcall UpdateWorkload();
+	void AddStreak(const SBullet& bullet, bool ended);
 public:
 	CBulletManager();
 	virtual ~CBulletManager();

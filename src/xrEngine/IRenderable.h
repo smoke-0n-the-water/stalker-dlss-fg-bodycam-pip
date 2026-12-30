@@ -33,6 +33,8 @@ public:
 	IRender_ObjectSpecific* renderable_ROS();
 	BENCH_SEC_SCRAMBLEVTBL2
 	virtual void renderable_Render(IDSGraphManager* DM) = 0;
+	// For reflections: also what the first-person view leaves out of the player. Changes nothing.
+	virtual void renderable_RenderWhole(IDSGraphManager* DM) { renderable_Render(DM); }
 	virtual void renderable_RenderUI() {}
 	virtual BOOL renderable_ShadowGenerate() { return FALSE; };
 	virtual BOOL renderable_ShadowReceive() { return FALSE; };

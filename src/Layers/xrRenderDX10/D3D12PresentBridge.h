@@ -5,10 +5,13 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 #include "DlssD3D12.h"
+#include "HdrOutput.h"
+#include "MochizukiNrBridge.h"
 #include "StreamlineIntegration.h"
 
 // FSR SDK 2 headers stay out of this header: the DX11 FSR3 path includes the
@@ -55,8 +58,12 @@ public:
     HRESULT Initialize(IDXGIFactory2* factory, IDXGIAdapter* adapter, ID3D11Device* device11,
         ID3D11DeviceContext* context11, HWND window, const DXGI_SWAP_CHAIN_DESC1& desc, bool debug,
         PresentRuntime runtime, Logger logger = nullptr, bool profiling = false,
-        bool allowLocalD3d12 = false, bool allowUnsignedProxies = false);
+        bool allowUnsignedProxies = false);
     HRESULT Resize(UINT width, UINT height, DXGI_FORMAT format, UINT flags);
+    // HDR output: wanted is read by Initialize and Resize, whiteNits every frame. The game keeps drawing to
+    // the SDR format it asked for; only what is presented, and frame generation's HUD-less image, is HDR10.
+    void SetHdr(bool wanted, float whiteNits) { m_hdrWanted = wanted; m_hdrWhite = whiteNits; }
+    bool HdrActive() const { return m_hdr; }
     HRESULT Present(UINT interval, UINT flags);
     HRESULT GetRenderTargetView(ID3D11RenderTargetView** view) const;
     HRESULT FailGeneration(const char* reason);
@@ -83,12 +90,11 @@ public:
     // frames DLSS-G actually presented since startup, and the rendered frames they came from
     UINT64 TotalPresented() const { return m_totalPresented; }
     UINT64 EnabledPresents() const { return m_enabledPresents; }
-    // Displayed frames per rendered frame while generating (2 for FSR, 2-4 for DLSS-G).
-    UINT GenerationMultiplier() const
-    { return m_runtimeKind == PresentRuntime::Streamline ? m_streamline.FramesToGenerate() + 1 : 2; }
+    // Displayed frames per rendered frame while generating (2-6 for FSR with NoExcuse-FG, 2 for stock FSR, 2-4 for DLSS-G).
+    UINT GenerationMultiplier() const;
     bool VSyncBlocksGeneration() const { return m_vsyncBlocked; }
     StreamlineIntegration* GetStreamline() { return m_streamline.IsReady() ? &m_streamline : nullptr; }
-    // framesToGenerate: 1 = 2x, 2 = 3x, 3 = 4x (DLSS-G); applied when this frame is submitted.
+    // framesToGenerate: 1 = 2x, 2 = 3x, 3 = 4x, 4 = 5x, 5 = 6x; applied when this frame is submitted.
     HRESULT BeginFrame(UINT frameLimitUs, bool allowGeneration, UINT framesToGenerate = 1);
     HRESULT CaptureScene(ID3D11Resource* depth, ID3D11Resource* motion, const FrameGenerationInputs& inputs);
     // source: an image to use instead of the presentation surface, same size and format.
@@ -113,14 +119,25 @@ public:
     HRESULT CreateUpscaler(UINT renderWidth, UINT renderHeight, UINT displayWidth, UINT displayHeight, bool hdr);
     void DestroyUpscaler();
     HRESULT Upscale(ID3D11Texture2D* color, ID3D11Texture2D* depth, ID3D11Texture2D* motion, const UpscaleInputs& inputs);
+    HRESULT WaitUpscalerIdle();
     ID3D11Texture2D* UpscaleOutput() const { return m_upOutput11.Get(); }
     const char* UpscalerVersion() const { return m_upVersion.c_str(); }
     bool UpscalerReady() const { return m_upContext != nullptr; }
+    // Native AMD Mochi Neural Rendering (AMD GPUs only; null/unavailable on NVIDIA & Intel).
+    bool IsNnrAvailable() const;
+    bool NnrAlive() const { return m_nnr && m_nnr->IsSessionActive(); }
+    void HoldNnr(bool hold) { m_nnrHold = hold; } // while ray tracing exists, see rt/neural_guard.h
+    void GetNnrTelemetry(NnrTelemetry& out) const;
+    void ResetNnrHistory();
+    void ReleaseNnrSession();
     // AMD FSR runtime present (signed loader beside the exe) and the versions it would
     // select on this GPU, e.g. "4.1.2" or "3.1.6"; empty when unavailable. Cached.
     bool FsrRuntimeAvailable();
     const char* FsrUpscalerVersion();
     const char* FsrFrameGenerationVersion();
+    // 0 = unavailable, 1 = stock 2x, 2..5 = NoExcuse-FG 3x..6x.
+    UINT FsrMaxFramesToGenerate() const;
+    bool HasNoExcuseFg() const { return m_noExcuseFgLoaded; }
     // Native DX12 NGX/DLSS Super Resolution upscaling on the same shared queue and textures.
     bool ProbeDlssUpscaler(const wchar_t* dataPath, std::string* failReason = nullptr);
     bool DlssOptimalSize(UINT displayWidth, UINT displayHeight, int quality,
@@ -157,9 +174,13 @@ private:
     template <typename T> using ComPtr = Microsoft::WRL::ComPtr<T>;
     struct Slot
     {
+        // What goes to the back buffer. The game draws straight into it, or with HDR output into sdr11.
         ComPtr<ID3D12Resource> shared12;
         ComPtr<ID3D11Texture2D> shared11;
+        ComPtr<ID3D11Texture2D> sdr11;
+        ComPtr<ID3D11UnorderedAccessView> sharedUAV, hudlessUAV; // HDR output only
         ComPtr<ID3D11RenderTargetView> view11;
+        ID3D11Texture2D* Drawn() const { return sdr11 ? sdr11.Get() : shared11.Get(); }
         ComPtr<ID3D12Resource> backBuffer;
         ComPtr<ID3D12CommandAllocator> allocator;
         ComPtr<ID3D12GraphicsCommandList> commands;
@@ -177,11 +198,17 @@ private:
     };
 
     HRESULT CreateSurfaces();
+    void ChooseHdr();
+    HRESULT ApplyColorSpace();
+    DXGI_FORMAT OutputFormat() const { return m_hdr ? HdrOutput::Format : m_desc.Format; }
+    HRESULT ConvertToHdr(ID3D11Texture2D* source, ID3D11UnorderedAccessView* target);
+    HRESULT EnsureCaptureState();
     HRESULT CreateSharedFence(ComPtr<ID3D12Fence>& fence12, ComPtr<ID3D11Fence>& fence11);
     HRESULT CreateSharedTexture(UINT width, UINT height, DXGI_FORMAT format, bool unorderedAccess,
         ComPtr<ID3D12Resource>& texture12, ComPtr<ID3D11Texture2D>& texture11);
     void KeepResident(ID3D12Resource* texture12, ID3D11Texture2D* texture11);
     HRESULT WaitFor(ID3D12Fence* fence, UINT64 value, bool allocatorReuse = false);
+    void WaitAllInputFences();
     HRESULT Check(HRESULT result, const char* stage);
     // Once per bridge: fence progress and device-removed reasons after a timeout or device loss.
     void ReportStall(const char* stage, HRESULT result);
@@ -203,6 +230,8 @@ private:
     HRESULT CreateFsrFrameGeneration();
     void DestroyFsrFrameGeneration();
     HRESULT ConfigureFsr(bool generate, Slot& slot);
+    bool ProbeNoExcuseFg();
+    void ApplyNoExcuseMultiplier(UINT framesToGenerate);
     static uint32_t FsrGenerateCallback(ffxDispatchDescFrameGeneration* params, void* user);
     HRESULT SetGeneration(bool enabled);
     HRESULT TagStreamline(Slot& slot);
@@ -215,11 +244,25 @@ private:
     void* m_fsrFrameGeneration{};  // ffxContext
     UINT64 m_fsrFrameId{};
     std::string m_fsrFgVersion;
+    HMODULE m_noExcuseModule{};
+    bool m_noExcuseOwned{};
+    bool m_noExcuseProbed{};
+    bool m_noExcuseFgLoaded{};
+    uint32_t (*m_noExcuseGetVersion)(){};
+    int32_t (*m_noExcuseGetMaxMultiplier)(){};
+    int32_t (*m_noExcuseGetMultiplier)(){};
+    int32_t (*m_noExcuseSetNativeHost)(int32_t){};
+    int32_t (*m_noExcuseSetMultiplier)(int32_t){};
+    int32_t (*m_noExcuseSetPrewarmMultiplier)(int32_t){};
+    UINT m_fsrMaxFramesToGenerate{0};
+    UINT m_fsrLastAppliedMultiplier{};
+    UINT m_fsrPrewarmMultiplier{};
     ComPtr<ID3D12Device> m_proxyDevice;
     HANDLE m_fenceEvent{};
     ComPtr<ID3D11Device5> m_device11;
     ComPtr<ID3D11DeviceContext4> m_context11;
     ComPtr<ID3D12Device> m_device12;
+    UINT m_adapterVendorId{};
     ComPtr<ID3D12CommandQueue> m_queue;
     ComPtr<IDXGISwapChain3> m_swapChain;
     ComPtr<IDXGIAdapter3> m_adapter;
@@ -229,8 +272,13 @@ private:
     ComPtr<ID3D12Fence> m_retired12;
     ComPtr<ID3D11Fence> m_retired11;
     std::vector<Slot> m_slots;
-    DXGI_SWAP_CHAIN_DESC1 m_desc{};
-    UINT64 m_serial{};
+    DXGI_SWAP_CHAIN_DESC1 m_desc{}; // as the game asked for it; the swap chain's own format is OutputFormat()
+    HWND m_window{};
+    HdrOutput m_hdrOutput;
+    bool m_hdrWanted{}, m_hdr{};
+    float m_hdrWhite{200.f};
+    UINT64 m_serial{}; // m_ready11 / m_ready12
+    UINT64 m_finishedSerial{}, m_retiredSerial{}; // m_finished12, m_retired12: each fence counts by itself
     UINT64 m_lastReady{}, m_lastRetired{}; // last values signalled, for ReportStall
     bool m_stallReported{};
     UINT m_currentSlot{}, m_nextSlot{};
@@ -271,11 +319,16 @@ private:
     static constexpr UINT UpscaleAllocators = 3;
     HRESULT EnsureUpscalerResources(UINT renderWidth, UINT renderHeight, UINT displayWidth, UINT displayHeight,
         const wchar_t* queueName);
-    void WaitUpscalerIdle();
     void ReleaseUpscalerResources();
     UpscalerApi m_upscalerApi{UpscalerApi::None};
     bool m_allowUnsignedProxies{};
+    bool m_shuttingDown{};
     dlss::D3D12Backend m_dlss;
+    std::unique_ptr<MochizukiNrBridge> m_nnr;
+    ComPtr<ID3D12CommandAllocator> m_nnrAllocators[UpscaleAllocators];
+    ComPtr<ID3D12GraphicsCommandList> m_nnrCommands;
+    bool m_nnrWasEnabled{};
+    bool m_nnrHold{};
     void* m_upContext{}; // ffxContext
     int m_fsrAvailable{-1};
     std::string m_fsrUpscalerDefault, m_fsrFrameGenerationDefault;

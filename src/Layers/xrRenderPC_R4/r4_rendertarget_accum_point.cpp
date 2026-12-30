@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "rt/probe_light.h"
 
 void CRenderTarget::accum_point(light* L)
 {
@@ -13,6 +14,8 @@ void CRenderTarget::accum_point(light* L)
 		shader = s_accum_point;
 		shader_msaa = s_accum_point_msaa;
 	}
+	const bool rays = probe_light::LampRays(this, L);
+	if (rays) shader = probe_light::LampShader(L);
 
 	// Common
 	Fvector L_pos;
@@ -106,6 +109,7 @@ void CRenderTarget::accum_point(light* L)
 		RCache.set_c("Ldynamic_pos", L_pos.x, L_pos.y, L_pos.z, 1 / (L_R * L_R));
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 		RCache.set_c("m_texgen", m_Texgen);
+		if (rays) probe_light::SetLampConstants(L);
 
 		if (!Device.m_SecondViewport.IsSVPFrame())
 			RCache.set_c("sss_id", L->sss_id);

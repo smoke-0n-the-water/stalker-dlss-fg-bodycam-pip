@@ -12,8 +12,12 @@ void shader_warmup_start();
 // shader_compile on a cache miss: the bytecode compiled ahead for this cache file, source and flags, waiting for
 // its worker if it is still compiling; null when the warm-up has none (the caller compiles)
 ID3DBlob* shader_warmup_take(LPCSTR cache_file, u32 source_crc, LPCSTR entry, DWORD flags);
-// level unload and device destroy: waits for the workers and drops what was not taken
-void shader_warmup_stop();
+// level unload and device destroy: waits for the workers and drops what was not taken; at a level unload the ray tracing
+// shaders go on compiling
+void shader_warmup_stop(bool level_unload = false);
+// Ray tracing is about to start in play: true when its shaders are in the cache. Else workers compile them beside the
+// game: ask again every frame, percent says how far they are.
+bool shader_warmup_ray_tracing(u32& percent);
 
 // The boot (device creation, before the application exists) also warms the shaders the previous boot asked for:
 // appdata/shader_boot_list.ltx, else the list shipped with the shaders (gamedata/shaders/r3/shader_boot_list.ltx).

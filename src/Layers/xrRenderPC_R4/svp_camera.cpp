@@ -3,6 +3,7 @@
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/svp_gameplay_cvars.h"
 #include "svp_camera.h"
+#include "../xrRender/svp_depth_range.h"
 #include "svp_optics.h"
 #include "svp_camera_debug.h"
 #include "svp_camera_tracking.h"
@@ -346,7 +347,8 @@ bool svpCamera()
 	}
 
 	// a non-square SVP keeps the horizontal window subtense at vFov, the vertical follows the aspect
-	auto svp_proj = Fmatrix().build_projection(vFov, 1.f, near_plane, fFarPlane);
+	const float world_near = ps_r__svp_steady_near && !near_manual ? _max(near_plane, fNearPlane) : near_plane;
+	auto svp_proj = Fmatrix().build_projection(vFov, 1.f, world_near, fFarPlane);
 	// Place the objective axis on its physical eyepiece chart point
 	if (entrance_enabled)
 	{
@@ -362,7 +364,9 @@ bool svpCamera()
 	const Fmatrix m_W_svpcam_world = Device.hud_frame_to_world(m_W_svpcam);
 	Device.matrices[1].mView.invert(m_W_svpcam_world);
 	Device.matrices[1].mProject = svp_proj;
-	Device.matrices[1].mProjectHud = svp_proj;
+	Fmatrix hud_proj = svp_proj;
+	svp_depth::Range(near_plane, fFarPlane, hud_proj._33, hud_proj._43);
+	Device.matrices[1].mProjectHud = hud_proj;
 
 	// pip cache the SVP scene constants for the defocus bind and later SVP passes (render thread,
 	// written then read the same frame). svp_fov is radians from the projection, the basis is the camera world
@@ -370,7 +374,9 @@ bool svpCamera()
 	{
 		auto& vp = Device.m_SecondViewport;
 		float aspect;
-		Device.matrices[1].mProject.decompose_projection(vp.svp_fov, aspect, vp.svp_near, vp.svp_far);
+		Device.matrices[1].mProjectHud.decompose_projection(vp.svp_fov, aspect, vp.svp_near, vp.svp_far);
+		vp.svp_near = near_plane;
+		vp.svp_world_near = world_near;
 		vp.svp_reticle_scale = chartTangent / imageTangent;
 		vp.svp_cam_pos = m_W_svpcam_world.c;
 		g_svp_cam_pos_hud = m_W_svpcam.c;

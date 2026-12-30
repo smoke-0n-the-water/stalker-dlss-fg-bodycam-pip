@@ -235,6 +235,7 @@ u32 CALifeObjectRegistry::drop_orphans()
 		log_skipped(I->second, describe(orphan.second));
 		CSE_Abstract* abstract = I->second;
 		F_entity_Destroy(abstract);
+		m_object_by_id[I->first] = nullptr;
 		m_objects.erase(I);
 	}
 	return u32(orphans.size());
@@ -250,6 +251,7 @@ bool CALifeObjectRegistry::load(IReader& file_stream)
 	}
 
 	m_objects.clear();
+	m_object_by_id.fill(nullptr);
 
 	u32 count = file_stream.r_u32();
 	if (!plausible_count(count, size_t(file_stream.elapsed())))

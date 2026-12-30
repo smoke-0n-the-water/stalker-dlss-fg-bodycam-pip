@@ -87,6 +87,7 @@ extern ECORE_API int ps_r__hom_terrain;            // 0 skips the load scan and 
 extern ECORE_API float ps_r__svp_obj_dist;
 extern ECORE_API float ps_r__svp_obj_size;
 extern ECORE_API float ps_r__svp_near;
+extern ECORE_API int ps_r__svp_steady_near;
 extern ECORE_API int ps_r__svp_focal_derive;
 extern ECORE_API int ps_r__svp_glare_model;
 extern ECORE_API int ps_r__svp_photo_model;

@@ -57,7 +57,7 @@ PAGE = filter_false(page {
 
 	line{},
 
-	get_item_if_exists(list_bool { id = "r__clear_resources_on_unload", def = "0" }),
+	get_item_if_exists(list_bool { id = "r__clear_resources_on_unload", def = "1" }),
 	get_item_if_exists(list_bool { id = "r__tex_evict_enabled", def = "0" }),
 	get_item_if_exists(track {
 		id = "r__tex_evict_age_frames",

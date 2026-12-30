@@ -1,5 +1,8 @@
 #include "stdafx.h"
 #include "r4.h"
+#include "rt/probe_light.h"
+#include "rt/probe_shaders.h"
+#include "gpu_blood_patcher.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xrEngine/xr_object.h"
 #include "../../xrEngine/CustomHUD.h"
@@ -618,6 +621,7 @@ void CRender::create()
 void CRender::destroy()
 {
 	m_bMakeAsyncSS = false;
+	probe_light::Release();
 	FluidManager.Destroy();
 	GMBase.destroy();
 
@@ -641,6 +645,7 @@ void CRender::destroy()
 
 void CRender::reset_begin()
 {
+	probe_light::Release(); // the reset may replace the DX12 device; it starts again with the next frame
 	//AVO: let's reload details while changed details options on vid_restart
 	if (b_loaded && ((dm_current_size != dm_size) || (ps_r__Detail_density != ps_current_detail_density) || (
 		ps_r__Detail_height != ps_current_detail_height)))
@@ -955,9 +960,9 @@ void CRender::add_SkeletonWallmark(const Fmatrix* xf, IKinematics* obj, IWallMar
 	if (pShader) add_SkeletonWallmark(xf, (CKinematics*)obj, *pShader, start, dir, size, ttl, ignore_opt);
 }
 
-void CRender::remove_SkeletonWallmarksFromObject(IKinematics* obj)
+void CRender::remove_SkeletonWallmarksFromObject(const Fmatrix* xf)
 {
-    Wallmarks->RemoveSkeletonWallmarksFromObject(static_cast<CKinematics*>(obj));
+    Wallmarks->RemoveSkeletonWallmarksFromObject(xf);
 }
 
 void CRender::update_Wallmarks()
@@ -1344,9 +1349,49 @@ static HRESULT create_shader(
 }
 
 //--------------------------------------------------------------------------------------------------------------
+// CRC of gpu_blood_wounds.h when the body shaders take the wound patch (gpu_blood_patcher.h), else 0. Shader files do
+// not change while the game runs, so it is worked out once.
+static bool gpub_read(LPCSTR name, std::string& text)
+{
+	string_path path;
+	strconcat(sizeof(path), path, ::Render->getShaderPath(), name);
+	IReader* file = FS.r_open("$game_shaders$", path);
+	if (!file) return false;
+	text.assign(static_cast<const char*>(file->pointer()), file->length());
+	FS.r_close(file);
+	return true;
+}
+
+u32 gpu_blood_patcher_crc()
+{
+	static const u32 crc = []() -> u32
+	{
+		std::string text;
+		if (!gpub_read("gpu_blood_wounds.h", text)) return 0;
+		const u32 header = crc32(text.data(), u32(text.size()));
+		for (LPCSTR name : gpub_required)
+		{
+			if (gpub_read(name, text) && gpub_accepts(name, text)) continue;
+			Msg("! [GPU Blood] Runtime patcher off: %s does not take the wound code", name);
+			return 0;
+		}
+		for (LPCSTR name : gpub_optional)
+			if (!gpub_read(name, text) || !gpub_accepts(name, text))
+				Msg("! [GPU Blood] %s does not take the wound code and stays as it is", name);
+		Msg("* [GPU Blood] Runtime patcher ready");
+		return header ? header : 1;
+	}();
+	return crc;
+}
+
 class includer : public ID3DInclude
 {
+	bool patch;
 public:
+	bool probe_variant = false; // a Probe Light or RT Reflections copy: some headers are edited in memory (rt/probe_shaders.h)
+
+	includer(bool gpu_blood) : patch(gpu_blood) {}
+
 	HRESULT __stdcall Open(D3D10_INCLUDE_TYPE IncludeType, LPCSTR pFileName, LPCVOID pParentData, LPCVOID* ppData,
 	                       UINT* pBytes)
 	{
@@ -1360,10 +1405,25 @@ public:
 			if (0 == R) return E_FAIL;
 		}
 
+		xr_string patched;
+		const bool use_patched = probe_variant && probe_shaders::PatchFile(pFileName, (const char*)R->pointer(), R->length(), patched);
+
+		if (patch && (gpub_is_target_vs(pFileName) || gpub_is_target_ps(pFileName)))
+		{
+			std::string text(static_cast<const char*>(R->pointer()), R->length());
+			FS.r_close(R);
+			gpub_is_target_vs(pFileName) ? gpub_patch_vs(text) : gpub_patch_ps(pFileName, text);
+			u8* patched = xr_alloc<u8>(text.size() + 1);
+			CopyMemory(patched, text.c_str(), text.size() + 1);
+			*ppData = patched;
+			*pBytes = UINT(text.size());
+			return D3D_OK;
+		}
+
 		// duplicate and zero-terminate
-		u32 size = R->length();
+		u32 size = use_patched ? u32(patched.size()) : R->length();
 		u8* data = xr_alloc<u8>(size + 1);
-		CopyMemory(data, R->pointer(), size);
+		CopyMemory(data, use_patched ? patched.data() : R->pointer(), size);
 		data[size] = 0;
 		FS.r_close(R);
 
@@ -2137,7 +2197,9 @@ HRESULT CRender::shader_compile(
 
 	char extension[3];
 	strncpy_s(extension, pTarget, 2);
-	shader_warmup_record(name, extension, skinning, pFunctionName, Flags);
+	const bool probe_variant = probe_shaders::IsVariant(name);
+	if (!probe_variant)
+		shader_warmup_record(name, extension, skinning, pFunctionName, Flags);
 	xr_strcat(folder, extension);
 
 	FS.update_path(folder_name, "$game_shaders$", folder);
@@ -2166,11 +2228,31 @@ HRESULT CRender::shader_compile(
 		xr_strcat(file_name, temp_file_name);
 	}
 
+	// wound code for bodies: the deffer_model_* vertex shaders, not the weapon's, and the pixel shaders uber_deffer names for it
+	const bool gpub_vs = extension[0] == 'v' && 0 == strncmp(name, "deffer_model_", 13) && 0 != strncmp(name, "deffer_model_hud_", 17);
+	const bool gpub_ps = extension[0] == 'p' && strstr(name, "(USE_GPU_BLOOD_WOUNDS)");
+	const u32 gpub_crc = useGeneratedShaderCache && (gpub_vs || gpub_ps) ? gpu_blood_patcher_crc() : 0;
+	std::string gpub_source;
+	if (gpub_crc)
+	{
+		xr_strcat(file_name, "_gpub"); // own cache file: the shader warm-up writes the unpatched one
+		gpub_source.assign(reinterpret_cast<const char*>(pSrcData), SrcDataLen);
+		string_path source_name;
+		xr_strcpy(source_name, name);
+		if (LPSTR end = strchr(source_name, '(')) *end = 0;
+		xr_strcat(source_name, ".ps");
+		if (gpub_vs) gpub_patch_vs(gpub_source);
+		else if (gpub_is_target_ps(source_name)) gpub_patch_ps(source_name, gpub_source);
+	}
+
 	u32 source_crc = 0;
 	if (useGeneratedShaderCache)
 	{
 		PERF_SCOPE("shader_source_validation", name);
 		source_crc = getShaderSourceCrc32(pSrcData, SrcDataLen, ::Render->getShaderPath());
+		if (probe_variant)
+			source_crc ^= probe_shaders::Version();
+		if (gpub_crc) source_crc ^= gpub_crc; // the source does not name gpu_blood_wounds.h
 	}
 
 	// r__shader_debug skips the cache read so a cached optimized blob does not shadow the debug build
@@ -2216,7 +2298,8 @@ HRESULT CRender::shader_compile(
 
 	if (FAILED(_result))
 	{
-		includer Includer;
+		includer Includer(gpub_crc != 0);
+		Includer.probe_variant = probe_variant;
 		// compiled ahead by the warm-up (r4_shader_warmup.cpp)
 		LPD3DBLOB pShaderBuf = useGeneratedShaderCache && !r__shader_debug
 			? shader_warmup_take(file_name, source_crc, pFunctionName, Flags) : NULL;
@@ -2231,8 +2314,8 @@ HRESULT CRender::shader_compile(
 		std::snprintf(compile_label, sizeof(compile_label), "%s (%s)", name ? name : "", pTarget ? pTarget : "");
 		_result = pShaderBuf ? S_OK : shader_compile_screen_run([&] { return
 			D3DCompile(
-				pSrcData,
-				SrcDataLen,
+				gpub_crc ? static_cast<LPCVOID>(gpub_source.data()) : pSrcData,
+				gpub_crc ? gpub_source.size() : SrcDataLen,
 				"", //NULL, //LPCSTR pFileName,	//	NVPerfHUD bug workaround.
 				defines, &Includer, pFunctionName,
 				pTarget,
@@ -2270,6 +2353,16 @@ HRESULT CRender::shader_compile(
 				Log("! error: ", (LPCSTR)pErrorBuf->GetBufferPointer());
 			else
 				Msg("Can't compile shader hr=0x%08x", _result);
+			if (probe_variant)
+			{
+				// never fatal: Probe Light turns itself off, the empty shader only stands in until then
+				probe_shaders::CompileFailed();
+				if (extension[0] == 'v') return _result; // the smoke then keeps its installed shader
+				static const char empty[] = "float4 main() : SV_Target0 { return 0; }";
+				_RELEASE(pShaderBuf);
+				if (SUCCEEDED(D3DCompile(empty, sizeof(empty) - 1, "", nullptr, nullptr, "main", "ps_5_0", 0, 0, &pShaderBuf, nullptr)))
+					_result = create_shader("ps_5_0", (DWORD*)pShaderBuf->GetBufferPointer(), (u32)pShaderBuf->GetBufferSize(), file_name, result, false);
+			}
 		}
 	}
 

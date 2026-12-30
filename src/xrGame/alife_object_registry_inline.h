@@ -18,7 +18,8 @@ IC void CALifeObjectRegistry::add(CSE_ALifeDynamicObject* object)
 		       "Object with the specified ID is already presented in the Object Registry!");
 	}
 
-	m_objects.insert(std::make_pair(object->ID, object));
+	if (m_objects.insert(std::make_pair(object->ID, object)).second)
+		m_object_by_id[object->ID] = object;
 }
 
 IC void CALifeObjectRegistry::remove(const ALife::_OBJECT_ID& id, bool no_assert)
@@ -30,6 +31,7 @@ IC void CALifeObjectRegistry::remove(const ALife::_OBJECT_ID& id, bool no_assert
 		return;
 	}
 
+	m_object_by_id[I->first] = nullptr;
 	m_objects.erase(I);
 }
 

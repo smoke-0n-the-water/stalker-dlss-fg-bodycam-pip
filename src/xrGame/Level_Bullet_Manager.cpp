@@ -17,6 +17,7 @@
 
 #include "../Include/xrRender/UIRender.h"
 #include "../Include/xrRender/Kinematics.h"
+#include "../Layers/xrRender/rt_streaks.h"
 
 #ifdef DEBUG
 #	include "debug_renderer.h"
@@ -98,7 +99,7 @@ void SBullet::Init(const Fvector& position,
 	flags.allow_tracer = !!cartridge.m_flags.test(CCartridge::cfTracer);
 
 	//Alundaio: Tracer for every 5th bullet
-	if (flags.allow_tracer && cartridge.m_4to1_tracer && iShotNum % 5 != 0)
+	if (!g_rt_streaks_on && flags.allow_tracer && cartridge.m_4to1_tracer && iShotNum % 5 != 0)
 		flags.allow_tracer = false;
 	//-Alundaio
 
@@ -112,6 +113,15 @@ void SBullet::Init(const Fvector& position,
 			if (weapon && weapon->IsSilencerAttached())
 				flags.allow_tracer = (weapon->GetSilencedTracers());	// momopate: customize per weapon
 		}
+	}
+
+	if (g_rt_streaks_on && flags.allow_tracer)
+	{
+		// Every fifth round of a weapon. iShotNum starts again with every burst, single shots would never get there.
+		static u8 rounds[65536];
+		u8& round = rounds[sendersweapon_id];
+		flags.allow_tracer = round == 0;
+		round = (round + 1) % 5;
 	}
 
 	flags.allow_ricochet = !!cartridge.m_flags.test(CCartridge::cfRicochet);
@@ -178,6 +188,7 @@ CBulletManager::CBulletManager() : pure_relcase(&CBulletManager::net_Relcase)
 
 CBulletManager::~CBulletManager()
 {
+	g_rt_streaks.clear();
 	m_Bullets.clear();
 	m_WhineSounds.clear();
 	m_Events.clear();
@@ -250,6 +261,7 @@ void CBulletManager::Clear()
 	xrCriticalSectionGuard guard(&m_Lock);
 	m_Bullets.clear();
 	m_Events.clear();
+	g_rt_streaks.clear();
 }
 
 void CBulletManager::AddBullet(const Fvector& position,
@@ -1153,24 +1165,15 @@ void CBulletManager::Render()
 	}
 #endif
 
-	if (m_Bullets.empty()) return;
+	if (m_Bullets.empty() && g_rt_streaks.empty()) return;
 	xrCriticalSectionGuard guard(&m_Lock);
-	u32 bullet_num = m_Bullets.size();
+	u32 bullet_num = _max(m_Bullets.size(), g_rt_streaks.size());
 
 	UIRender->StartPrimitive(bullet_num * 12, IUIRender::ptTriList, IUIRender::pttLIT);
 
-	for (SBullet& bullet : m_Bullets)
+	const auto draw = [&](const Fvector& bullet_pos, const Fvector& tracer_start_position, u8 colorID, float speed, u16 parent_id)
 	{
-		if (!bullet.flags.allow_tracer)
-			continue;
-
-		if (!psActorFlags.test(AF_USE_TRACERS))
-			continue;
-
-		if (!bullet.CanBeRenderedNow())
-			continue;
-
-		Fvector const tracer = Fvector().sub(bullet.bullet_pos, bullet.tracer_start_position);
+		Fvector const tracer = Fvector().sub(bullet_pos, tracer_start_position);
 		float length = tracer.magnitude();
 		Fvector const tracer_direction = length >= EPS_L ? Fvector(tracer).mul(1.f / length) : Fvector().set(0.f, 0.f, 1.f);
 
@@ -1180,14 +1183,14 @@ void CBulletManager::Render()
 			if (g_render_short_tracers)
 				length = m_fTracerLengthMin;
 			else
-				continue;
+				return;
 		}
 
 		if (length > m_fTracerLengthMax)
 			length = m_fTracerLengthMax;
 
 		float width = m_fTracerWidth;
-		float dist2segSqr = SqrDistancePointToSegment(Device.vCameraPosition, bullet.bullet_pos, tracer);
+		float dist2segSqr = SqrDistancePointToSegment(Device.vCameraPosition, bullet_pos, tracer);
 		//---------------------------------------------
 		float MaxDistSqr = 1.0f;
 		float MinDistSqr = 0.09f;
@@ -1197,19 +1200,33 @@ void CBulletManager::Render()
 
 			width *= _sqrt(dist2segSqr / MaxDistSqr);
 		}
-		if (Device.vCameraPosition.distance_to_sqr(bullet.bullet_pos) < (length * length))
+		if (Device.vCameraPosition.distance_to_sqr(bullet_pos) < (length * length))
 		{
-			length = Device.vCameraPosition.distance_to(bullet.bullet_pos) - 0.3f;
+			length = Device.vCameraPosition.distance_to(bullet_pos) - 0.3f;
 		}
 
 		Fvector center;
-		center.mad(bullet.bullet_pos, tracer_direction, -length * .5f);
+		center.mad(bullet_pos, tracer_direction, -length * .5f);
 		bool bActor = false;
 		if (Level().CurrentViewEntity())
 		{
-			bActor = (bullet.parent_id == Level().CurrentViewEntity()->ID());
+			bActor = (parent_id == Level().CurrentViewEntity()->ID());
 		}
-		tracers.Render(bullet.bullet_pos, center, tracer_direction, length, width, bullet.m_u8ColorID, bullet.speed, bActor);
+		tracers.Render(bullet_pos, center, tracer_direction, length, width, colorID, speed, bActor);
+	};
+
+	if (g_rt_streaks_on)
+	{
+		// the same ones that lit this frame
+		for (const RtStreak& s : g_rt_streaks)
+			if (s.level >= 1.f)
+				draw(s.head, s.tail, s.colorID, s.speed, s.parent);
+	}
+	else if (psActorFlags.test(AF_USE_TRACERS))
+	{
+		for (SBullet& bullet : m_Bullets)
+			if (bullet.flags.allow_tracer && bullet.CanBeRenderedNow())
+				draw(bullet.bullet_pos, bullet.tracer_start_position, bullet.m_u8ColorID, bullet.speed, bullet.parent_id);
 	}
 
 	UIRender->CacheSetCullMode(IUIRender::cmNONE);
@@ -1236,8 +1253,39 @@ void __stdcall CBulletManager::net_Relcase(CObject* object)
     );
 }
 
+// The way a tracer round came in the last frame, for the renderer.
+void CBulletManager::AddStreak(const SBullet& bullet, bool ended)
+{
+	if (!g_rt_streaks_on || !bullet.flags.allow_tracer || !psActorFlags.test(AF_USE_TRACERS) || bullet.m_u8ColorID >= tracers.m_aColors.size()) return;
+	RtStreak s{bullet.tracer_start_position, bullet.bullet_pos, tracers.m_aColors[bullet.m_u8ColorID], 1.f, ended, bullet.speed, bullet.parent_id, bullet.m_u8ColorID};
+	Fvector along = Fvector().sub(s.head, s.tail);
+	const float length = along.magnitude();
+	if (length < 0.01f) return;
+	along.div(length);
+	// It starts to glow two metres out. Closer it would light up the shooter, and shine right into their eyes.
+	const float skip = bullet.change_rajectory_count || bullet.flags.ricochet_was ? 0.f : 2.f - s.tail.distance_to(bullet.start_position);
+	if (skip >= length) return;
+	if (skip > 0.f) s.tail.mad(along, skip);
+	g_rt_streaks.push_back(s);
+}
+
 void CBulletManager::CommitEvents() // @ the start of frame
 {
+	// what has ended its way glows on for a moment, at that end
+	for (size_t i = g_rt_streaks.size(); i--;)
+	{
+		RtStreak& s = g_rt_streaks[i];
+		if (s.level >= 1.f && s.ended)
+		{
+			const float length = s.tail.distance_to(s.head);
+			if (length > 1.f) s.tail.lerp(s.head, s.tail, 1.f / length);
+			s.level = 0.5f;
+		}
+		else if (s.level < 1.f)
+			s.level -= Device.fTimeDelta / 0.16f; // gone after 0.08 s
+		if (!s.ended || s.level <= 0.f || !g_rt_streaks_on) // those still flying are added again below
+			g_rt_streaks.erase(g_rt_streaks.begin() + i);
+	}
 	PROF_EVENT("CBulletManager::CommitEvents", PROF_CAT(Physics));
 	if (m_Events.size() > 1000)
 		Msg("! too many bullets during single frame: %d", m_Events.size());
@@ -1307,6 +1355,7 @@ void CBulletManager::CommitEvents() // @ the start of frame
 					funct(table);
 				}
 
+				AddStreak(E.bullet, true);
 				if (E.bullet.flags.allow_sendhit && GameID() != eGameIDSingle)
 					Game().m_WeaponUsageStatistic->OnBullet_Remove(&E.bullet);
 				m_Bullets[E.tgt_material] = m_Bullets.back();
@@ -1316,6 +1365,12 @@ void CBulletManager::CommitEvents() // @ the start of frame
 		}
 	}
 	m_Events.clear_and_reserve();
+	if (g_rt_streaks_on)
+	{
+		xrCriticalSectionGuard guard(&m_Lock);
+		for (const SBullet& bullet : m_Bullets)
+			AddStreak(bullet, false);
+	}
 
 	if (g_mt_config.test(mtBullets)) {
 		Device.seqParallel.push_back(xr_make_delegate(this, &CBulletManager::UpdateWorkload));

@@ -24,6 +24,15 @@ namespace xr_imgui
 {
     static bool imgui_demo = false;
     static bool imgui_metrics = false;
+    static NeuralRenderingDrawFn s_nnrDrawer = nullptr;
+    static bool s_nnrWindowOpen = false;
+
+    ENGINE_API void SetNeuralRenderingDrawer(NeuralRenderingDrawFn fn)
+    {
+        s_nnrDrawer = fn;
+        if (!fn)
+            s_nnrWindowOpen = false;
+    }
 
     ide::ide()
         : keyboard_code_page(CP_ACP), m_backend_data(nullptr), m_input(false), m_render(nullptr), m_shown(false), firstframe(true)
@@ -256,6 +265,9 @@ namespace xr_imgui
                 ImGui::EndMenu();
             }
 
+            if (s_nnrDrawer && ImGui::MenuItem("Neural Rendering", nullptr, s_nnrWindowOpen))
+                s_nnrWindowOpen = !s_nnrWindowOpen;
+
             g_pGamePersistent->ImGui_OnRender("MenuBar");
 
             if (ImGui::BeginMenu("About"))
@@ -270,6 +282,9 @@ namespace xr_imgui
             }
 
             ImGui::EndMainMenuBar();
+
+            if (s_nnrDrawer && s_nnrWindowOpen)
+                s_nnrDrawer(&s_nnrWindowOpen);
 
             g_pGamePersistent->ImGui_OnRender("Main");
         }

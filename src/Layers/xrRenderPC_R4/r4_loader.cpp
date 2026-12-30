@@ -1,5 +1,7 @@
 #include "stdafx.h"
 #include "r4.h"
+#include "rt/probe_light.h"
+#include "rt/probe_shaders.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xrEngine/fmesh.h"
@@ -509,7 +511,7 @@ void CRender::shader_prewarm()
 		string_path dir_name;
 		xr_strcpy(dir_name, folder.cFileName);
 		char* dot = strrchr(dir_name, '.');
-		if (!dot || strchr(dir_name, '('))
+		if (!dot || strchr(dir_name, '(') || probe_shaders::IsVariant(dir_name))
 			continue;
 		*dot = 0;
 		const char* ext = dot + 1;
@@ -636,7 +638,8 @@ void CRender::level_Unload()
 	if (0 == g_pGameLevel) return;
 	if (!b_loaded) return;
 
-	shader_warmup_stop();
+	probe_light::Release();
+	shader_warmup_stop(true);
 	shader_prewarm_release();
 	scope_vslr_destroy(); // scope reflections hold this level's sectors and captured scene
 	extern void light_shadow_cache_release();

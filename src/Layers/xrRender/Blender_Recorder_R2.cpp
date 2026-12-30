@@ -6,6 +6,9 @@
 #include "blenders\Blender.h"
 
 #include "dxRenderDeviceRender.h"
+#ifdef USE_DX11
+#include "../xrRenderPC_R4/rt/probe_shaders.h"
+#endif
 
 void fix_texture_name(LPSTR fn);
 
@@ -34,6 +37,10 @@ void CBlender_Compile::r_Pass(LPCSTR _vs, LPCSTR _ps, bool bFog, BOOL bZtest, BO
 	PassSET_LightFog(FALSE, bFog);
 
 	// Create shaders
+#ifdef USE_DX11
+	string_path probe_name;
+	_ps = probe_shaders::Rename(_ps, probe_name);
+#endif
 	SPS* ps = DEV->_CreatePS(_ps);
 	SVS* vs = DEV->_CreateVS(_vs);
 	dest.ps = ps;

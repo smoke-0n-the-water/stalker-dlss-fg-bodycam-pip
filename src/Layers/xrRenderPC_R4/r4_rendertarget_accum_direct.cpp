@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
+#include "rt/probe_light.h"
 
 //////////////////////////////////////////////////////////////////////////
 // tables to calculate view-frustum bounds in world space
@@ -247,7 +248,7 @@ void CRenderTarget::accum_direct(u32 sub_phase)
 		RCache.set_Geometry(g_combine_2UV);
 
 		// setup
-		RCache.set_Element(s_accum_direct->E[uiElementIndex]);
+		RCache.set_Element((probe_light::Active(this) ? probe_light::SunShader() : s_accum_direct)->E[uiElementIndex]);
 		RCache.set_c("Ldynamic_dir", L_dir.x, L_dir.y, L_dir.z, 0);
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 		RCache.set_c("m_shadow", m_shadow);
@@ -257,6 +258,7 @@ void CRenderTarget::accum_direct(u32 sub_phase)
 			RCache.set_c("m_SMAP_res", float(rt_sun_smap_depth[sub_phase]->dwWidth), 0.f, 0.f, 0.f);
 
 		RCache.set_c("m_cascade_id", float(sub_phase + 1), 0.f, 0.f, 0.f);
+		if (probe_light::Active(this)) probe_light::SetSunConstants(this);
 
 		// nv-DBT
 		float zMin, zMax;
@@ -591,7 +593,7 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 		RCache.set_Geometry(g_combine_cuboid);
 
 		// setup
-		RCache.set_Element(s_accum_direct->E[uiElementIndex]);
+		RCache.set_Element((probe_light::Active(this) ? probe_light::SunShader() : s_accum_direct)->E[uiElementIndex]);
 		RCache.set_c("m_texgen", m_Texgen);
 		RCache.set_c("Ldynamic_dir", L_dir.x, L_dir.y, L_dir.z, 0);
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
@@ -602,6 +604,7 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 			RCache.set_c("m_SMAP_res", float(rt_sun_smap_depth[sub_phase]->dwWidth), 0.f, 0.f, 0.f);
 
 		RCache.set_c("m_cascade_id", float(sub_phase + 1), 0.f, 0.f, 0.f);
+		if (probe_light::Active(this)) probe_light::SetSunConstants(this);
 
 		if (sub_phase == SE_SUN_FAR)
 		{
@@ -1216,6 +1219,7 @@ void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, con
 	//	if (sub_phase!=SE_SUN_FAR) return;
 
 	if ((sub_phase != SE_SUN_NEAR) && (sub_phase != SE_SUN_FAR)) return;
+	if (probe_light::Fog(this)) return; // the traced beams take their place
 	// r__svp_skip_volumetric: the scope combine never composites them (phase_combine), so do not draw them
 	if (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && ps_r__svp_skip_volumetric) return;
 

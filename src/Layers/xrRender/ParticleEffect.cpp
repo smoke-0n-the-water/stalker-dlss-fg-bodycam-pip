@@ -3,9 +3,11 @@
 
 #include "ParticleEffect.h"
 #include "CHudInitializer.h"
+#include "svp_depth_split.h"
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
 #include "../../xrEngine/IRenderable.h"
+#include "../xrRenderPC_R4/rt/probe_light.h"
 
 #ifndef _EDITOR
 #include <xmmintrin.h>
@@ -728,7 +730,13 @@ void CParticleEffect::Render(float)
 				RCache.set_CullMode(m_Def->m_Flags.is(CPEDef::dfCulling)
 					                    ? (m_Def->m_Flags.is(CPEDef::dfCullCCW) ? CULL_CCW : CULL_CW)
 					                    : CULL_NONE);
-				RCache.Render(D3DPT_TRIANGLELIST, dwOffset, 0, dwCount, 0, dwCount / 2);
+#ifdef USE_DX11
+				if (probe_light::g_particlePass) probe_light::LightParticles(m_Def->m_Name, m_Def->m_TextureName, m_Def->m_RtGlow);
+#endif
+				if (GetHudMode())
+					svp_draw_split([&](bool) { RCache.Render(D3DPT_TRIANGLELIST, dwOffset, 0, dwCount, 0, dwCount / 2); });
+				else
+					RCache.Render(D3DPT_TRIANGLELIST, dwOffset, 0, dwCount, 0, dwCount / 2);
 				RCache.set_CullMode(CULL_CCW);
 #ifndef _EDITOR
 				if (GetHudMode())

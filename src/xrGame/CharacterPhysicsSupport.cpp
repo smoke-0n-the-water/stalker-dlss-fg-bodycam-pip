@@ -1368,6 +1368,9 @@ void CCharacterPhysicsSupport::RecreateSkeleton()
 
 	if (m_pPhysicsShell)
 	{
+		// a death animation still playing on the old shell would use it after the delete below (a script hides a bone
+		// of a body that has just died)
+		destroy(m_interactive_motion);
 		VERIFY(m_eType!=etStalker);
 		if (m_physics_skeleton)
 		{

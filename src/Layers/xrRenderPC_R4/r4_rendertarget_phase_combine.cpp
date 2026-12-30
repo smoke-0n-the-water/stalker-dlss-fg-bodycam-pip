@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "svp_eye_adaptation.h"
+#include "rt/probe_light.h"
 #include "../../xrEngine/customhud.h"
 #include "../../xrCore/perf_slow_event.h"
 #include "scope_vslr_renderer.h"
@@ -97,9 +98,7 @@ void CRenderTarget::DoAsyncScreenshot()
 #endif
 		// TODO: this won't work in DX11 with HDR due to texture format incompat
 		HW.pContext->CopyResource(t_ss_async, pBuffer);
-#ifdef XR_DX12_BRIDGE
-        pBuffer->Release();
-#endif
+		_RELEASE(pBuffer);
 
 
 		RImplementation.m_bMakeAsyncSS = false;
@@ -295,6 +294,10 @@ void CRenderTarget::phase_combine()
 		m_blur_scale.set(scale, -scale).div(12.f);
 	}
 
+	// Probe Light replaces the installed shaders' ambient light, so SSS indirect light is not drawn on top of it.
+	const bool probe_lit = probe_light::Active(this);
+	probe_light::Resolve(this);
+
 	{
 		// pip AO + IL must run for the true-PiP SVP or its shadows go near-black (no ambient/indirect
 		// fill), the legacy fake-SVP frame still skips them (stock !IsSVPFrame) so off is unchanged
@@ -318,11 +321,14 @@ void CRenderTarget::phase_combine()
 
 			if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
 			{
-				PIX_EVENT(phase_ssfx_il);
-				ssfx_PrevPos_Requiered = true;
-				timers.begin(svp_stats::SEC_C_IL);
-				phase_ssfx_il(); // [SSFX] - New IL Phase
-				timers.end(svp_stats::SEC_C_IL);
+				ssfx_PrevPos_Requiered = true; // others read the previous positions too
+				if (!probe_lit)
+				{
+					PIX_EVENT(phase_ssfx_il);
+					timers.begin(svp_stats::SEC_C_IL);
+					phase_ssfx_il(); // [SSFX] - New IL Phase
+					timers.end(svp_stats::SEC_C_IL);
+				}
 			}
 		}
 	}
@@ -461,7 +467,9 @@ void CRenderTarget::phase_combine()
 		const bool reference_capture = scope_reference_capture_begin();
 		if (reference_capture)
 		{
-			bind_combine(s_scope_reference_capture);
+			bind_combine(probe_lit ? probe_light::CaptureShader() : s_scope_reference_capture);
+			if (probe_lit)
+				probe_light::SetCombineConstants(this);
 			// The raw capture is the scope image, never the night vision encoding of it.
 			extern Fvector4 ps_dev_param_8;
 			RCache.set_c("shader_param_8", 0.f, ps_dev_param_8.y, ps_dev_param_8.z, ps_dev_param_8.w);
@@ -472,7 +480,9 @@ void CRenderTarget::phase_combine()
 		}
 		// Lens glass under night vision: its own light, before the combine encodes the lens.
 		phase_scope_glass_shade(true);
-		bind_combine(s_combine);
+		bind_combine(probe_lit ? probe_light::CombineShader() : s_combine);
+		if (probe_lit)
+			probe_light::SetCombineConstants(this);
 
 		if (!RImplementation.o.dx10_msaa)
 			RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
@@ -540,6 +550,7 @@ void CRenderTarget::phase_combine()
 		timers.end(svp_stats::SEC_C_SSR);
 		gen0_dirty = true; // the ssr combine pass composites straight into rt_Generic_0
 	}
+	probe_light::TraceReflections(this, RImplementation.o.ssfx_ssr && ps_r__ssfx_ssr_enable);
 
 	// Procedural rain ripples (shared global RT; run once per frame on main viewport even when no water is visible)
 	if (RImplementation.o.ssfx_core && !svp_pass)
@@ -719,8 +730,10 @@ void CRenderTarget::phase_combine()
 	// With the post chain after reconstruction, the volumetric lights are added after it too,
 	// unless sunshafts are set to go through the upscaler.
 	const bool sunshaftsBeforeUpscale = postAfterUpscale && ps_r_upscaler_sunshafts == UPSCALER_SUNSHAFTS_UPSCALED;
-	const bool screenSpaceSunshafts = !_menu_pp &&
+	const bool screenSpaceSunshafts = !_menu_pp && !probe_light::Fog(this) &&
 		(ps_sunshafts_mode == R2SS_SCREEN_SPACE || ps_sunshafts_mode == R2SS_COMBINE_SUNSHAFTS);
+	if (!_menu_pp)
+		probe_light::DrawFog(this);
 	if (volumetric && (!postAfterUpscale || sunshaftsBeforeUpscale))
 	{
 		timers.begin(svp_stats::SEC_D_VOLCOMB);

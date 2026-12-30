@@ -2482,6 +2482,35 @@ void CActor::renderable_Render(IDSGraphManager* DM)
 	}
 }
 
+// The full body with the held item, placed as in the first-person shadow, so that it meets the legs the player sees.
+void CActor::renderable_RenderWhole(IDSGraphManager* DM)
+{
+	if (cam_active != eacFirstEye)
+	{
+		renderable_Render(DM);
+		return;
+	}
+	if (m_holder || !Visual())
+		return;
+
+	// also in low crouch, where no legs are drawn: another model there would jump and be missing until it is prepared
+	IKinematics* body = !m_FPCam && !(MovingState() & mcClimb) ? m_legs_controller.shadow_model() : nullptr;
+	Fmatrix root = body ? m_legs_controller.legs_transform() : XFORM();
+	DM->add_Dynamic(body ? body->dcast_RenderVisual() : Visual(), &root);
+
+	PIItem item = inventory().ActiveItem();
+	if (!item)
+		return;
+	item->UpdateXForm(); // frame-gated, as in renderable_Render
+	Fmatrix& place = item->object().XFORM();
+	const Fmatrix before = place;
+	Fmatrix hold;
+	if (body && legs_shadow_item_xform(this, m_legs_controller, item, hold))
+		place.set(hold);
+	item->object().renderable_Render(DM);
+	place.set(before);
+}
+
 BOOL CActor::renderable_ShadowGenerate()
 {
 	if (m_holder)

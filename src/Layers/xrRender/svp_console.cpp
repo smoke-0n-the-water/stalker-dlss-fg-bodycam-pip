@@ -79,6 +79,7 @@ int ps_r__svp_dlss = 0; // SVP DLSS-SR master gate, 0 = stock (render_scale iner
 // along the optical axis from the eyepiece), lengths are in eyepiece radii (the only mesh-scale-robust
 // unit), refined per scope from real objective_mm later
 float ps_r__svp_near = 0.0f; // objective near plane, 0 = auto from the nearest drawn weapon, positive meters = manual override
+int ps_r__svp_steady_near = 1; // the world in the lens keeps the main view's near plane, only the gun starts nearer (svp_depth_split.h); 0 = one for both, far surfaces flicker
 // 1 sizes the SVP up to the disc past the half-height base, costs up to 4x the pixels on large oculars (0 = shrink-only, stock cost)
 int ps_r__svp_adaptive_grow = 1;
 int ps_r__svp_roll_stabilize = 0; // svp scope tilt stabilization (0 = weapon-relative image, 1 = view-level image)
@@ -101,17 +102,17 @@ float ps_r__svp_near_blur = 0.02f; // svp near-field defocus strength on the sco
 float ps_r__svp_near_blur_translucency = 1.0f; // svp physical aperture see-through translucency for near foreground (0 = opaque blur, 1 = full aperture translucency)
 float ps_r__svp_near_blur_range = 1.68f; // svp near-field defocus reach multiplier around the muzzle (0.5..3.0)
 int ps_r__svp_laser_blur_enable = 1; // exclusive PiP edge-to-center optical blur for weapon laser beams (0 = off, 1 = on)
-float ps_r__svp_laser_blur_strength = 18.0f; // max laser beam blur radius in SVP pixels at the scope rim (0..60)
-float ps_r__svp_laser_blur_inner = 0.15f; // sharp center radius fraction around the crosshair before laser blur ramps up (0..0.95)
-float ps_r__svp_laser_blur_falloff = 1.6f; // edge-to-center blur ramp exponent for PiP laser beams (0.5..4.0)
-float ps_r__svp_laser_blur_boost = 1.5f; // energy visibility compensation as the laser beam widens toward the rim (0.5..4.0)
+float ps_r__svp_laser_blur_strength = 60.0f; // max laser beam blur radius in SVP pixels at the scope rim (0..60)
+float ps_r__svp_laser_blur_inner = 0.0f; // sharp center radius fraction around the crosshair before laser blur ramps up (0..0.95)
+float ps_r__svp_laser_blur_falloff = 0.5f; // edge-to-center blur ramp exponent for PiP laser beams (0.5..4.0)
+float ps_r__svp_laser_blur_boost = 0.5f; // energy visibility compensation as the laser beam widens toward the rim (0.5..4.0)
 int ps_r__svp_laser_dot_fix = 1; // exclusive PiP pinpoint laser impact dot: magnification size compensation + anti-flare composite (0 = off, 1 = on)
 float ps_r__svp_laser_dot_size = 0.55f; // relative size of the laser impact dot inside PiP scopes (0.15..2.5)
 float ps_r__svp_laser_dot_brightness = 0.85f; // controlled brightness of the laser impact dot inside PiP scopes (0.1..3.0)
 int ps_r__svp_laser_dust_enable = 1; // subtle airborne dust/particle interference on PiP weapon laser beams (0 = off, 1 = on)
-float ps_r__svp_laser_dust_strength = 0.45f; // airborne dust interference intensity on PiP laser beams (0..2.0)
+float ps_r__svp_laser_dust_strength = 2.0f; // airborne dust interference intensity on PiP laser beams (0..2.0)
 int ps_r__svp_laser_flicker_enable = 1; // unstable electrical laser flicker near poltergeists, electrical anomalies, and emissions (0 = off, 1 = on)
-float ps_r__svp_laser_flicker_strength = 1.0f; // intensity multiplier for anomaly/poltergeist laser flicker (0..2.0)
+float ps_r__svp_laser_flicker_strength = 1.05f; // intensity multiplier for anomaly/poltergeist laser flicker (0..2.0)
 float ps_r__svp_laser_flicker_live = 1.0f; // runtime live flicker transmittance driven by script (volatile, 0..1)
 int ps_r__svp_nearblur_scatter = 0; // svp near-blur composite, 0 = gather default look, 1 = scatter accumulator
 // svp use the authored per-scope scope_objective_lens_offset for the front plane + defocus aperture (0 = measured geometry only)
@@ -292,6 +293,7 @@ void svp_console_init()
 	CMD4(CCC_Float, "r__svp_lod", &ps_r__svp_lod, 0.0f, 1.0f); // SVP LOD reduction strength (0 = off)
 	CMD4(CCC_Float, "r__svp_cull_ssa", &ps_r__svp_cull_ssa, 0.0f, 8.0f); // SVP small-object cull strength (0 = off)
 	CMD4(CCC_SvpVolatileFloat, "r__svp_near", &ps_r__svp_near, 0.0f, 0.5f); // objective near plane (0 = auto), session only
+	CMD4(CCC_Integer, "r__svp_steady_near", &ps_r__svp_steady_near, 0, 1); // 1 = no flicker of far surfaces in the lens
 	CMD4(CCC_Integer, "r__svp_adaptive_grow", &ps_r__svp_adaptive_grow, 0, 1); // adaptive res grows to the disc (0 = shrink-only)
 	CMD4(CCC_Integer, "r__svp_roll_stabilize", &ps_r__svp_roll_stabilize, 0,
 		1); // svp keep the scope world level on lean/cant (0 = realistic image-tilts-with-cant)

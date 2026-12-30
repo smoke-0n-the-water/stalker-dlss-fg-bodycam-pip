@@ -38,6 +38,7 @@
 #include "map_manager.h"
 #include "ui/UIMainIngameWnd.h"
 #include "gamepersistent.h"
+#include "script_light_inline.h"
 #include "game_object_space.h"
 #include "GameTaskManager.h"
 #include "game_base_kill_type.h"
@@ -762,7 +763,13 @@ void CActor::net_Destroy()
 	SetDefaultVisualOutfit(NULL);
 
 
-	if (g_actor == this) g_actor = NULL;
+	if (g_actor == this)
+	{
+		g_actor = NULL;
+		// script lights outlive the actor, see script_attachment::OnUpdateXFORM
+		for (auto& light : g_pGamePersistent->ScriptLights)
+			light->SetIgnoreObject(nullptr);
+	}
 
 	Engine.Sheduler.Unregister(this);
 

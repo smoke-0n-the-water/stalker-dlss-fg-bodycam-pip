@@ -13,6 +13,9 @@ ENGINE_API const char* GetCustomCompressedFontDataTTF(int* out_size);
 
 namespace xr_imgui
 {
+    using NeuralRenderingDrawFn = void (*)(bool* open);
+    ENGINE_API void SetNeuralRenderingDrawer(NeuralRenderingDrawFn fn);
+
     struct ide_backend;
 
     class ide :

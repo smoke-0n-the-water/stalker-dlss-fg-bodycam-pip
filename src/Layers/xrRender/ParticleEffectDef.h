@@ -82,6 +82,7 @@ namespace PS
 		shared_str m_ShaderName;
 		shared_str m_TextureName;
 		ref_shader m_CachedShader;
+		u8 m_RtGlow = 0; // r_rt_particles: 0 = not asked yet, 1 = takes light, 2 = glows by itself
 		SFrame m_Frame;
 		// compiled actions
 		CMemoryWriter m_Actions;

@@ -47,6 +47,12 @@ void CBlender_combine::Compile(CBlender_Compile& C)
 
 		C.r_dx10Texture("ssfx_ao", r2_RT_ssfx_temp);
 		C.r_dx10Texture("ssfx_il", r2_RT_ssfx_temp2);
+		C.r_dx10Texture("s_probe_light", "$user$probe_light"); // only in the Probe Light copy
+		C.r_dx10Texture("s_probe_cover", "$user$probe_cover");
+		C.r_dx10Texture("s_gun_refl", "$user$rt_refl");
+		C.r_dx10Texture("s_gun_refl_from", "$user$rt_refl_from");
+		C.r_dx10Texture("s_gun_mark", "$user$rt_gun_mark");
+		C.r_dx10Texture("s_fog_room", "$user$rt_fog_room");
 
 		C.r_dx10Texture("s_motion_vectors", r2_RT_ssfx_motion_vectors);
 		C.r_dx10Texture("s_ssfx_sss", r2_RT_ssfx_sss); // Debug

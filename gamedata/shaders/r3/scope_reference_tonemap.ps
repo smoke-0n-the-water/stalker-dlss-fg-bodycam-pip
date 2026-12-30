@@ -1,28 +1,46 @@
+// night_vision.h and some versions of scope_common.h both declare shader_param_8.
+// Rename theirs and declare it once here, so any mix of the two headers compiles.
+#define shader_param_8 nvg_header_param_8
+#include "night_vision.h"
+#undef shader_param_8
+#define shader_param_8 scope_header_param_8
 #include "scope_common.h"
+#undef shader_param_8
+uniform float4 shader_param_8; // x = NVG generation + tubes / 10, y = gain, w = gain offset
 Texture2D scope_reference_ocular;
 float4 scope_reference_transfer;
+
 struct ScopeReferenceToneMapped
 {
     float4 low : SV_Target0;
     float4 high : SV_Target1;
 };
 
-float3 scope_ref_tonemap_rgb(float3 raw, float exposure)
+void scope_ref_tonemap_eval(float3 raw, float exposure, bool nvg_on, float nvg_gain_current, float nvg_gain_offset, out float4 lo, out float4 hi)
 {
     float3 toneInput = pow(max(raw, 0), 1.0 / scope_reference_transfer.x);
-    float4 lo, hi;
-    tonemap(lo, hi, toneInput, exposure);
-    return lo.rgb;
+    if (nvg_on)
+    {
+        // Match combine_1.ps Beef's NVG encoding so Scope Effects inside the PiP lens
+        // preserve optical reflections/vignette/defocus without crushing night scenes to black.
+        tonemap(lo, hi, toneInput, 10.0f * nvg_gain_offset);
+        const float3 nvg_luma_coeff = float3(0.299f, 0.587f, 0.114f);
+        float lo_luma = dot(lo.rgb, nvg_luma_coeff);
+        float hi_luma = dot(hi.rgb, nvg_luma_coeff);
+        float hi_glow = pow(saturate(hi_luma * 1.5f), 2.0f);
+        lo.rgb = saturate(float3(lo_luma * 4.0f, hi_glow, lo_luma) * nvg_gain_current);
+        hi.rgb = saturate(float3(hi_luma * 4.0f, hi_glow, hi_luma) * nvg_gain_current);
+    }
+    else
+    {
+        tonemap(lo, hi, toneInput, exposure);
+    }
 }
 
 ScopeReferenceToneMapped main(v_out input)
 {
     ScopeReferenceToneMapped output;
     const float exposure = s_tonemap.Load(int3(0, 0, 0)).x;
-    const float4 ocular = scope_reference_ocular.Load(int3(input.hpos.xy, 0));
-    float3 raw = ocular.rgb;
-    float3 toneInput = pow(max(raw, 0), 1.0 / scope_reference_transfer.x);
-    tonemap(output.low, output.high, toneInput, exposure);
 
     // Compute screen-to-lens derivatives outside dynamic branches (2x2 quad-safe).
     uint ow, oh;
@@ -32,6 +50,20 @@ ScopeReferenceToneMapped main(v_out input)
     float2 lensScale = min(float2(
         length(ddx(uv)) / max(length(ddx(luv)), 1e-5),
         length(ddy(uv)) / max(length(ddy(luv)), 1e-5)), float2(1.0, 1.0));
+
+    // Only NVG-encode scope pixels that are actually INSIDE the active NVG tube lens mask
+    // (supports monocular/offset tubes like Gen 1 PVS-14 right-eye ADS without turning the scope red).
+    const float nvg_gen = floor(shader_param_8.x);
+    const float nvg_tubes = frac(shader_param_8.x) * 10.0f;
+    bool nvg_on = false;
+    [branch] if (nvg_gen > 0.0f)
+        nvg_on = compute_lens_mask(aspect_ratio_correction(uv), nvg_tubes) > 0.5f;
+    const float nvg_gain_current = max(floor(shader_param_8.y) / 10.0f, 0.1f);
+    const float nvg_gain_offset  = max(floor(shader_param_8.w) / 10.0f, 0.1f);
+
+    const float4 ocular = scope_reference_ocular.Load(int3(input.hpos.xy, 0));
+    float3 raw = ocular.rgb;
+    scope_ref_tonemap_eval(raw, exposure, nvg_on, nvg_gain_current, nvg_gain_offset, output.low, output.high);
 
     // Objective rain droplets in post-tonemap display space (matching svp_hooks_image.h)
     // so droplets refract cleanly and never blow out to solid white or smear under DLSS/bloom.
@@ -48,8 +80,10 @@ ScopeReferenceToneMapped main(v_out input)
             float2 refrUV = clamp(uv + nrm * 0.07 * mask * lensScale, float2(0.0, 0.0), float2(1.0, 1.0));
             float4 refrOcular = scope_reference_ocular.SampleLevel(smp_rtlinear, refrUV, 0);
             float3 refrRaw = refrOcular.a > 0.01 ? refrOcular.rgb : raw;
-            float3 refr = scope_ref_tonemap_rgb(refrRaw, exposure);
-            output.low.rgb = lerp(output.low.rgb, refr, saturate(mask * 3.5)) + mask * 0.06 * ocular.a;
+            float4 refrLo, refrHi;
+            scope_ref_tonemap_eval(refrRaw, exposure, nvg_on, nvg_gain_current, nvg_gain_offset, refrLo, refrHi);
+            float3 bead = nvg_on ? float3(mask * 0.06 * ocular.a, 0.0f, 0.0f) : (mask * 0.06 * ocular.a).xxx;
+            output.low.rgb = lerp(output.low.rgb, refrLo.rgb, saturate(mask * 3.5)) + bead;
         }
     }
 

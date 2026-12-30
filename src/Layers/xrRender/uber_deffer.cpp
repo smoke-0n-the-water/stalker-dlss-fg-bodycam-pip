@@ -4,6 +4,29 @@ void fix_texture_name(LPSTR fn);
 
 #include "dxRenderDeviceRender.h"
 
+#ifdef USE_DX11
+// Bodies draw their wounds in deffer_body_*.ps (made by the installer). Trees, posts and walls
+// share deffer_base_*.ps and must not carry that code. No such file: the shared shader.
+static void use_body_ps(LPSTR ps, LPCSTR _vspec)
+{
+	static const char base[] = "deffer_base_";
+	if (0 != xr_strcmp(_vspec, "model") || 0 != strncmp(ps, base, sizeof(base) - 1))
+		return;
+
+	string256 body;
+	strconcat(sizeof(body), body, "deffer_body_", ps + sizeof(base) - 1);
+	string256 name;
+	xr_strcpy(name, body);
+	if (LPSTR params = strchr(name, '(')) *params = 0; // tessellation options
+	string_path rel, fn;
+	strconcat(sizeof(rel), rel, "r3\\", name);
+	if (FS.exist(fn, "$game_shaders$", rel, ".ps"))
+		CopyMemory(ps, body, xr_strlen(body) + 1); // same length as before
+}
+
+extern u32 gpu_blood_patcher_crc(); // r4.cpp
+#endif
+
 void uber_deffer(CBlender_Compile& C, bool hq, LPCSTR _vspec, LPCSTR _pspec, BOOL _aref, LPCSTR _detail_replace,
                  bool DO_NOT_FINISH, bool DO_NOT_WRITE)
 {
@@ -94,6 +117,13 @@ void uber_deffer(CBlender_Compile& C, bool hq, LPCSTR _vspec, LPCSTR _pspec, BOO
 		xr_strcat(ps, "-hq");
 	}
 
+#ifdef USE_DX11
+	use_body_ps(ps, _vspec);
+	// no deffer_body_* file for this body: the engine adds the wound code itself (gpu_blood_patcher.h)
+	if (0 == xr_strcmp(_vspec, "model") && 0 == strncmp(ps, "deffer_base_", 12) && gpu_blood_patcher_crc())
+		xr_strcat(ps, "(USE_GPU_BLOOD_WOUNDS)");
+#endif
+
 	// Uber-construct
 #if defined(USE_DX10) || defined(USE_DX11)
 #	ifdef USE_DX11
@@ -136,6 +166,7 @@ void uber_deffer(CBlender_Compile& C, bool hq, LPCSTR _vspec, LPCSTR _pspec, BOO
 
 		strconcat(sizeof(vs), vs, "deffer_", _vspec, "_bump", params);
 		strconcat(sizeof(ps), ps, "deffer_", _pspec, _aref ? "_aref" : "", "_bump", params);
+		use_body_ps(ps, _vspec);
 		strconcat(sizeof(hs), hs, "DX11\\tess", params);
 		strconcat(sizeof(ds), ds, "DX11\\tess", params);
 

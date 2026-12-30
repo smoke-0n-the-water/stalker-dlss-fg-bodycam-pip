@@ -35,6 +35,7 @@ void CBlender_accum_point::Compile(CBlender_Compile& C)
 		//C.r_Sampler			("s_lmap",			C.L_textures[0]);
 		//C.r_Sampler_rtf		("s_accumulator",	r2_RT_accum		);
 		C.r_dx10Texture("s_position", r2_RT_P);
+		C.r_dx10Texture("s_rt_lamp", "$user$rt_lamp"); // only in the Probe Light copy
 		C.r_dx10Texture("s_diffuse", r2_RT_albedo);
 		C.r_dx10Texture("s_scope_glass_motion", r2_RT_ssfx_motion_vectors);
 
@@ -61,6 +62,7 @@ void CBlender_accum_point::Compile(CBlender_Compile& C)
 		//jitter				(C);
 		//C.r_Sampler_rtf		("s_accumulator",	r2_RT_accum		);
 		C.r_dx10Texture("s_position", r2_RT_P);
+		C.r_dx10Texture("s_rt_lamp", "$user$rt_lamp"); // only in the Probe Light copy
 		C.r_dx10Texture("s_diffuse", r2_RT_albedo);
 		C.r_dx10Texture("s_scope_glass_motion", r2_RT_ssfx_motion_vectors);
 
@@ -92,6 +94,7 @@ void CBlender_accum_point::Compile(CBlender_Compile& C)
 		//jitter				(C);
 		//C.r_Sampler_rtf		("s_accumulator",	r2_RT_accum		);
 		C.r_dx10Texture("s_position", r2_RT_P);
+		C.r_dx10Texture("s_rt_lamp", "$user$rt_lamp"); // only in the Probe Light copy
 		C.r_dx10Texture("s_diffuse", r2_RT_albedo);
 		C.r_dx10Texture("s_scope_glass_motion", r2_RT_ssfx_motion_vectors);
 
@@ -123,6 +126,7 @@ void CBlender_accum_point::Compile(CBlender_Compile& C)
 		//C.r_Sampler_rtf		("s_accumulator",	r2_RT_accum		);
 		//jitter				(C);
 		C.r_dx10Texture("s_position", r2_RT_P);
+		C.r_dx10Texture("s_rt_lamp", "$user$rt_lamp"); // only in the Probe Light copy
 		C.r_dx10Texture("s_diffuse", r2_RT_albedo);
 		C.r_dx10Texture("s_scope_glass_motion", r2_RT_ssfx_motion_vectors);
 
@@ -182,6 +186,7 @@ void CBlender_accum_point_msaa::Compile(CBlender_Compile& C)
 		//C.r_Sampler			("s_lmap",			C.L_textures[0]);
 		//C.r_Sampler_rtf		("s_accumulator",	r2_RT_accum		);
 		C.r_dx10Texture("s_position", r2_RT_P);
+		C.r_dx10Texture("s_rt_lamp", "$user$rt_lamp"); // only in the Probe Light copy
 		C.r_dx10Texture("s_diffuse", r2_RT_albedo);
 		C.r_dx10Texture("s_scope_glass_motion", r2_RT_ssfx_motion_vectors);
 
@@ -208,6 +213,7 @@ void CBlender_accum_point_msaa::Compile(CBlender_Compile& C)
 		//jitter				(C);
 		//C.r_Sampler_rtf		("s_accumulator",	r2_RT_accum		);
 		C.r_dx10Texture("s_position", r2_RT_P);
+		C.r_dx10Texture("s_rt_lamp", "$user$rt_lamp"); // only in the Probe Light copy
 		C.r_dx10Texture("s_diffuse", r2_RT_albedo);
 		C.r_dx10Texture("s_scope_glass_motion", r2_RT_ssfx_motion_vectors);
 
@@ -239,6 +245,7 @@ void CBlender_accum_point_msaa::Compile(CBlender_Compile& C)
 		//jitter				(C);
 		//C.r_Sampler_rtf		("s_accumulator",	r2_RT_accum		);
 		C.r_dx10Texture("s_position", r2_RT_P);
+		C.r_dx10Texture("s_rt_lamp", "$user$rt_lamp"); // only in the Probe Light copy
 		C.r_dx10Texture("s_diffuse", r2_RT_albedo);
 		C.r_dx10Texture("s_scope_glass_motion", r2_RT_ssfx_motion_vectors);
 
@@ -270,6 +277,7 @@ void CBlender_accum_point_msaa::Compile(CBlender_Compile& C)
 		//C.r_Sampler_rtf		("s_accumulator",	r2_RT_accum		);
 		//jitter				(C);
 		C.r_dx10Texture("s_position", r2_RT_P);
+		C.r_dx10Texture("s_rt_lamp", "$user$rt_lamp"); // only in the Probe Light copy
 		C.r_dx10Texture("s_diffuse", r2_RT_albedo);
 		C.r_dx10Texture("s_scope_glass_motion", r2_RT_ssfx_motion_vectors);
 

@@ -104,15 +104,17 @@ bool CEnemyManager::useful(const CEntityAlive* entity_alive) const
 
     // demonized: Cache useful checks to avoid expensive Lua calls
     u32 current_time = Device.dwTimeGlobal;
-    auto& cache = m_useful_cache[entity_alive->ID()]; // create if not exists
-    if (current_time < cache.check_time)
-        return cache.result;
+    const auto cached = m_useful_cache.find(entity_alive->ID());
+    if (cached != m_useful_cache.end() && current_time < cached->second.check_time)
+        return cached->second.result;
 
     bool result = (m_useful_callback ? m_useful_callback(m_object->lua_game_object(), entity_alive->lua_game_object()) : true);
 
     // Add id based jitter so that next updates will be spread between frames for different entities
     int jitter = (entity_alive->ID() % 97 + 1) * (entity_alive->ID() & 1 ? -1 : 1);
     u32 next_time = current_time + _max(0, enemy_manager_useful_cache_time + jitter);
+    // looked up again: the script call can add entries and move the table
+    auto& cache = m_useful_cache[entity_alive->ID()];
     cache.result = result;
     cache.check_time = next_time;
 

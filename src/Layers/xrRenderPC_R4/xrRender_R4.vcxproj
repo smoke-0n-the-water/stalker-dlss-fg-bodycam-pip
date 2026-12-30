@@ -204,7 +204,7 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release-DX12|x64'">
     <ClCompile>
       <AdditionalIncludeDirectories>.;$(SolutionDir)3rd party\imgui\;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(SolutionDir)xrCore;$(xrSdkDir)include;$(XRAY_16X_LIBS)OpenAutomate\inc;$(XRAY_16X_LIBS)nvapi;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>$(XrProfilerDefines);XRAY_ALLOW_RELEASE_CPP_EXCEPTIONS;XR_DX12_BRIDGE;USE_DX11;WIN32;NDEBUG;_WINDOWS;_USRDLL;XRRENDER_R4_EXPORTS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>$(XrProfilerDefines);XRAY_ALLOW_RELEASE_CPP_EXCEPTIONS;XR_DX12_BRIDGE;XR_RT;USE_DX11;WIN32;NDEBUG;_WINDOWS;_USRDLL;XRRENDER_R4_EXPORTS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <EnableEnhancedInstructionSet>AdvancedVectorExtensions</EnableEnhancedInstructionSet>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <AdditionalOptions>/Ob3 %(AdditionalOptions)</AdditionalOptions>
@@ -396,7 +396,7 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release-AVX|x64'">
     <ClCompile>
       <AdditionalIncludeDirectories>.;$(SolutionDir)3rd party\imgui\;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(SolutionDir)xrCore;$(xrSdkDir)include;$(XRAY_16X_LIBS)OpenAutomate\inc;$(XRAY_16X_LIBS)nvapi;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>XRAY_ALLOW_RELEASE_CPP_EXCEPTIONS;$(XrProfilerDefines);USE_DX11;WIN32;NDEBUG;_WINDOWS;_USRDLL;XRRENDER_R4_EXPORTS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>XRAY_ALLOW_RELEASE_CPP_EXCEPTIONS;$(XrProfilerDefines);XR_RT;USE_DX11;WIN32;NDEBUG;_WINDOWS;_USRDLL;XRRENDER_R4_EXPORTS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <EnableEnhancedInstructionSet>AdvancedVectorExtensions</EnableEnhancedInstructionSet>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <AdditionalOptions>/Ob3 %(AdditionalOptions)</AdditionalOptions>
@@ -658,6 +658,13 @@
     <ClInclude Include="svp_frame_burst.h" />
     <ClInclude Include="r4_shader_compile_screen.h" />
     <ClInclude Include="r4_shader_warmup.h" />
+    <ClInclude Include="rt\probe_light.h" />
+    <ClInclude Include="rt\probe_movers.h" />
+    <ClInclude Include="rt\probe_objects.h" />
+    <ClInclude Include="rt\probe_pictures.h" />
+    <ClInclude Include="rt\probe_scene.h" />
+    <ClInclude Include="rt\probe_shaders.h" />
+    <ClInclude Include="rt\probe_tracer.h" />
     <ClInclude Include="svp_target.h" />
     <ClInclude Include="svp_target_size.h" />
     <ClInclude Include="svp_camera.h" />
@@ -690,7 +697,13 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <ClCompile Include="..\xrRenderDX10\HdrOutput.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)'!='Release-DX12'">true</ExcludedFromBuild>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClInclude Include="..\xrRenderDX10\D3D12PresentBridge.h" />
+    <ClInclude Include="..\xrRenderDX10\HdrOutput.h" />
     <ClCompile Include="..\xrRenderDX10\StreamlineIntegration.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)'!='Release-DX12'">true</ExcludedFromBuild>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -703,6 +716,12 @@
       <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClInclude Include="..\xrRenderDX10\FfxIntegration.h" />
+    <ClCompile Include="..\xrRenderDX10\MochizukiNrBridge.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)'!='Release-DX12'">true</ExcludedFromBuild>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClInclude Include="..\xrRenderDX10\MochizukiNrBridge.h" />
     <ClCompile Include="..\xrRenderDX10\DlssD3D12.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)'!='Release-DX12'">true</ExcludedFromBuild>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -950,6 +969,13 @@
     <ClCompile Include="r4_rendertarget_phase_3dss_reticle.cpp" />
     <ClCompile Include="r4_shader_compile_screen.cpp" />
     <ClCompile Include="r4_shader_warmup.cpp" />
+    <ClCompile Include="rt\probe_light.cpp" />
+    <ClCompile Include="rt\probe_movers.cpp" />
+    <ClCompile Include="rt\probe_objects.cpp" />
+    <ClCompile Include="rt\probe_pictures.cpp" />
+    <ClCompile Include="rt\probe_scene.cpp" />
+    <ClCompile Include="rt\probe_shaders.cpp" />
+    <ClCompile Include="rt\probe_tracer.cpp" />
     <ClCompile Include="svp_nearblur.cpp" />
     <ClCompile Include="svp_nvg.cpp" />
     <ClCompile Include="svp_camera_debug.cpp" />

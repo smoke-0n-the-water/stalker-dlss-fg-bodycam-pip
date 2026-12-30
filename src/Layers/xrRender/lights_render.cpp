@@ -2,6 +2,7 @@
 #include "RenderDimensions.h"
 #ifdef USE_DX11
 #include "../../xrEngine/peak_volumetric_debug.h"
+#include "../xrRenderPC_R4/rt/probe_light.h"
 #endif
 #include "../../xrEngine/xr_object.h"
 #include "FBasicVisual.h"
@@ -25,6 +26,7 @@ struct SmapLight
 	bool deferred = false;   // has opaque casters
 	bool forward = false;    // has translucent casters
 	bool cached = false;     // its static casters' depth comes from the static shadow cache
+	bool rays = false;       // its shadow is ray traced, the map holds the grass at most (r_rt_lamps)
 };
 
 // r__dsgraph_render.cpp: which static casters the next static draws take (smap_static_cacheable)
@@ -430,6 +432,12 @@ bool check_grass_shadow(light* L, CFrustum VB)
 void CRender::render_lights(light_Package& LP)
 {
 	stats.ls_shadowed_in += (u32)LP.v_shadowed.size();
+#ifdef USE_DX11
+	float count_ms = 0.f; // for probe_light::CountLamps
+	u32 count_maps = 0, count_unshadowed = 0;
+	static xr_vector<const light*> count_lamps;
+	count_lamps.clear();
+#endif
 	stats.ls_unshadowed_point_in += (u32)LP.v_point.size();
 	stats.ls_unshadowed_spot_in += (u32)LP.v_spot.size();
 	stats.ls_shadowed_peak_in = _max(stats.ls_shadowed_peak_in, (u32)LP.v_shadowed.size());
@@ -680,9 +688,25 @@ void CRender::render_lights(light_Package& LP)
 				}
 				phase = PHASE_SMAP;
 				const u32 epoch = DEV->shader_reload_epoch;
+#ifdef USE_DX11
+				CTimer count_timer;
+				if (probe_light::g_countLamps) count_timer.Start();
+#endif
 				for (SmapLight& g : group)
 				{
 					light* L = g.L;
+#ifdef USE_DX11
+					g.rays = probe_light::LampRaysAlone(L);
+					if (g.rays)
+						continue;
+					if (probe_light::g_countLamps)
+					{
+						++count_maps;
+						const light* lamp = L->m_parent ? L->m_parent : L;
+						if (std::find(count_lamps.begin(), count_lamps.end(), lamp) == count_lamps.end())
+							count_lamps.push_back(lamp);
+					}
+#endif
 					for (int f = 0; f < 6; f++)
 					{
 						if (L->decor_object[f] && !L->decor_object[f]->getDestroy())
@@ -771,6 +795,22 @@ void CRender::render_lights(light_Package& LP)
 #if defined(USE_DX10) || defined(USE_DX11)
 					PIX_EVENT(RENDER_SHADOWS);
 #endif
+					if (g.rays)
+					{
+						L_spot_s.push_back(L);
+						L->X.S.transluent = FALSE;
+						if (Details && Details->dtSlots && check_grass_shadow(L, ViewBase) && L->flags.bShadow)
+						{
+							Target->phase_smap_spot(L);
+							RCache.set_xform_world(Fidentity);
+							RCache.set_xform_view(L->X.S.view);
+							RCache.set_xform_project(L->X.S.project);
+							Details->fade_distance = -1;
+							Details->light_position.set(L->position);
+							Details->hw_Render(L);
+						}
+						continue;
+					}
 					if (g.deferred || g.forward)
 					{
 						L_spot_s.push_back(L);
@@ -815,6 +855,9 @@ void CRender::render_lights(light_Package& LP)
 						L_spot_s.push_back(L);
 					}
 				}
+#ifdef USE_DX11
+				if (probe_light::g_countLamps) count_ms += count_timer.GetElapsed_ms_f();
+#endif
 			}
 			//		if (was_spot_shadowed)		->	accum spot shadowed
 			if (!L_spot_s.empty())
@@ -848,7 +891,11 @@ void CRender::render_lights(light_Package& LP)
 						const bool svp_skips_volumetric =
 							Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && ps_r__svp_skip_volumetric;
 						if (L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS) &&
-							!svp_skips_volumetric)
+							!svp_skips_volumetric
+#ifdef USE_DX11
+							&& !probe_light::HasBeam(Target, L)
+#endif
+							)
 						{
 #ifdef USE_DX11
 						float w = float(RenderScreenWidth());
@@ -907,6 +954,9 @@ void CRender::render_lights(light_Package& LP)
 
 						Target->accum_point(L);
 						++stats.ls_unshadowed_point_rendered;
+#ifdef USE_DX11
+						++count_unshadowed;
+#endif
 						render_indirect(L);
 					}
 				};
@@ -937,6 +987,9 @@ void CRender::render_lights(light_Package& LP)
 
 						Target->accum_spot(L);
 						++stats.ls_unshadowed_spot_rendered;
+#ifdef USE_DX11
+						++count_unshadowed;
+#endif
 						render_indirect(L);
 					}
 				};
@@ -952,6 +1005,9 @@ void CRender::render_lights(light_Package& LP)
 		}
 	}
 
+#ifdef USE_DX11
+	if (probe_light::g_countLamps) probe_light::CountLamps(u32(count_lamps.size()), count_maps, count_unshadowed, count_ms);
+#endif
 	for (light* L : s_shadow_capped)
 		L->flags.bShadow = TRUE;
 	s_shadow_capped.clear();

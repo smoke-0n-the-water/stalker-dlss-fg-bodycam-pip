@@ -6,6 +6,7 @@
 #include "R_sun_support.h"
 #if defined(USE_DX11)
 #include "../xrRenderPC_R4/scope_vslr_renderer.h"
+#include "../xrRenderPC_R4/rt/probe_light.h"
 #endif
 
 constexpr float tweak_COP_initial_offs = 1200.f;
@@ -121,8 +122,23 @@ static void smap_null_arm(bool on) { RCache.arm_smap_null_ps(on); }
 static void smap_null_arm(bool) {}
 #endif
 
+#if RENDER == R_R4
+static bool s_sun_rays = false; // the sun rays do it all, the maps hold at most the grass
+static bool s_sun_clear[3] = {}; // a map still has old shadows in it
+#endif
+
 void CRender::render_sun_cascades()
 {
+#if RENDER == R_R4
+	// Kept maps start over when that changes.
+	const bool rays = o.ssfx_core && probe_light::SunRaysAlone();
+	if (rays != s_sun_rays)
+	{
+		s_sun_rays = rays;
+		m_sun_frame[0] = m_sun_frame[1] = m_sun_frame[2] = 0;
+		s_sun_clear[0] = s_sun_clear[1] = s_sun_clear[2] = rays;
+	}
+#endif
 	bool b_need_to_render_sunshafts = Target->need_to_render_sunshafts();
 	bool last_cascade_chain_mode = m_sun_cascades.back().reset_chain;
 	if (b_need_to_render_sunshafts)
@@ -413,6 +429,45 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 	else
 #endif
 	{
+	const auto draw_grass = [&]
+	{
+		if (psDeviceFlags2.test(rsGrassShadow) && cascade_ind <= ps_ssfx_grass_shadows.x)
+		{
+			sun_sub_begin(SUN_SUB_GRASS);
+			Details->fade_distance = dm_fade * dm_fade * ps_ssfx_grass_shadows.y;
+			if (ps_r__detail_shadow_cull)
+			{
+				CFrustum sun_cull;
+				sun_cull.CreateFromMatrix(fuckingsun->X.D.combine, FRUSTUM_P_LRTB | FRUSTUM_P_FAR);
+				Details->m_sun_cull = &sun_cull;
+				Details->Render();
+				Details->m_sun_cull = nullptr;
+			}
+			else
+				Details->Render();
+			sun_sub_end(SUN_SUB_GRASS);
+		}
+	};
+#if RENDER == R_R4
+	if (s_sun_rays && cascade_ind < 3)
+	{
+		phase = PHASE_SMAP;
+		fuckingsun->X.D.combine = cascade.xform;
+		const bool grass = psDeviceFlags2.test(rsGrassShadow);
+		if (grass || s_sun_clear[cascade_ind])
+		{
+			s_sun_clear[cascade_ind] = grass;
+			Target->phase_smap_direct(fuckingsun, ssfx_smap_phase);
+			RCache.set_xform_world(Fidentity);
+			RCache.set_xform_view(Fidentity);
+			RCache.set_xform_project(fuckingsun->X.D.combine);
+			draw_grass();
+			fuckingsun->X.D.transluent = FALSE;
+		}
+	}
+	else
+#endif
+	{
 	// Begin SMAP-render
     {
         PROF_EVENT("Render Cascade: SMAP traverse");
@@ -452,22 +507,7 @@ void CRender::render_sun_cascade(u32 cascade_ind)
                 smap_null_arm(false);
                 sun_sub_end(SUN_SUB_SMAP);
 
-                if (psDeviceFlags2.test(rsGrassShadow) && cascade_ind <= ps_ssfx_grass_shadows.x)
-                {
-                    sun_sub_begin(SUN_SUB_GRASS);
-                    Details->fade_distance = dm_fade * dm_fade * ps_ssfx_grass_shadows.y;
-                    if (ps_r__detail_shadow_cull)
-                    {
-                        CFrustum sun_cull;
-                        sun_cull.CreateFromMatrix(fuckingsun->X.D.combine, FRUSTUM_P_LRTB | FRUSTUM_P_FAR);
-                        Details->m_sun_cull = &sun_cull;
-                        Details->Render();
-                        Details->m_sun_cull = nullptr;
-                    }
-                    else
-                        Details->Render();
-                    sun_sub_end(SUN_SUB_GRASS);
-                }
+                draw_grass();
 
                 fuckingsun->X.D.transluent = FALSE;
                 if (bForward_Shadows)
@@ -481,7 +521,8 @@ void CRender::render_sun_cascade(u32 cascade_ind)
         }
 
         // End SMAP-render
-    }	
+    }
+	}
 
 #if RENDER == R_R4
 	if (cache_delay && smap_surface)

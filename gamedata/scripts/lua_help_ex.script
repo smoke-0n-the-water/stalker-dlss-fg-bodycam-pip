@@ -457,7 +457,8 @@
 
 	 class CUIPdaWnd : CUIDialogWnd {
         // Ncenka - allow to change PDA UI XML file
-		function SetPdaXml(string)
+		function SetPdaXml(string pda_xml)
+		function SetPdaXml(string pda_xml, string tasks_xml, string ranking_xml, string logs_xml) // nil keeps the current file
 		function GetPdaXml()
 
         // Sync the PDA tab strip with the pda_dynamic_tabs.script registry. Not for mod code:
@@ -719,6 +720,10 @@
         bool gpu_lanes() -- readbacks and compute passes are available, DX11 only
         bool targets() -- render targets and passes are available, DX10 and DX11
         bool masks() -- mask tags can reach the mask target, DX10 and DX11 with MSAA off
+    }
+
+    weather {
+        bool thunderbolt(string collection, vector point, float height, float flash, float glow, float duration, bool sound) // a storm thunderbolt in any weather, see docs/weather_thunderbolt.md
     }
 
     level {
