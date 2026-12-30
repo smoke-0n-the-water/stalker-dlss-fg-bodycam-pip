@@ -445,8 +445,9 @@ void BeginScene()
     mainView = !Device.m_SecondViewport.IsSVPFrame();
     if (Active())
     {
+        const float fovCutThreshold = ps_r_upscaler_no_ads_reset ? 60.0f : 10.0f;
         if (haveCamera && (lastPosition.distance_to_sqr(Device.vCameraPosition) > 64.0f * 64.0f ||
-            lastDirection.dotproduct(Device.vCameraDirection) < 0.25f || _abs(lastFov - Device.fFOV) > 10.0f))
+            lastDirection.dotproduct(Device.vCameraDirection) < 0.25f || _abs(lastFov - Device.fFOV) > fovCutThreshold))
         {
             ResetHistory();
             jitterIndex = 0;

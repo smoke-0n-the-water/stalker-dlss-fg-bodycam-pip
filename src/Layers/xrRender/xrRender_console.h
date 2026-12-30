@@ -25,6 +25,10 @@ enum
 };
 extern ECORE_API u32 ps_r_upscaler_sunshafts;
 extern ECORE_API int ps_r_dlss_hdr_input;
+#if defined(USE_DX11)
+// 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable).
+extern ECORE_API int ps_r_upscaler_no_ads_reset;
+#endif
 extern ECORE_API int trees_branches_cullmode;
 extern ECORE_API int trees_trunk_alphamask;
 extern ECORE_API Fvector3 ps_ssfx_sun_resolution;

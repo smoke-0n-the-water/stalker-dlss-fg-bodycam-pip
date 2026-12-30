@@ -102,11 +102,12 @@ void CRender::renderViewports(BOOL bSUN)
 		ResetSVPHistory();
 		// With the Post-Upscale Lens the upscaler's output under the lens is drawn over, so aiming in or
 		// swapping optics keeps its history (a reset there made the whole view shimmer as the scope came
-		// up). Aiming out still resets: the deferred glass's image leaves the upscaler's input and its
-		// history would ghost.
+		// up). When r_upscaler_no_ads_reset is enabled (default 1), aim-out also preserves main-view
+		// upscaler history under Post-Upscale Lens so temporal DLSS 5 / DLSS-NR does not flush and
+		// flicker on-off-on; setting r_upscaler_no_ads_reset 0 restores stock aim-out reset behavior.
 		// Only where the lens slot really runs after reconstruction this frame.
-		const bool lens_after_upscale = ps_r__svp_lens_after_upscale && svp && TargetMain &&
-			TargetMain->DlssPostAfterUpscale();
+		const bool lens_after_upscale = ps_r__svp_lens_after_upscale && TargetMain &&
+			TargetMain->DlssPostAfterUpscale() && (svp || ps_r_upscaler_no_ads_reset != 0);
 		if (!lens_after_upscale)
 			dlss::InvalidateHistory();
 	}
