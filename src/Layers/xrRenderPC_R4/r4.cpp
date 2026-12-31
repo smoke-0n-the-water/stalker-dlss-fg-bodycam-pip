@@ -3,6 +3,7 @@
 #include "rt/probe_light.h"
 #include "rt/probe_shaders.h"
 #include "gpu_blood_patcher.h"
+#include "gp_compat_patcher.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xrEngine/xr_object.h"
 #include "../../xrEngine/CustomHUD.h"
@@ -1384,11 +1385,139 @@ u32 gpu_blood_patcher_crc()
 	return crc;
 }
 
+// Universal runtime compatibility auto-patcher for Glossy Puddles (all versions) & Convergence (gp_compat_patcher.h).
+// Returns non-zero cache salt when the required engine/SSS headers exist in $game_shaders$.
+static u32 gp_compat_mv_crc()
+{
+	static const u32 crc = []() -> u32
+	{
+		std::string text, iostructs;
+		if (!gpub_read("screenspace_mvectors.h", text) || text.find("ssfx_mv_calc") == std::string::npos) return 0;
+		if (!gpub_read("common_iostructs.h", iostructs) || iostructs.find("vel_curr") == std::string::npos) return 0;
+		const u32 c = crc32(text.data(), u32(text.size())) ^ 0x47504D56u; // 'GPMV'
+		Msg("* [GP Compat] DLSS/FSR/FG terrain motion-vector auto-patcher ready");
+		return c ? c : 1;
+	}();
+	return crc;
+}
+
+static u32 gp_compat_pip_crc()
+{
+	static const u32 crc = []() -> u32
+	{
+		std::string text;
+		if (!gpub_read("scope_reference_particle_transfer.h", text)) return 0;
+		const u32 c = crc32(text.data(), u32(text.size())) ^ 0x47505050u; // 'GPPP'
+		Msg("* [GP Compat] PiP scope particle-transfer auto-patcher ready");
+		return c ? c : 1;
+	}();
+	return crc;
+}
+
+struct AtmosCompatState
+{
+	bool hasWetTune = false;       // Atmos 2.69 HF3+ (atmos_wet_tune.h present)
+	bool hasAtmosFrame = false;    // Atmos 2.69 HF2+ (atmos_frame.h present)
+	bool hasObjWet = false;        // Atmos 2.69 HF2+ (atmos_object_wet.h present)
+	bool needHf3Terrain = false;   // HF3+ with 3-arg obj_film override (e.g. Convergence)
+	bool needHf3Ssr = false;       // HF3+ with HF2 rain_params.y SSR override
+	bool need269Pseudo = false;    // Atmos 2.69 base with HF2/Convergence terrain override
+	bool need269ObjWet = false;    // Atmos 2.69 base with g_obj_film / obj_wet_setup override
+	bool needWaterFix = false;     // Atmos 2.69 / HF2 / Convergence low-quality ssfx_water.ps tc_parallax fix
+	u32 crc = 0;
+};
+
+static const AtmosCompatState& atmos_compat_state()
+{
+	static const AtmosCompatState state = []() -> AtmosCompatState
+	{
+		AtmosCompatState s;
+		std::string tmp;
+		s.hasWetTune = gpub_read("atmos_wet_tune.h", tmp);
+		s.hasAtmosFrame = gpub_read("atmos_frame.h", tmp);
+		s.hasObjWet = gpub_read("atmos_object_wet.h", tmp);
+
+		std::string pbrTerrain, pbrPseudo, ssr, water;
+		const bool hasTerrain = gpub_read("pbr_brdf_terrain.h", pbrTerrain);
+		const bool hasPseudo = gpub_read("pbr_terrain_pseudo.h", pbrPseudo);
+		const bool hasSsr = gpub_read("screenspace_reflections.h", ssr);
+		const bool hasWater = gpub_read("ssfx_water.ps", water);
+
+		if (hasTerrain)
+		{
+			s.needHf3Terrain = s.hasWetTune &&
+				pbrTerrain.find("TerrainFilm obj_film(float3 N, float3 V, float z)") != std::string::npos &&
+				pbrTerrain.find("obj_film(float3 N, float3 V, float z, float3") == std::string::npos;
+			s.need269ObjWet = !s.hasObjWet && pbrTerrain.find("g_obj_film") != std::string::npos;
+			s.need269Pseudo = hasPseudo &&
+				pbrPseudo.find("terrain_cover_load(") == std::string::npos &&
+				pbrTerrain.find("terrain_cover_load(") != std::string::npos;
+		}
+		if (hasSsr)
+			s.needHf3Ssr = s.hasWetTune && ssr.find("WATER_FILM_OBJ_AMOUNT * rain_params.y * 2.5f") != std::string::npos;
+		if (hasWater)
+			s.needWaterFix = water.find("float2 tc_parallax = (w_tc * 0.5 / ssfx_water.w) + (ssfx_wind_anim.ww * float2(0.065f, 0.445f) * TimeSpeed);") != std::string::npos;
+
+		u32 flags = 0;
+		if (s.needHf3Terrain) flags |= 1u << 0;
+		if (s.needHf3Ssr) flags |= 1u << 1;
+		if (s.need269Pseudo) flags |= 1u << 2;
+		if (s.need269ObjWet) flags |= 1u << 3;
+		if (!s.hasAtmosFrame && (s.need269Pseudo || s.need269ObjWet)) flags |= 1u << 4;
+		if (s.needWaterFix) flags |= 1u << 5;
+		if (flags)
+		{
+			s.crc = 0x41544D31u ^ (flags * 0x9E3779B1u); // 'ATM1'
+			Msg("* [Atmos Compat] Runtime bridge active (flags=0x%02x: hf3_terrain=%d hf3_ssr=%d base269_pseudo=%d base269_objwet=%d virtual_frame=%d water_fix=%d)",
+				flags, int(s.needHf3Terrain), int(s.needHf3Ssr), int(s.need269Pseudo), int(s.need269ObjWet),
+				int(!s.hasAtmosFrame && (s.need269Pseudo || s.need269ObjWet)), int(s.needWaterFix));
+		}
+		return s;
+	}();
+	return state;
+}
+
+unsigned int atmos_compat_crc()
+{
+	return atmos_compat_state().crc;
+}
+
+const char* atmos_compat_virtual_include(const char* fileName)
+{
+	const auto& s = atmos_compat_state();
+	if (!s.hasAtmosFrame)
+		return gpc_atmos_virtual_include(fileName);
+	return nullptr;
+}
+
+bool atmos_compat_patch_header(const char* fileName, std::string& text)
+{
+	const auto& s = atmos_compat_state();
+	if (!s.crc) return false;
+	const std::string base = gpc_strip_basename(fileName);
+	if (base == "pbr_brdf_terrain.h" && (s.needHf3Terrain || s.need269ObjWet))
+		return gpc_patch_atmos_pbr_terrain(text, s.hasWetTune, s.hasObjWet);
+	if (base == "pbr_terrain_pseudo.h" && s.need269Pseudo)
+		return gpc_patch_atmos_pseudo_terrain(text);
+	if (base == "screenspace_reflections.h" && s.needHf3Ssr)
+		return gpc_patch_atmos_ssr(text, s.hasWetTune);
+	return false;
+}
+
+bool atmos_compat_patch_source(const char* shaderName, std::string& text)
+{
+	const auto& s = atmos_compat_state();
+	if (!s.needWaterFix || !gpc_is_water_ps(shaderName))
+		return false;
+	return gpc_patch_atmos_water(text);
+}
+
 class includer : public ID3DInclude
 {
 	bool patch;
 public:
 	bool probe_variant = false; // a Probe Light or RT Reflections copy: some headers are edited in memory (rt/probe_shaders.h)
+	bool gp_compat_pip = false; // Glossy Puddles / Convergence forward particle shader: patch included gp_debris*/gp_leaf* headers
 
 	includer(bool gpu_blood) : patch(gpu_blood) {}
 
@@ -1402,15 +1531,43 @@ public:
 		{
 			// possibly in shared directory or somewhere else - open directly
 			R = FS.r_open("$game_shaders$", pFileName);
-			if (0 == R) return E_FAIL;
+			if (0 == R)
+			{
+				if (const char* virt = atmos_compat_virtual_include(pFileName))
+				{
+					const size_t vlen = std::strlen(virt);
+					u8* vbuf = xr_alloc<u8>(vlen + 1);
+					CopyMemory(vbuf, virt, vlen + 1);
+					*ppData = vbuf;
+					*pBytes = UINT(vlen);
+					return D3D_OK;
+				}
+				return E_FAIL;
+			}
 		}
 
+		// Apply Atmospherics 2.69/HF2/HF3 <-> Convergence header compatibility before Probe Light edits
+		// so both stock and @probe RT variants see the bridged headers cleanly.
+		std::string atmos_patched;
+		bool use_atmos = false;
+		if (atmos_compat_crc())
+		{
+			const std::string base = gpc_strip_basename(pFileName);
+			if (base == "pbr_brdf_terrain.h" || base == "pbr_terrain_pseudo.h" || base == "screenspace_reflections.h")
+			{
+				atmos_patched.assign(static_cast<const char*>(R->pointer()), R->length());
+				use_atmos = atmos_compat_patch_header(pFileName, atmos_patched);
+			}
+		}
+		const char* srcPtr = use_atmos ? atmos_patched.data() : static_cast<const char*>(R->pointer());
+		const u32 srcLen = use_atmos ? u32(atmos_patched.size()) : R->length();
+
 		xr_string patched;
-		const bool use_patched = probe_variant && probe_shaders::PatchFile(pFileName, (const char*)R->pointer(), R->length(), patched);
+		const bool use_patched = probe_variant && probe_shaders::PatchFile(pFileName, srcPtr, srcLen, patched);
 
 		if (patch && (gpub_is_target_vs(pFileName) || gpub_is_target_ps(pFileName)))
 		{
-			std::string text(static_cast<const char*>(R->pointer()), R->length());
+			std::string text(srcPtr, srcLen);
 			FS.r_close(R);
 			gpub_is_target_vs(pFileName) ? gpub_patch_vs(text) : gpub_patch_ps(pFileName, text);
 			u8* patched = xr_alloc<u8>(text.size() + 1);
@@ -1420,10 +1577,25 @@ public:
 			return D3D_OK;
 		}
 
+		if (gp_compat_pip && gpc_is_pip_include(pFileName))
+		{
+			std::string text(srcPtr, srcLen);
+			if (gpc_patch_pip_particle(text))
+			{
+				FS.r_close(R);
+				Msg("* [GP Compat] Auto-patched included '%s' for PiP particle transfer", pFileName);
+				u8* out_buf = xr_alloc<u8>(text.size() + 1);
+				CopyMemory(out_buf, text.c_str(), text.size() + 1);
+				*ppData = out_buf;
+				*pBytes = UINT(text.size());
+				return D3D_OK;
+			}
+		}
+
 		// duplicate and zero-terminate
-		u32 size = use_patched ? u32(patched.size()) : R->length();
+		u32 size = use_patched ? u32(patched.size()) : srcLen;
 		u8* data = xr_alloc<u8>(size + 1);
-		CopyMemory(data, use_patched ? patched.data() : R->pointer(), size);
+		CopyMemory(data, use_patched ? patched.data() : srcPtr, size);
 		data[size] = 0;
 		FS.r_close(R);
 
@@ -2245,6 +2417,45 @@ HRESULT CRender::shader_compile(
 		else if (gpub_is_target_ps(source_name)) gpub_patch_ps(source_name, gpub_source);
 	}
 
+	// Universal Glossy Puddles (all versions) & Convergence runtime auto-patcher (gp_compat_patcher.h)
+	const bool gpc_mv_candidate = useGeneratedShaderCache && !probe_variant && !gpub_crc && extension[0] == 'p' && gpc_is_mv_ps(name);
+	const bool gpc_pip_candidate = useGeneratedShaderCache && !probe_variant && !gpub_crc && extension[0] == 'p' && gpc_is_pip_ps(name);
+	u32 gpc_crc = 0;
+	bool gpc_pip_active = false;
+	std::string gpc_source;
+	if (gpc_mv_candidate)
+	{
+		if (const u32 mv_crc = gp_compat_mv_crc())
+		{
+			std::string tmp(reinterpret_cast<const char*>(pSrcData), SrcDataLen);
+			if (gpc_patch_deffer_mv(tmp))
+			{
+				gpc_source.swap(tmp);
+				gpc_crc = mv_crc;
+				xr_strcat(file_name, "_gpc");
+			}
+		}
+	}
+	else if (gpc_pip_candidate)
+	{
+		if (const u32 pip_crc = gp_compat_pip_crc())
+		{
+			gpc_pip_active = true;
+			gpc_crc = pip_crc;
+			xr_strcat(file_name, "_gpc");
+			std::string tmp(reinterpret_cast<const char*>(pSrcData), SrcDataLen);
+			if (gpc_patch_pip_particle(tmp))
+				gpc_source.swap(tmp);
+		}
+	}
+
+	else if (!probe_variant && !gpub_crc && extension[0] == 'p' && atmos_compat_crc() && gpc_is_water_ps(name))
+	{
+		std::string tmp(reinterpret_cast<const char*>(pSrcData), SrcDataLen);
+		if (atmos_compat_patch_source(name, tmp))
+			gpc_source.swap(tmp);
+	}
+
 	u32 source_crc = 0;
 	if (useGeneratedShaderCache)
 	{
@@ -2253,6 +2464,8 @@ HRESULT CRender::shader_compile(
 		if (probe_variant)
 			source_crc ^= probe_shaders::Version();
 		if (gpub_crc) source_crc ^= gpub_crc; // the source does not name gpu_blood_wounds.h
+		if (gpc_crc) source_crc ^= gpc_crc; // own cache key for runtime Glossy Puddles / Convergence compat patches
+		if (const u32 acrc = atmos_compat_crc()) source_crc ^= acrc; // auto-invalidate cache across Atmos 2.69/HF2/HF3 switches
 	}
 
 	// r__shader_debug skips the cache read so a cached optimized blob does not shadow the debug build
@@ -2300,6 +2513,9 @@ HRESULT CRender::shader_compile(
 	{
 		includer Includer(gpub_crc != 0);
 		Includer.probe_variant = probe_variant;
+		Includer.gp_compat_pip = gpc_pip_active;
+		if (gpc_crc && !gpc_source.empty())
+			Msg("* [GP Compat] Auto-patched '%s' (%s)", name, gpc_mv_candidate ? "DLSS/FSR/FG motion vectors" : "PiP particle transfer");
 		// compiled ahead by the warm-up (r4_shader_warmup.cpp)
 		LPD3DBLOB pShaderBuf = useGeneratedShaderCache && !r__shader_debug
 			? shader_warmup_take(file_name, source_crc, pFunctionName, Flags) : NULL;
@@ -2312,10 +2528,14 @@ HRESULT CRender::shader_compile(
 		// at boot on a worker, with the compile screen up (r4_shader_compile_screen.cpp)
 		string256 compile_label;
 		std::snprintf(compile_label, sizeof(compile_label), "%s (%s)", name ? name : "", pTarget ? pTarget : "");
+		const LPCVOID compileSrc = gpub_crc ? static_cast<LPCVOID>(gpub_source.data())
+			: (!gpc_source.empty() ? static_cast<LPCVOID>(gpc_source.data()) : pSrcData);
+		const SIZE_T compileLen = gpub_crc ? gpub_source.size()
+			: (!gpc_source.empty() ? gpc_source.size() : SrcDataLen);
 		_result = pShaderBuf ? S_OK : shader_compile_screen_run([&] { return
 			D3DCompile(
-				gpub_crc ? static_cast<LPCVOID>(gpub_source.data()) : pSrcData,
-				gpub_crc ? gpub_source.size() : SrcDataLen,
+				compileSrc,
+				compileLen,
 				"", //NULL, //LPCSTR pFileName,	//	NVPerfHUD bug workaround.
 				defines, &Includer, pFunctionName,
 				pTarget,

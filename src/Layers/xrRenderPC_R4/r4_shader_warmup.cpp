@@ -12,6 +12,7 @@
 #include "../../xrEngine/x_ray.h"
 #include "r4_shader_compile_screen.h"
 #include "r4_shader_warmup.h"
+#include "gp_compat_patcher.h"
 #include "rt/probe_light.h"
 #include "rt/probe_shaders.h"
 
@@ -161,12 +162,17 @@ void gather_includes(const char* data, size_t size, xr_set<xr_string>& closure, 
 			IReader* file = FS.r_open("$game_shaders$", path);
 			if (!file)
 				file = FS.r_open("$game_shaders$", name);
-			if (!file)
+			LPCSTR const built_in = file ? nullptr : atmos_compat_virtual_include(name);
+			if (!file && !built_in)
 				continue;
-			const char* bytes = static_cast<const char*>(file->pointer());
+			std::string text = file ? std::string(static_cast<const char*>(file->pointer()), file->length()) : std::string(built_in);
+			if (file)
+			{
+				FS.r_close(file);
+				atmos_compat_patch_header(name, text); // as the includer in r4.cpp does
+			}
 			known = warmup.includes.emplace(name, xr_vector<char>()).first;
-			known->second.assign(bytes, bytes + file->length());
-			FS.r_close(file);
+			known->second.assign(text.begin(), text.end());
 		}
 		const xr_vector<char>& include = known->second;
 		skinned = skinned || names_skinning(include);
@@ -245,6 +251,14 @@ void add_shader(LPCSTR name, LPCSTR type = "ps", int source_skinning = -1)
 	job->source_crc = getShaderSourceCrc32(job->source.data(), u32(job->source.size()), RImplementation.getShaderPath());
 	if (job->ray_tracing)
 		job->source_crc ^= probe_shaders::Version();
+	else
+	{
+		// shader_compile makes this edit after the checksum of the file
+		std::string text(job->source.begin(), job->source.end());
+		if (atmos_compat_patch_source((job->name + "." + type).c_str(), text))
+			job->source.assign(text.begin(), text.end());
+	}
+	job->source_crc ^= atmos_compat_crc();
 
 	xr_set<xr_string> closure;
 	bool skinned = false;
