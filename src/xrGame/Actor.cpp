@@ -189,6 +189,8 @@ CActor::CActor() : CEntityAlive(), current_ik_cam_shift(0)
 	m_fCamHeightFactor = 0.87f;
 
 	m_fFallTime = s_fFallTime;
+	m_fJumpTime = 0.f;
+	m_fLandingTime = 0.f;
 	m_bAnimTorsoPlayed = false;
 
 	m_pPhysicsShell = NULL;
@@ -2104,6 +2106,9 @@ void CActor::shedule_Update(u32 DT)
 		m_pPersonWeLookingAt = smart_cast<CInventoryOwner*>(game_object);
 		m_pVehicleWeLookingAt = smart_cast<CHolderCustom*>(game_object);
 		CEntityAlive* pEntityAlive = smart_cast<CEntityAlive*>(game_object);
+
+		// not every branch below sets it: a dead creature that can't be dragged or searched has no action
+		m_sDefaultObjAction = NULL;
 
 		if (GameID() == eGameIDSingle)
 		{

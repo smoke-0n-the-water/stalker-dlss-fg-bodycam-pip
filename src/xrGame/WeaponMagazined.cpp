@@ -758,6 +758,15 @@ void CWeaponMagazined::state_Fire(float dt)
 		}
 
 		CInventoryOwner* io = smart_cast<CInventoryOwner*>(H_Parent());
+		CEntity* E = smart_cast<CEntity*>(H_Parent());
+		if (!io || !E)
+		{
+			// a stash, for example, can't fire
+			Msg("! [%s]: in the firing state, but its parent [%s] can't fire, stopping", cName().c_str(), H_Parent()->cName().c_str());
+			StopShooting();
+			return;
+		}
+
 		if (NULL == io->inventory().ActiveItem())
 		{
 			Log("current_state", GetState());
@@ -769,7 +778,6 @@ void CWeaponMagazined::state_Fire(float dt)
 			//Alundaio: This is not supposed to happen but it does. GSC was aware but why no return here? Known to cause crash on game load if npc immediatly enters combat.
 		}
 
-		CEntity* E = smart_cast<CEntity*>(H_Parent());
 		E->g_fireParams(this, p1, d);
 
 		if (!E->g_stateFire())
@@ -1944,6 +1952,14 @@ void CWeaponMagazined::load(IReader& input_packet)
 	SetQueueSize(m_iQueueSize);
 	load_data(m_iShotNum, input_packet);
 	load_data(m_iCurFireMode, input_packet);
+	ValidateFireMode();
+}
+
+void CWeaponMagazined::ValidateFireMode()
+{
+	const int count = (int)m_aFireModes.size();
+	if (m_iCurFireMode < 0 || m_iCurFireMode >= count)
+		m_iCurFireMode = count ? count - 1 : 0; // the same default as in Load
 }
 
 void CWeaponMagazined::net_Export(NET_Packet& P)
@@ -1958,6 +1974,7 @@ void CWeaponMagazined::net_Import(NET_Packet& P)
 	inherited::net_Import(P);
 
 	m_iCurFireMode = P.r_u8();
+	ValidateFireMode();
 	SetQueueSize(GetCurrentFireMode());
 }
 

@@ -480,6 +480,9 @@ public:
 
 	bool ChangeOutputMonitor(HMONITOR hTargetMon);
 
+	// The main thread created the render window. Before there is one (user.ltx is read first) only that thread runs commands
+	bool IsMainThread() const { return !m_hWnd || GetWindowThreadProcessId(m_hWnd, nullptr) == GetCurrentThreadId(); }
+
 	void Initialize(void);
 	void ShutDown(void);
 

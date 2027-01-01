@@ -585,7 +585,7 @@ u16 map_has_object_spot(u16 id, LPCSTR spot_type)
 void map_pan_to(LPCSTR level_name, float x, float z, bool zoom_in)
 {
 	CUIGameCustom* gameUI = CurrentGameUI();
-	if (!gameUI) return;
+	if (!gameUI || !gameUI->HasPdaMenu()) return;
 	CUITaskWnd* taskWnd = gameUI->GetPdaMenu().pUITaskWnd;
 	if (!taskWnd) return;
 	CUIMapWnd* mapWnd = taskWnd->GetMapWnd();
@@ -598,7 +598,7 @@ void map_pan_to(LPCSTR level_name, float x, float z, bool zoom_in)
 void map_pan_to_level(LPCSTR level_name, bool zoom_in)
 {
 	CUIGameCustom* gameUI = CurrentGameUI();
-	if (!gameUI) return;
+	if (!gameUI || !gameUI->HasPdaMenu()) return;
 	CUITaskWnd* taskWnd = gameUI->GetPdaMenu().pUITaskWnd;
 	if (!taskWnd) return;
 	CUIMapWnd* mapWnd = taskWnd->GetMapWnd();
@@ -644,12 +644,14 @@ void start_stop_menu(CUIDialogWnd* pDialog, bool bDoHideIndicators)
 
 void add_dialog_to_render(CUIDialogWnd* pDialog)
 {
-	CurrentGameUI()->AddDialogToRender(pDialog);
+	if (CurrentGameUI())
+		CurrentGameUI()->AddDialogToRender(pDialog);
 }
 
 void remove_dialog_to_render(CUIDialogWnd* pDialog)
 {
-	CurrentGameUI()->RemoveDialogToRender(pDialog);
+	if (CurrentGameUI())
+		CurrentGameUI()->RemoveDialogToRender(pDialog);
 }
 
 void hide_indicators()
@@ -1431,25 +1433,16 @@ void refresh_npc_names()
 
 void LevelPressAction(int cmd)
 {
-	if ((cmd == MOUSE_1 || cmd == MOUSE_2) && !!GetSystemMetrics(SM_SWAPBUTTON))
-		cmd = cmd == MOUSE_1 ? MOUSE_2 : MOUSE_1;
-
 	Level().IR_OnKeyboardPress(cmd);
 }
 
 void LevelReleaseAction(int cmd)
 {
-	if ((cmd == MOUSE_1 || cmd == MOUSE_2) && !!GetSystemMetrics(SM_SWAPBUTTON))
-		cmd = cmd == MOUSE_1 ? MOUSE_2 : MOUSE_1;
-
 	Level().IR_OnKeyboardRelease(cmd);
 }
 
 void LevelHoldAction(int cmd)
 {
-	if ((cmd == MOUSE_1 || cmd == MOUSE_2) && !!GetSystemMetrics(SM_SWAPBUTTON))
-		cmd = cmd == MOUSE_1 ? MOUSE_2 : MOUSE_1;
-
 	Level().IR_OnKeyboardHold(cmd);
 }
 
@@ -1779,6 +1772,7 @@ void boost_weather_reset()
 	environment()->env_boost.fog_color = 0.f;
 	environment()->env_boost.rain_color = 0.f;
 	environment()->env_boost.sky_color = 0.f;
+	environment()->env_boost.clouds_color = 0.f;
 	environment()->env_boost.sun_color = 0.f;
 }
 
@@ -1827,6 +1821,13 @@ void sun_time(int hour, int minute)
 
 void reload_language()
 {
+	// The main thread may be drawing the old strings and windows
+	if (!Device.IsMainThread())
+	{
+		Engine.Event.Defer("Game:ReloadLanguage");
+		return;
+	}
+
 	CStringTable().ReloadLanguage();
 }
 
@@ -2561,7 +2562,7 @@ Fvector2 get_texture_size(LPCSTR name)
 
 const float get_env_rads()
 {
-	if (!CurrentGameUI())
+	if (!CurrentGameUI() || !CurrentGameUI()->UIMainIngameWnd || !CurrentGameUI()->UIMainIngameWnd->get_hud_states())
 		return 0.f;
 
 	return CurrentGameUI()->UIMainIngameWnd->get_hud_states()->get_main_sensor_value();
@@ -2725,6 +2726,13 @@ void set_active_cam(u8 mode)
 void reload_hud_xml()
 {
 	ClearXmlTextCache();
+	// The main thread may be drawing the old windows
+	if (!Device.IsMainThread())
+	{
+		Engine.Event.Defer("Game:ReloadHud");
+		return;
+	}
+
 	HUD().OnScreenResolutionChanged();
 }
 
@@ -3082,6 +3090,7 @@ void update_pda_news_from_uiwindow(CUIWindow* CUIWindowPItem) {
 	auto news = pItem->getNews();
 	if (!news) {
 		Msg("![update_pda_news_from_uiwindow] cannot get news from pItem");
+		return;
 	}
 
 	GAME_NEWS_VECTOR& news_vector = Actor()->game_news_registry->registry().objects();

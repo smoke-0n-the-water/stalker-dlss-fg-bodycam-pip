@@ -66,6 +66,9 @@ void CDetailManager::cache_Task(int gx, int gz, Slot* D)
 		for (u32 clr = 0; clr < D->G[i].items.size(); clr++)
 			poolSI.destroy(D->G[i].items[clr]);
 		D->G[i].items.clear();
+		// they point to the blades just destroyed
+		for (SlotItemVec& r_items : D->G[i].r_items)
+			r_items.clear_not_free();
 	}
 	if (!m_rows.empty())
 	{
@@ -164,11 +167,11 @@ void CDetailManager::cache_Update(int v_x, int v_z, Fvector& view, int limit)
 	// Task performer
 	if(ps_r2_ls_flags_ext.test(R2FLAGEXT_FAST_DETAILS_UPDATE))
 	{
-		for (u32 iteration=0; iteration<cache_task.size(); iteration++)
+		while (cache_task.size())
 		{
 			// Decompress and remove task
-			cache_Decompress	(cache_task[iteration]);
-			cache_task.erase	(iteration);
+			cache_Decompress	(cache_task.back());
+			cache_task.pop_back	();
 		}
 	}
 	else

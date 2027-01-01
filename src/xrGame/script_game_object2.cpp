@@ -186,6 +186,14 @@ void CScriptGameObject::play_cycle(LPCSTR anim)
 void CScriptGameObject::Hit(CScriptHit* tpLuaHit)
 {
 	CScriptHit& tLuaHit = *tpLuaHit;
+	// SHit's default source id is 0, the actor: a hit without a draftsman would count as the actor's
+	if (!tLuaHit.m_tpDraftsman)
+	{
+		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
+		                                "CScriptGameObject [%s]: cannot hit without a draftsman!", object().cName().c_str());
+		return;
+	}
+
 	NET_Packet P;
 	SHit HS;
 	HS.GenHeader(GE_HIT, object().ID());

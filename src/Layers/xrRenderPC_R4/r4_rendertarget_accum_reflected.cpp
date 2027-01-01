@@ -16,12 +16,6 @@ void CRenderTarget::accum_reflected(light* L)
 	RCache.set_xform_project(Device.mProject);
 	bIntersect = enable_scissor(L);
 
-	// *****************************	Minimize overdraw	*************************************
-	// Select shader (front or back-faces), *** back, if intersect near plane
-	RCache.set_ColorWriteEnable();
-	if (bIntersect) RCache.set_CullMode(CULL_CW); // back
-	else RCache.set_CullMode(CULL_CCW); // front
-
 	// 2D texgen (texture adjustment matrix)
 	Fmatrix m_Texgen;
 	{
@@ -51,6 +45,12 @@ void CRenderTarget::accum_reflected(light* L)
 	{
 		// Lighting
 		RCache.set_Shader(shader);
+
+		// *****************************	Minimize overdraw	*************************************
+		// Select shader (front or back-faces), *** back, if intersect near plane
+		RCache.set_ColorWriteEnable();
+		if (bIntersect) RCache.set_CullMode(CULL_CW); // back
+		else RCache.set_CullMode(CULL_CCW); // front
 
 		// Constants
 		RCache.set_c("Ldynamic_pos", L_pos.x, L_pos.y, L_pos.z, 1 / (L->range * L->range));
