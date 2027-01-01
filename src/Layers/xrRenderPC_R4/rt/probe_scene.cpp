@@ -45,13 +45,25 @@ CTexture* BaseTexture(const SPass& pass)
 
 enum class Surface { Skip, Solid, AlphaTest, Blend };
 
-// Skip: no deferred element, distortion only, or a blend that is no surface (light cones, darkening decals).
+// Skip: no deferred element, distortion only, depth-disabled sky/horizon/overlay shells
+// (e.g. VAsgen's New Horizons 1m camera cylinder, Falling Stars aurora), or a blend that is
+// no surface (light cones, darkening decals).
 Surface SurfaceOf(Shader* sh)
 {
 	const SPass* pass = FirstPass(sh);
 	if (!pass || sh->E[0]->flags.bDistort) return Surface::Skip;
 	if (pass->state._get())
 	{
+		D3D_DEPTH_STENCIL_DESC dsd{};
+		dsd.DepthEnable = TRUE;
+		dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+		dsd.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+		pass->state->state_code.UpdateDesc(dsd);
+		// PassSET_ZB(false, false) records D3DRS_ZFUNC = D3DCMP_ALWAYS + ZWRITEENABLE = FALSE
+		// rather than D3DRS_ZENABLE = FALSE (Blender_Recorder.cpp), so check both.
+		if (!dsd.DepthEnable || (dsd.DepthFunc == D3D11_COMPARISON_ALWAYS && dsd.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ZERO))
+			return Surface::Skip;
+
 		D3D_BLEND_DESC bd{};
 		bd.RenderTarget[0].BlendEnable = FALSE;
 		pass->state->state_code.UpdateDesc(bd);

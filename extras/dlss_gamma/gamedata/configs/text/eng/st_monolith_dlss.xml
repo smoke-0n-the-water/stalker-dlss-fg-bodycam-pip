@@ -47,8 +47,9 @@
     <string id="ui_mm_lst_fg_pip_fsr_5x"><text>FSR 5x while scoped</text></string>
     <string id="ui_mm_lst_fg_pip_fsr_6x"><text>FSR 6x while scoped</text></string>
     <string id="ui_mm_video_basic_svp_scope_res"><text>Scope resolution, scoped (PiP)</text></string>
-    <string id="ui_mm_video_basic_svp_scope_res_desc"><text>How detailed the picture-in-picture scope image is, as a share of the lens's size on screen, independent of the upscaler quality above. Same as normal keeps the older sizing, which follows the upscaler's render resolution. Performance, Balanced and Quality render the scope at 50%, 58% and 67% of the lens size; Native renders it at full size for the sharpest image. The upscaler then reconstructs the lens with the rest of the frame. Higher settings cost GPU time only while a scope is aimed. Takes effect immediately, no restart.</text></string>
+    <string id="ui_mm_video_basic_svp_scope_res_desc"><text>How detailed the picture-in-picture scope image is, as a share of the lens's size on screen, independent of the upscaler quality above. Same as normal keeps the older sizing, which follows the upscaler's render resolution. Ultra Performance, Performance, Balanced and Quality render the scope at 33%, 50%, 58% and 67% of the lens size; Native renders it at full size for the sharpest image. The upscaler then reconstructs the lens with the rest of the frame. Higher settings cost GPU time only while a scope is aimed. Takes effect immediately, no restart.</text></string>
     <string id="ui_mm_lst_svp_res_same"><text>Same as normal</text></string>
+    <string id="ui_mm_lst_svp_res_ultra_performance"><text>Ultra Performance (33%)</text></string>
     <string id="ui_mm_lst_svp_res_performance"><text>Performance (50%)</text></string>
     <string id="ui_mm_lst_svp_res_balanced"><text>Balanced (58%)</text></string>
     <string id="ui_mm_lst_svp_res_quality"><text>Quality (67%)</text></string>

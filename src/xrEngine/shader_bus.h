@@ -459,8 +459,8 @@ namespace ShaderBus
 		gpu_off
 	};
 
-	const u32 max_targets = 16;
-	const u32 max_passes = 32;
+	const u32 max_targets = 32;
+	const u32 max_passes = 64;
 	const u32 max_pass_outputs = 4;
 	const u32 max_pass_inputs = 16;
 	const u32 target_format_count = 8;

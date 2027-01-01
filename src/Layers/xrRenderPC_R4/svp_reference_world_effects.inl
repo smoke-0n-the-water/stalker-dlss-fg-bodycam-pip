@@ -1,15 +1,15 @@
 #include "../xrRender/svp_console.h" // ps_r__svp_skip_ssr
 // Replays the forward particle list of this frame into the raw capture. Only
 // shaders that declare scope_reference_particle_transfer take part.
-void CRenderTarget::scope_reference_capture_particles()
+bool CRenderTarget::scope_reference_capture_particles()
 {
 	// phase_svp_capture overwrites rt_secondVP after the combine, so until
 	// then it serves as the display-space target for the particles.
 	if (!rt_secondVP || !rt_Generic_0 || !rt_scope_reference_sky_raw || rt_secondVP->dwWidth != Width || rt_secondVP->dwHeight != Height ||
 		rt_secondVP->fmt != rt_Generic_0->fmt)
-		return;
+		return false;
 	if (!scope_reference_capture_begin())
-		return;
+		return false;
 	svp_reference_target(rt_scope_reference_scene_temp, "$user$svp_reference_scene_temp", Width, Height);
 	if (!t_scope_reference_scene_source)
 		t_scope_reference_scene_source.create("$user$svp_reference_scene_source");
@@ -69,6 +69,16 @@ void CRenderTarget::scope_reference_capture_particles()
     graph.r_dsgraph_render_sorted(false);
     g_svp_reference_particle_replay = false;
     RCache.set_ColorWriteEnable();
+    // Replay SVP-eligible stage_scene Shader Bus scene passes (e.g. Convergence water orb, lifted water,
+    // anomaly film/sparks/bubbles, low mist) onto rt_secondVP before particle resolve so they enter
+    // rt_scope_reference_raw in HDR alongside water, rain, and particles.
+    HW.pContext->GSSetShader(nullptr, nullptr, 0);
+    HW.pContext->HSSetShader(nullptr, nullptr, 0);
+    HW.pContext->DSSetShader(nullptr, nullptr, 0);
+    RCache.set_Scissor(nullptr);
+    phase_bus(ShaderBus::stage_scene, &*rt_secondVP);
+    RCache.set_CullMode(CULL_CCW);
+    RCache.set_ColorWriteEnable();
     // Laser beams and impact dots do not declare scope_reference_particle_transfer, so replay them
     // here right before resolve while rt_secondVP and the SVP depth buffer are still bound.
     graph.r_dsgraph_render_svp_lasers(true);
@@ -77,6 +87,7 @@ void CRenderTarget::scope_reference_capture_particles()
     HW.pContext->CopyResource(rt_scope_reference_raw->pSurface,rt_scope_reference_scene_temp->pSurface);
     SetActive(true);
     u_setrt(rt_Generic_0, rt_Heat, rt_ssfx_motion_vectors, baseZB);
+    return true;
 }
 
 // The Reference capture is taken before the scope view's TAA. With an upscaler on, it reached the

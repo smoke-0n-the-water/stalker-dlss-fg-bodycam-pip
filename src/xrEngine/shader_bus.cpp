@@ -2441,7 +2441,7 @@ u32 ShaderBus::register_target(LPCSTR id, LPCSTR owner, LPCSTR description, LPCS
 		}
 	if (live >= max_targets)
 	{
-		ShaderBus::note_refusal(id, "the bus has 16 live targets");
+		ShaderBus::note_refusal(id, "the bus has 32 live targets");
 		Msg("! [SHADER-BUS] target '%s' refused, the bus has %u live targets", id, max_targets);
 		return 0;
 	}
@@ -2540,7 +2540,7 @@ u32 ShaderBus::register_pass(LPCSTR id, LPCSTR owner, LPCSTR description, LPCSTR
 			++live;
 	if (live >= max_passes)
 	{
-		ShaderBus::note_refusal(id, "the bus has 32 live passes");
+		ShaderBus::note_refusal(id, "the bus has 64 live passes");
 		Msg("! [SHADER-BUS] pass '%s' refused, the bus has %u live passes", id, max_passes);
 		return 0;
 	}

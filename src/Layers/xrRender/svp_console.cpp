@@ -143,7 +143,7 @@ float ps_r__svp_sharpen_inner = 0.0f; // svp sharpen inner crisp-zone radius bef
 // r__svp_supersample); any other value replaces the first two and is multiplied by r__svp_supersample.
 u32 ps_r__svp_scope_res = 0;
 xr_token svp_scope_res_token[] = {
-	{"same", 0}, {"performance", 1}, {"balanced", 2}, {"quality", 3}, {"native", 4}, {nullptr, 0}};
+	{"same", 0}, {"ultra_performance", 5}, {"performance", 1}, {"balanced", 2}, {"quality", 3}, {"native", 4}, {nullptr, 0}};
 int ps_r__svp_fg_reticle_mask = 1; // frame generation takes the 3DSS reticle from the presented frame (needs r_fg_laser_fill; 0 = interpolate it)
 int ps_r__svp_taa = 1; // the scope view keeps its own TAA under an upscaler, where ssfx_taa is off (0 = only when ssfx_taa is on)
 int ps_r__svp_lens_after_upscale = 0; // Post-Upscale Lens: the PiP lens drawn again at display size after DLSS/FSR (0 = the upscaler reconstructs it). Off by default: the post chain then runs at display size every frame (Trohm, v0.7.8)

@@ -27,8 +27,9 @@
 #include "../../Include/xrRender/ParticleCustom.h"
 
 using namespace R_dsgraph;
-// True while the forward lists are replayed into the Reference capture. Only
-// shaders that declare scope_reference_particle_transfer are drawn then.
+// True while the forward lists are replayed into the Reference capture. Everything in the world is
+// drawn then (fences, windows, cobwebs, particles), but no HUD item, physical glass or laser: those
+// have their own passes. Shaders that declare scope_reference_particle_transfer get x = 1.
 bool g_svp_reference_particle_replay = false;
 static bool s_physical_glass_replay = false;
 static ScopeGlassPass s_physical_glass_pass = ScopeGlassPass::forward;
@@ -73,9 +74,9 @@ static bool smap_static_cacheable(const RenderPacket& p)
                 return false;
     return true;
 }
-static bool reference_particle_shader(R_constant_table* constants)
+static bool physical_glass_shader(R_constant_table* constants)
 {
-    return constants && constants->get(reference_particle_constant());
+    return constants && constants->get(physical_glass_constant());
 }
 static void reference_particle_bind()
 {
@@ -299,6 +300,36 @@ public:
 };
 }
 
+template<typename Item>
+static bool classify_svp_laser_item(const Item& item, bool& is_dot)
+{
+	is_dot = false;
+	if (!item.pSE)
+		return false;
+	for (const auto& pass : item.pSE->passes)
+	{
+		const char* name = pass->ps ? pass->ps->cName.c_str() : nullptr;
+		if (!name)
+			continue;
+		if (!strncmp(name, "models_laserbeam", 16) || !strncmp(name, "models_scope_laserbeam", 22))
+		{
+			is_dot = (strstr(name, "_dot") != nullptr);
+			return true;
+		}
+		if (!strcmp(name, "base_lplanes") && item.pVisual)
+		{
+			auto tx = item.pVisual->GetTexture();
+			const char* tname = tx ? tx->cName.c_str() : nullptr;
+			if (tname && strstr(tname, "laser"))
+			{
+				is_dot = (strstr(tname, "dot") != nullptr);
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 template<typename T, bool Reverse, bool BusMask>
 void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T, Reverse>& graph, bool _clear)
 {
@@ -350,11 +381,17 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 			if (particle && particle->GetHudMode() && particle->GetWeaponFX())
 				continue;
 		}
-        if (g_svp_reference_particle_replay && (item.pSE->passes.empty()
-            || !reference_particle_shader(item.pSE->passes[0]->constants._get()))) continue;
+        if (g_svp_reference_particle_replay)
+        {
+            bool is_dot = false;
+            // r_dsgraph_render_svp_lasers(true) draws the lasers
+            if (item.pSE->passes.empty() || item.b_hud_mode || classify_svp_laser_item(item, is_dot))
+                continue;
+        }
 #if RENDER == R_R4
-        const bool physicalGlass = !item.pSE->passes.empty() && item.pSE->passes[0]->constants._get()
-            && item.pSE->passes[0]->constants->get(physical_glass_constant());
+        const bool physicalGlass = !item.pSE->passes.empty() && physical_glass_shader(item.pSE->passes[0]->constants._get());
+        if (g_svp_reference_particle_replay && physicalGlass)
+            continue;
         const bool enhancedGlass = physicalGlass && !Device.m_SecondViewport.m_render_pass_is_svp
             && RImplementation.Target->prepare_scope_physical_glass();
         // Defer admitted HUD glass, and suppress HUD physical glass overlays while the primary PiP viewport is active.
@@ -506,7 +543,7 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
                 if (g_smap_static_filter == 2)
                     ++g_smap_static_live;
             }
-            if (g_svp_reference_particle_replay && !reference_particle_shader(packet.pCS)) continue;
+            if (g_svp_reference_particle_replay && (packet.item.b_hud_mode || physical_glass_shader(packet.pCS))) continue;
             if (svp_cull_reject(packet.item.pVisual, packet.item.pMatrix)) { if (ps_r__svp_stats) ++svp_counters.cull_reject; continue; } // pip skip off-cone SVP geometry
             if (s_svp_ssa_cull > 0.f && !packet.item.pMatrix && packet.item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_counters.ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
             if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && packet.item.ssa < r_ssaLOD_A) ++svp_counters.tiny; // overlay count only, main view
@@ -1256,36 +1293,6 @@ void CDSGraphManager::r_dsgraph_render_dlss_effects_scope()
 {
 	PROF_EVENT("r_dsgraph_render_dlss_effects_scope");
 	r_dsgraph_render_graph_sorted(RGraph.mapDlssEffects, false);
-}
-
-template<typename Item>
-static bool classify_svp_laser_item(const Item& item, bool& is_dot)
-{
-	is_dot = false;
-	if (!item.pSE)
-		return false;
-	for (const auto& pass : item.pSE->passes)
-	{
-		const char* name = pass->ps ? pass->ps->cName.c_str() : nullptr;
-		if (!name)
-			continue;
-		if (!strncmp(name, "models_laserbeam", 16) || !strncmp(name, "models_scope_laserbeam", 22))
-		{
-			is_dot = (strstr(name, "_dot") != nullptr);
-			return true;
-		}
-		if (!strcmp(name, "base_lplanes") && item.pVisual)
-		{
-			auto tx = item.pVisual->GetTexture();
-			const char* tname = tx ? tx->cName.c_str() : nullptr;
-			if (tname && strstr(tname, "laser"))
-			{
-				is_dot = (strstr(tname, "dot") != nullptr);
-				return true;
-			}
-		}
-	}
-	return false;
 }
 
 // Render player weapon lasers (and optionally NPC world lasers for the Reference capture replay)

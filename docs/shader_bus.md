@@ -1150,7 +1150,7 @@ shader_bus.register_pass("frost_grow", "My Mod", "grows and melts the frost", {
 | `group` | required on a `cs` pass, the thread group size `{ x, y }`, each side from `1` to `1024` |
 | `grid` | on a `cs` pass into a buffer lane, the dispatch grid as a target `size`, `"screen"`, `"half"`, `"quarter"` or `{ w, h }`, see Compute |
 | `indirect` | on a `cs` pass, `{ lane, row }`, a uint buffer lane of its owner whose row gives the dispatch's group counts, see Compute |
-| `svp` | `true` also runs the pass on a second viewport frame, default `false` |
+| `svp` | `true` also runs the pass on a second viewport frame, default `false`; a `"scene"` stage pass whose only output is `"scene"` defaults to `true` |
 | `runs` | how many times the pass runs in a row each frame, `1` to `16`, default `1`, see Repeat |
 | `pingpong` | on a pixel pass with `runs` above `1`, a target of its owner with the size, format and `mips` of its one output, see Repeat |
 
@@ -1229,7 +1229,8 @@ the log, and it draws nothing. The reasons are:
 | `post` | before post processing |
 
 There is no stage for the world. Passes in a stage run by `order`, then `owner`, then id. A
-second viewport frame runs only the passes registered with `svp = true`.
+second viewport frame runs only the passes registered with `svp = true` and the scene passes that
+default to it.
 
 A `gbuffer` pass that writes `albedo` changes the colour every light and the combine read, the
 player's hands and weapon included, since they are in the G-buffer too.
@@ -1319,7 +1320,7 @@ below.
 
 ### Limits
 
-- 16 live targets, 32 live passes, 4 outputs and 16 inputs a pass. A released target or pass
+- 32 live targets, 64 live passes, 4 outputs and 16 inputs a pass. A released target or pass
   stops counting.
 - A target side from `1` to `4096`, a compute group side from `1` to `1024`.
 - 1024 MB over all live targets, a history target counted twice and a target with `mips` by its

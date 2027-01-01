@@ -748,7 +748,7 @@ public:
 	void scope_reference_sky_compare();
 	bool scope_reference_sky_qualified();
 	void scope_reference_capture_end();
-	void scope_reference_capture_particles();
+	bool scope_reference_capture_particles();
 	void scope_reference_capture_taa(); // local fix: AA the Reference capture (scope blur under DLSS)
 	void scope_reference_capture_fog();
 	void scope_reference_capture_volumetric(u32 offset);
@@ -800,7 +800,7 @@ public:
 	void phase_occq();
 	void phase_ssao();
 	void phase_hdao();
-	void phase_bus(u32 stage);
+	void phase_bus(u32 stage, CRT* scene_override = nullptr, bool skip_scene_writers = false);
 	void phase_downsamp();
 	void phase_wallmarks();
 	void phase_smap_direct(light* L, u32 sub_phase);

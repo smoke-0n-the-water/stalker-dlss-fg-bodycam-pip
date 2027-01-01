@@ -162,6 +162,7 @@ static u32 bus_runs_serial = u32(-1);
 static bool bus_runs_any = false;
 static double bus_clock = 0.0;
 static ref_rt bus_scene_copy;
+static ref_rt bus_scene_copy_svp; // the same scratch in the scope view's size
 // the failed passes by id and enable count, so each failure logs once
 static xr_vector<std::pair<shared_str, u32>> bus_failed;
 
@@ -345,6 +346,7 @@ static void bus_pass_check(const bus_pass_run& r, const ShaderBus::lane* l, cons
 void bus_passes_release()
 {
 	bus_scene_copy.destroy();
+	bus_scene_copy_svp.destroy();
 	for (u32 s = 0; s < ShaderBus::stage_count; ++s)
 		bus_runs[s].clear();
 	bus_runs_serial = u32(-1);
@@ -480,17 +482,21 @@ void bus_passes_update()
 	if (scene_copy && !bus_scene_copy)
 		bus_scene_copy.create("$user$bus_engine_scene_copy", g0->dwWidth, g0->dwHeight, g0->fmt);
 	else if (!scene_copy && bus_scene_copy)
+	{
 		bus_scene_copy.destroy();
+		bus_scene_copy_svp.destroy();
+	}
 
 	for (u32 s = 0; s < ShaderBus::stage_count; ++s)
 		std::sort(bus_runs[s].begin(), bus_runs[s].end(), bus_pass_less);
 }
 
-// moves the run counters of a pass, gives its pass_time and notes it for get_pass_time when note is set
-static void bus_pass_time(bus_pass_run& r, Fvector4& t, bool note = true)
+// moves the run counters of a pass, gives its pass_time and notes it for get_pass_time when note is set;
+// without advance (a scope view draw) it only reads them, so the main view keeps its own clock
+static void bus_pass_time(bus_pass_run& r, Fvector4& t, bool note = true, bool advance = true)
 {
 	const u32 clears = r.writes_scene ? 0 : bus_target_clears(r.spec.outputs[0]);
-	if (clears != r.clears)
+	if (advance && clears != r.clears)
 	{
 		r.clears = clears;
 		r.runs = 0;
@@ -500,12 +506,15 @@ static void bus_pass_time(bus_pass_run& r, Fvector4& t, bool note = true)
 	const float frames = first ? 1.f : float(Device.dwFrame - r.last_frame);
 	const float runs_since = float(r.runs);
 	const float seed = r.runs ? 0.f : 1.f;
-	r.enables = r.spec.enables;
-	r.last_clock = bus_clock;
-	r.last_frame = Device.dwFrame;
-	++r.runs;
+	if (advance)
+	{
+		r.enables = r.spec.enables;
+		r.last_clock = bus_clock;
+		r.last_frame = Device.dwFrame;
+		++r.runs;
+	}
 	t.set(dt, frames, runs_since, seed);
-	if (note)
+	if (note && advance)
 		ShaderBus::set_pass_time(r.spec.id, t, Device.dwFrame);
 }
 
@@ -596,8 +605,18 @@ static void bus_pass_compute(bus_pass_run& r)
 }
 #endif
 
-// draws the enabled passes of one stage into their targets and puts the engine state back
-void CRenderTarget::phase_bus(u32 stage)
+// whether a pass takes part in this phase_bus call
+static bool bus_pass_runs(const bus_pass_run& r, bool svp, bool only_scene_writers, bool skip_scene_writers)
+{
+	if (!r.spec.enabled || (svp && !r.spec.svp))
+		return false;
+	const bool scene_writer = r.writes_scene && !r.writes_heat;
+	return scene_writer ? !skip_scene_writers : !only_scene_writers;
+}
+
+// draws the enabled passes of one stage into their targets and puts the engine state back. scene_override
+// takes only the passes that write the scene, into that target; skip_scene_writers leaves those out.
+void CRenderTarget::phase_bus(u32 stage, CRT* scene_override, bool skip_scene_writers)
 {
 	if (stage == ShaderBus::stage_frame && bus_runs_any)
 		bus_clock += Device.fTimeDelta;
@@ -606,9 +625,14 @@ void CRenderTarget::phase_bus(u32 stage)
 	if (runs.empty())
 		return;
 
-	PIX_EVENT(phase_bus);
 	const bool svp = Device.m_SecondViewport.IsSVPFrame();
-	CRT* scene = bus_scene_target(stage);
+	const bool only_scene_writers = scene_override != nullptr;
+	if (std::none_of(runs.begin(), runs.end(), [&](const bus_pass_run& r) { return bus_pass_runs(r, svp, only_scene_writers, skip_scene_writers); }))
+		return;
+
+	PIX_EVENT(phase_bus);
+	CRT* scene = scene_override ? scene_override : bus_scene_target(stage);
+	bool scene_copy_aliased = false;
 
 	ID3DRenderTargetView* saved_rt[4];
 	for (u32 i = 0; i < 4; ++i)
@@ -621,15 +645,33 @@ void CRenderTarget::phase_bus(u32 stage)
 	for (u32 i = 0; i < runs.size(); ++i)
 	{
 		bus_pass_run& r = runs[i];
-		if (!r.spec.enabled || (svp && !r.spec.svp))
+		if (!bus_pass_runs(r, svp, only_scene_writers, skip_scene_writers))
 			continue;
 
 		if (r.reads_image)
 		{
 			CRT* scratch = stage == ShaderBus::stage_scene ? &*bus_scene_copy : &*rt_Generic_0;
+			CTexture* image = &*scratch->pTexture; // what the pass reads as s_image
+			// CopyResource needs equal sizes, so the scope view has a scratch of its own, shown through the same texture
+			if (stage == ShaderBus::stage_scene && (scene->dwWidth != scratch->dwWidth || scene->dwHeight != scratch->dwHeight))
+			{
+				if (bus_scene_copy_svp && (bus_scene_copy_svp->dwWidth != scene->dwWidth || bus_scene_copy_svp->dwHeight != scene->dwHeight ||
+					bus_scene_copy_svp->fmt != scene->fmt))
+					bus_scene_copy_svp.destroy();
+				if (!bus_scene_copy_svp)
+					bus_scene_copy_svp.create("$user$bus_engine_scene_copy_svp", scene->dwWidth, scene->dwHeight, scene->fmt);
+				if (!bus_scene_copy_svp->pSurface)
+					continue;
+				scratch = &*bus_scene_copy_svp;
+			}
 			RCache.set_RT(nullptr);
-			RCache.unbind_texture(&*scratch->pTexture);
+			RCache.unbind_texture(image);
 			HW.pContext->CopyResource(scratch->pSurface, scene->pSurface);
+			if (stage == ShaderBus::stage_scene && !image->surface_is(scratch->pSurface))
+			{
+				image->surface_set(scratch->pSurface);
+				scene_copy_aliased = true;
+			}
 		}
 #ifdef USE_DX11
 		if (r.spec.cs.size())
@@ -687,7 +729,7 @@ void CRenderTarget::phase_bus(u32 stage)
 		HW.pContext->RSSetViewports(1, &vp);
 
 		Fvector4 t;
-		bus_pass_time(r, t);
+		bus_pass_time(r, t, true, !svp);
 
 		// the quad covers the pass's rectangle in screen_res pixels (render resolution with an upscaler), the viewport scales it to the target
 		u32 offset = 0;
@@ -717,9 +759,10 @@ void CRenderTarget::phase_bus(u32 stage)
 				for (u32 o = 0; o < 4; ++o)
 					RCache.set_RT(out[o] ? out[o]->pRT : nullptr, o);
 			if (k)
-				bus_pass_time(r, t, false);
+				bus_pass_time(r, t, false, !svp);
 			RCache.set_Element(r.shader->E[e]);
 			RCache.set_CullMode(CULL_NONE);
+			RCache.set_Stencil(FALSE);
 			RCache.set_c("pass_time", t.x, t.y, t.z, t.w);
 			RCache.set_Geometry(g_combine);
 			RCache.Render(D3DPT_TRIANGLELIST, offset, 0, 4, 0, 2);
@@ -730,6 +773,12 @@ void CRenderTarget::phase_bus(u32 stage)
 				bus_pass_mips(r, out);
 			}
 		}
+	}
+
+	if (scene_copy_aliased)
+	{
+		RCache.unbind_texture(&*bus_scene_copy->pTexture);
+		bus_scene_copy->pTexture->surface_set(bus_scene_copy->pSurface);
 	}
 
 	for (u32 i = 0; i < 4; ++i)

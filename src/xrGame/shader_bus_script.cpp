@@ -698,7 +698,15 @@ static LPCSTR bus_read_pass(const ::luabind::object& spec, ShaderBus::pass_spec&
 	::luabind::object svp = spec["svp"];
 	if (svp.type() == LUA_TBOOLEAN)
 		p.svp = ::luabind::object_cast<bool>(svp);
-	else if (svp.type() != LUA_TNIL)
+	else if (svp.type() == LUA_TNIL)
+	{
+		// World-space scene composite passes (stage = "scene", outputs = { "scene" }) such as
+		// Convergence water orb / lifted water / anomaly film / mist default to SVP-enabled so
+		// they render inside 3D PiP scopes unless the script explicitly sets svp = false.
+		if (p.stage == ShaderBus::stage_scene && p.output_count == 1 && !xr_strcmp(p.outputs[0], "scene"))
+			p.svp = true;
+	}
+	else
 		return "svp";
 
 	::luabind::object runs = spec["runs"];

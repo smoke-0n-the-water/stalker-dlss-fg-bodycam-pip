@@ -120,6 +120,7 @@ end
 local function scope_resolution_choices()
     return content_for("r__svp_scope_res", {
         {"same", "svp_res_same"},
+        {"ultra_performance", "svp_res_ultra_performance"},
         {"performance", "svp_res_performance"},
         {"balanced", "svp_res_balanced"},
         {"quality", "svp_res_quality"},
