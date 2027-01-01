@@ -128,6 +128,13 @@ public:
 	// pip SVP geometry cull, active only between begin/end which renderGBuffer brackets around the SVP pass
 	static void svp_cull_begin(Fmatrix& full_xform, bool cull_world);
 	static void svp_cull_end();
+	// r__svp_cull for the scope's forward lists, which are main frustum wide; no-op outside the scope pass
+	struct SvpForwardCull
+	{
+		SvpForwardCull();
+		~SvpForwardCull();
+		bool armed = false;
+	};
 	static bool svp_cull_active();
 	static void svp_set_lod_scale(float s); // pip SVP LOD: scale captured ssa to the SVP's pixel coverage
 	static void svp_set_ssa_cull(float strength, float cov); // pip SVP small-object cull threshold

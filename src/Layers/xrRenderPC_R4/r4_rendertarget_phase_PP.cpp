@@ -509,8 +509,9 @@ bool CRenderTarget::DlssPostAfterUpscale() const
 		// Without it, scoped frames keep the render-size chain. Not scope_3D_fake_enabled: 3DSS for
 		// GAMMA sets r__3Dfakescope 1 at game start, so only lens geometry actually drawn says a lens
 		// is in use.
-		dlss_post_frame_after = ps_r__svp_lens_after_upscale ||
-			(!dlss_post_scope_seen && !Device.m_SecondViewport.IsSVPActive());
+		// Lens-only twins (2) serve that mode alone: switched off live, every frame takes the old order.
+		dlss_post_frame_after = ps_r__svp_lens_after_upscale || (!dlss_post_lens_only &&
+			!dlss_post_scope_seen && !Device.m_SecondViewport.IsSVPActive());
 	}
 	return dlss_post_frame_after;
 }
@@ -534,14 +535,16 @@ void CRenderTarget::dlss_post_upscale()
 	const auto jitter = dlss::RasterJitter();
 	dlss_post_jitter.set(jitter.x, jitter.y);
 	ID3DTexture2D* color = rt_Generic_0->pSurface;
-	if (dlss_hdr_swapped)
+	// Lens-only mode keeps the scene in its own format and converts it here.
+	const bool hdr = dlss_hdr_swapped || (dlss_post_lens_only && dlss::HdrInput());
+	if (hdr)
 		color = dlss_hdr_encode(0);
 	dlss_post_output = dlss::Evaluate(color, phase_upscaler_camera_mv()->pSurface);
 	dlss::EndScene();
 	if (!reported_post_chain)
 	{
-		Msg("[Upscaler] Post-processing and volumetric lights drawn after reconstruction: native=%ux%u, scene=%ux%u",
-			Device.dwWidth, Device.dwHeight, dlss::RenderWidth(), dlss::RenderHeight());
+		Msg("[Upscaler] %s drawn after reconstruction: native=%ux%u, scene=%ux%u",
+			dlss_post_lens_only ? "LUT and final combine" : "Post-processing and volumetric lights", Device.dwWidth, Device.dwHeight, dlss::RenderWidth(), dlss::RenderHeight());
 		reported_post_chain = true;
 	}
 
@@ -561,7 +564,7 @@ void CRenderTarget::dlss_post_upscale()
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
 	RCache.set_ColorWriteEnable();
-	if (dlss_post_output && dlss_hdr_swapped)
+	if (dlss_post_output && hdr)
 	{
 		// Undo the curve and return to display values; CAS is applied in HDR first.
 		RCache.set_Element(s_dlss_hdr->E[1]);
@@ -661,7 +664,7 @@ void CRenderTarget::dlss_post_effects(float jitterX, float jitterY)
 	if (!reported_post_effects)
 	{
 		Msg("[Upscaler] %s drawn after reconstruction%s: native=%ux%u, scene=%ux%u",
-			withPostChain && ps_r_upscaler_particles_after ? "Particles, laser beams and reflex reticles" :
+			withPostChain && !dlss_post_lens_only && ps_r_upscaler_particles_after ? "Particles, laser beams and reflex reticles" :
 				"Laser beams and reflex reticles",
 			withPostChain ? "" : ", after post-processing", Device.dwWidth, Device.dwHeight,
 			dlss::RenderWidth(), dlss::RenderHeight());

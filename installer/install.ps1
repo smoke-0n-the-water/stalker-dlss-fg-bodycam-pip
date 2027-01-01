@@ -1295,16 +1295,16 @@ $want = [ordered]@{
     'r__svp_scope_res'        = 'performance'  # scope resolution preset
     'r__svp_sharpen'          = '0.5'
     'r__svp_bloom'            = '0'
-    'r__svp_cull_ssa'         = '0.'
+    'r__svp_cull_ssa'         = '4.'           # skip tiny distant clutter in the scope pass (v0.8.2)
     'r__svp_lens_shooter'     = '0'
-    'r__svp_lod'              = '0.'
+    'r__svp_lod'              = '1.'           # distant detail in the scope follows its real pixel size (v0.8.2)
     'r__svp_near_blur'        = '0.02'         # soft blur of the gun near the eye while aiming a PiP scope (v0.8.0, Trohm)
     'r__svp_roll_stabilize'   = '1'
     'r__svp_skip_motionblur'  = '1'
-    'r__svp_skip_ssr'         = '0'
+    'r__svp_skip_ssr'         = '1'            # simpler water in the scope (v0.8.2)
     'r__svp_skip_volumetric'  = '1'
     'r__svp_twilight'         = '0.'
-    'r__svp_lens_after_upscale' = '0'        # Post-Upscale Lens off: post chain at display size every frame costs FPS (v0.7.9, Trohm)
+    'r__svp_lens_after_upscale' = '2'        # only the scope lens is drawn at display size after the upscaler (v0.8.2); 1, the whole post chain, costs a lot of FPS (v0.7.9, Trohm)
     'r__svp_wpn_dof'          = '0'            # no DOF while a PiP scope is aimed: SSS weapon DOF blurred the scope (v0.7.9)
     'r__light_shadow_cache'   = '384'          # static shadow cache on: still lights copy their level geometry shadow instead of redrawing it (v0.7.9)
     'mt_scheduler'            = '1'            # AI scheduler runs beside the render instead of on the main thread (v0.7.9)
@@ -1335,6 +1335,10 @@ if (Test-Path -LiteralPath $ltx) {
             # engine default 1, which the new blur turns into a smear over half the scope. Other values stay.
             if ($k -eq 'r__svp_near_blur' -and "$($e.written)" -match '^r__svp_near_blur\s+0(\.0*)?$' -and
                 ($ltxNow | Where-Object { $_ -match '^r__svp_near_blur\s+[01](\.0*)?\s*$' })) { $ltxSet[$k] = $want[$k] }
+            # v0.8.2: new scope defaults. Packs up to v0.8.1 wrote 0. Replaced once, only where it is still that 0.
+            if ($k -in 'r__svp_lod', 'r__svp_cull_ssa', 'r__svp_skip_ssr', 'r__svp_lens_after_upscale' -and
+                "$($e.written)" -match "^$k\s+0(\.0*)?\s*$" -and
+                ($ltxNow | Where-Object { $_ -match "^$k\s+0(\.0*)?\s*$" })) { $ltxSet[$k] = $want[$k] }
             continue
         }
         $ltxSet[$k] = $want[$k]

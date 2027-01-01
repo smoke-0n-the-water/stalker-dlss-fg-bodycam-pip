@@ -4,6 +4,8 @@ Date: 2026-12-16, revised 2026-12-17. Decided by Walter.
 
 Update v0.7.9: `r__svp_lens_after_upscale` is **0 by default**, because the display-size post chain costs FPS on every frame, and it stays 0 (docs/DISTRIBUTION.md, No performance regressions). Since v0.8.0 the upscaler history is kept on aiming in and out in both modes.
 
+Update v0.8.2: `r__svp_lens_after_upscale 2` draws only the lens late. Sunshafts, fog, blur, bloom and DOF stay at render size; the frame is reconstructed between DOF and the LUT, then the lens, the LUT and the installed combine run at display size, on every frame so the order never flips. It needs 6 display-size twins (8 with HDR10). The lens itself is missing from bloom, and particles stay in the scene before the upscaler. Default since v0.8.2 (Walter, 2027-01-01); the v0.8.2 benchmark against v0.8.1-hotfix has to confirm the cost. Mode 1 stays off. With MSAA on or an outdated shader patch it falls back to the order before the upscaler.
+
 ## Context
 
 With DLSS or FSR on, our PiP Scopes looked blurry and tree branches and leaves flickered inside the lens. Trohm's sss24DLSS build (Bodycam 0.4.1 + SSS 24 + Streamline DLSS, DX11 only) looked sharp on the same scopes.

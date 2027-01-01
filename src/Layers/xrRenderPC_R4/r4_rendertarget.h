@@ -558,6 +558,9 @@ public:
 	};
 	xr_vector<DlssPostTwin> dlss_post_twins;
 	bool dlss_post_swapped = false;
+	// r__svp_lens_after_upscale 2: the twins are only those the lens slot, the LUT and the final combine
+	// need; the rest of the post chain stays at render size, before reconstruction.
+	bool dlss_post_lens_only = false;
 	// Our lens pipeline needs the render-size chain. Decided once per frame (renderGBuffer
 	// and render_forward ask before the HUD fills the lens maps, phase_combine after),
 	// from the live scope state and whether the lens maps held geometry last frame.
@@ -879,6 +882,7 @@ public:
 	ref_rt& phase_upscaler_camera_mv();
 	void phase_svp_lens_motion();	void dlss_post_twin(ref_rt& scene, float divisor = 1.f, int resample = -1);
 	bool DlssPostAfterUpscale() const;
+	bool DlssLensOnlyAfterUpscale() const { return dlss_post_lens_only && DlssPostAfterUpscale(); }
 	bool DlssEffectsAfterUpscale() const;
 	void dlss_post_upscale();
 	void dlss_post_swap();
