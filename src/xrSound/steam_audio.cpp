@@ -824,7 +824,8 @@ void TargetStart(CSoundRender_TargetA* target, CSoundRender_Emitter* emitter)
 		// A source follows its newest voice (each voice keeps its own position for HRTF and delay); its results go only
 		// when the voice is in another acoustic place, and a playing source then leaves that voice a source of its own.
 		IPLDirectEffectParams seed;
-		const bool traced = TraceSeed(at, seed);
+		float seed_diff[IPL_NUM_BANDS] = {};
+		const bool traced = TraceSeed(at, seed, seed_diff);
 		bool kept = false;
 		const auto claim = [&](SimShared& sim, bool live)
 		{
@@ -852,7 +853,7 @@ void TargetStart(CSoundRender_TargetA* target, CSoundRender_Emitter* emitter)
 		SteamAudioSources::Start how;
 		v->sim = g_sources.Attach(SteamAudioSources::Key{ v->object, radiates | (v->loud ? 4 : 0) | (distant ? 8 : 0) }, claim, make,
 			[](SimShared& sim) { sim.released = true; }, how);
-		SeedDirect(*v->sim, seed, traced, kept, how == SteamAudioSources::Start::Woken);
+		SeedDirect(*v->sim, seed, seed_diff, traced, kept, how == SteamAudioSources::Start::Woken);
 		PublishParameters(*v);
 		if (how == SteamAudioSources::Start::Fresh)
 		{

@@ -248,6 +248,9 @@ extern std::atomic<bool> g_debug_active;
 // a new sound behind something starts as it will sound, not thin and swelling.
 constexpr float kStartSnapMs = 300.f;
 struct Voice;
+// UpdateLocal's results for a source hold until it or the listener moved this far (squared, metres).
+constexpr float kLocalMove2 = 0.5f * 0.5f;
+
 // Simulation inputs and outputs of one Steam Audio source; shared between its voices (or a reflection emitter, or the
 // room reverb) and the simulation thread, which outlives them by a tick. A voice's source is its object's for that
 // class of sound (steam_audio_sources.h), kept between its sounds.
@@ -309,6 +312,8 @@ struct SimShared
 
 	bool thick_valid = false;
 	float thick[IPL_NUM_BANDS] = { 1.f, 1.f, 1.f };
+	bool diffraction_valid = false;
+	float diffraction[IPL_NUM_BANDS] = { 0.f, 0.f, 0.f };
 	float outdoor[IPL_NUM_BANDS] = { 1.f, 1.f, 1.f };
 	int echoes = 0;
 	IPLVector3 echo_point[kMaxEchoes] = {};
@@ -1041,6 +1046,6 @@ void SimulationThread();
 // owner: where its object is, or null; up: which way what it plays on faces (ref_sound g_up), zero if unknown.
 Fvector Clearance(const Fvector& position, float& nearest, const Fvector* owner, const Fvector& up);
 Fvector OutsideOwnBody(const void* object, const Fvector& p);
-bool TraceSeed(const Fvector& at, IPLDirectEffectParams& d);
-void SeedDirect(SimShared& sim, const IPLDirectEffectParams& d, bool traced, bool kept, bool woken);
+bool TraceSeed(const Fvector& at, IPLDirectEffectParams& d, float diffraction[IPL_NUM_BANDS]);
+void SeedDirect(SimShared& sim, const IPLDirectEffectParams& d, const float diffraction[IPL_NUM_BANDS], bool traced, bool kept, bool woken);
 } // namespace SteamAudio

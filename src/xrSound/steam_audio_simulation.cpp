@@ -968,12 +968,15 @@ Fvector Clearance(const Fvector& position, float& nearest, const Fvector* owner,
 // clear, then muffled). Rays from the listener as the simulation's volumetric occlusion takes them (the centre and six
 // points on its sphere, the share clear), the centre's (or else the first blocked one's) first hit giving the
 // transmission. False with no listener or level. Game thread.
-bool TraceSeed(const Fvector& at, IPLDirectEffectParams& d)
+bool TraceSeed(const Fvector& at, IPLDirectEffectParams& d, float diffraction[IPL_NUM_BANDS])
 {
 	d = IPLDirectEffectParams{};
 	d.occlusion = 1.f, d.directivity = 1.f;
 	for (int b = 0; b < IPL_NUM_BANDS; ++b)
+	{
 		d.transmission[b] = d.airAbsorption[b] = 1.f;
+		diffraction[b] = 0.f;
+	}
 	Fvector listener;
 	{
 		std::lock_guard<std::mutex> guard(g_listener_mutex);
@@ -1016,13 +1019,38 @@ bool TraceSeed(const Fvector& at, IPLDirectEffectParams& d)
 	if (material >= 0)
 		for (int b = 0; b < IPL_NUM_BANDS; ++b)
 			d.transmission[b] = g_config.materials[size_t(material)].material.transmission[b];
+	// Seed immediate single-obstacle edge diffraction so short blocked transients (e.g. gunshots behind a tree trunk)
+	// wrap around the obstacle on sample 0 instead of waiting up to kSlowTicks for UpdateLocal().
+	if (d.occlusion < 0.99f)
+	{
+		struct StaticRays final : Physics::Rays
+		{
+			CDB::COLLIDER& col;
+			const CDB::MODEL* model;
+			StaticRays(CDB::COLLIDER& c, const CDB::MODEL* m) : col(c), model(m) {}
+			bool First(const Physics::Vec3& from, const Physics::Vec3& dir, float range, float& distance, int& mat) const override
+			{
+				AcousticHit hit;
+				if (!FirstAcousticStaticHit(
+						col, model, Fvector().set(from.x, from.y, from.z), Fvector().set(dir.x, dir.y, dir.z), range, hit))
+					return false;
+				distance = hit.distance;
+				mat = hit.material;
+				return true;
+			}
+			int All(const Physics::Vec3&, const Physics::Vec3&, float*, int*, int) const override { return 0; }
+		};
+		StaticRays sr(collider, g_model);
+		Physics::EdgeDiffraction(
+			sr, Physics::Vec3{ listener.x, listener.y, listener.z }, Physics::Vec3{ at.x, at.y, at.z }, diffraction);
+	}
 	return true;
 }
 
 // The voice's seed against its source's results (TraceSeed at its start). kept: its source's results still hold (same
 // acoustic place, SameAcousticPlace); a source woken from silence then takes its next result whole, as a new voice does.
 // Otherwise it starts over on the seed, with no path until its first pathing run. Game thread.
-void SeedDirect(SimShared& sim, const IPLDirectEffectParams& d, bool traced, bool kept, bool woken)
+void SeedDirect(SimShared& sim, const IPLDirectEffectParams& d, const float diffraction[IPL_NUM_BANDS], bool traced, bool kept, bool woken)
 {
 	std::lock_guard<std::mutex> guard(sim.lock);
 	if (!sim.source) // no voice of it is simulated: this one begins its sound
@@ -1030,6 +1058,16 @@ void SeedDirect(SimShared& sim, const IPLDirectEffectParams& d, bool traced, boo
 	sim.last_seed = traced ? d.occlusion : -1.f;
 	if (kept)
 	{
+		// UpdateLocal's result also sees doors and vehicles, which the seed does not: where it still holds, it stays.
+		// Otherwise the source has moved and UpdateLocal replaces the seed on its next run.
+		const bool local_holds = sim.diffraction_valid && sim.local_cached && sim.local_blocked &&
+			sim.local_at.distance_to_sqr(FromSteam(sim.position)) < kLocalMove2;
+		if (traced && d.occlusion < 0.99f && !local_holds)
+		{
+			sim.diffraction_valid = true;
+			for (int b = 0; b < IPL_NUM_BANDS; ++b)
+				sim.diffraction[b] = diffraction[b];
+		}
 		if (woken)
 			sim.direct_simulated = false, sim.seed_occlusion = sim.direct.occlusion, sim.seed_reused = true;
 		return;
@@ -1038,6 +1076,9 @@ void SeedDirect(SimShared& sim, const IPLDirectEffectParams& d, bool traced, boo
 	++sim.restarts;
 	sim.pathing = sim.path_valid = false;
 	sim.thick_valid = false;
+	sim.diffraction_valid = traced && d.occlusion < 0.99f;
+	for (int b = 0; b < IPL_NUM_BANDS; ++b)
+		sim.diffraction[b] = sim.diffraction_valid ? diffraction[b] : 0.f;
 	for (float& g : sim.outdoor)
 		g = 1.f;
 	sim.echoes = 0;

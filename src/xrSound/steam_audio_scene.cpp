@@ -426,6 +426,9 @@ void TeardownScene()
 			sim->echoes = 0;
 			sim->echoes_found = false;
 			sim->thick_valid = false;
+			sim->diffraction_valid = false;
+			for (float& g : sim->diffraction)
+				g = 0.f;
 			for (float& g : sim->outdoor)
 				g = 1.f;
 		}

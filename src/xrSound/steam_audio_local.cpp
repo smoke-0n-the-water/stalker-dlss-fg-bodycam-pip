@@ -205,7 +205,6 @@ void UpdateLocal(const IPLVector3& listener_steam)
 			}
 		}
 	}
-	constexpr float kLocalMove2 = 0.5f * 0.5f;
 	for (const Candidate& c : candidates)
 	{
 		const bool thickness_this = c.blocked;
@@ -227,9 +226,11 @@ void UpdateLocal(const IPLVector3& listener_steam)
 				continue;
 		}
 		float thick[Physics::kBands] = { 1.f, 1.f, 1.f };
+		float diffraction[Physics::kBands] = { 0.f, 0.f, 0.f };
 		if (thickness_this)
 		{
 			Physics::Transmission(rays, g_config.physics.data(), int(g_config.physics.size()), listener, c.at, thick);
+			Physics::EdgeDiffraction(rays, listener, c.at, diffraction);
 		}
 		float eq[Physics::kBands] = { 1.f, 1.f, 1.f };
 		if (outdoor_this)
@@ -259,9 +260,20 @@ void UpdateLocal(const IPLVector3& listener_steam)
 		for (int b = 0; b < Physics::kBands; ++b)
 			c.sim->outdoor[b] = eq[b];
 		c.sim->thick_valid = thickness_this;
+		c.sim->diffraction_valid = thickness_this;
 		if (thickness_this)
+		{
 			for (int b = 0; b < Physics::kBands; ++b)
+			{
 				c.sim->thick[b] = thick[b];
+				c.sim->diffraction[b] = diffraction[b];
+			}
+		}
+		else
+		{
+			for (int b = 0; b < Physics::kBands; ++b)
+				c.sim->diffraction[b] = 0.f;
+		}
 	}
 }
 

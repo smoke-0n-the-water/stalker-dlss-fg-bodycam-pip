@@ -88,6 +88,12 @@ void WindEffect(const Vec3& listener, const Vec3& source, const Vec3& wind, floa
 void Transmission(
 	const Rays& rays, const MaterialPhysics* materials, int material_count, const Vec3& listener, const Vec3& source, float gain[kBands]);
 
+// ---- 4b. Single-obstacle edge diffraction (Maekawa / ISO 9613-2 Fresnel barrier model).
+// Sound wrapping around narrow finite obstacles (tree trunks, pillars, poles, rocks, crates, doorway edges) when the
+// direct line is blocked. Probes flanking waypoints (left, right, over-top) around the obstacle and integrates
+// Maekawa's diffraction energy across each Steam Audio band. Returns 0 in all bands behind sealed walls/rooms.
+void EdgeDiffraction(const Rays& rays, const Vec3& listener, const Vec3& source, float gain[kBands]);
+
 // ---- 5. Near field.
 // Within about a metre the head shadows the far ear more than an HRTF measured far away does. Extra broadband gains per
 // ear for a source at `distance` in direction `dir` (listener space: x right, y up, z ahead, unit). 1, 1 beyond ~1 m.

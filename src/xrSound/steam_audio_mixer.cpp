@@ -288,11 +288,14 @@ void RenderWorld(Voice& v, const IPLCoordinateSpace3& listener, Worker& w)
 		}
 		for (int b = 0; b < IPL_NUM_BANDS; ++b)
 		{
-			// The part through the obstacle by its thickness, and the ground and wind on the way.
+			// The part through the obstacle by its thickness, edge diffraction around narrow obstacles (trees, pillars,
+			// rocks, corners), and the ground and wind on the way.
 			// Only where the level's own geometry blocks the line: a body alone (soft, not in those rays) keeps Steam
 			// Audio's transmission.
 			if (v.sim->thick_valid && v.sim->thick[b] < 0.999f)
 				params.transmission[b] = std::min(params.transmission[b], v.sim->thick[b]);
+			if (v.sim->diffraction_valid && v.sim->diffraction[b] > params.transmission[b])
+				params.transmission[b] = v.sim->diffraction[b];
 			if (Cfg().outdoor)
 				params.airAbsorption[b] *= v.sim->outdoor[b];
 		}

@@ -214,6 +214,111 @@ inline void Transmission(
 		gain[b] = std::exp(0.5f * (std::max)(log_energy[b], -60.f)); // floor ~ -260 dB, avoids denormals
 }
 
+// Single-obstacle edge diffraction (Maekawa / ISO 9613-2).
+// When a narrow obstacle (tree trunk, pillar, rock, crate, doorway corner) blocks the direct line, probes up to three
+// orthogonal flanking directions (+right, -right, +up) from the obstacle centre/near-face at increasing offsets up to
+// 1.65 m, stopping at the tightest clear waypoint per direction. Each clear path contributes its exact log-frequency
+// band-averaged Maekawa energy 1 / (1 + 20 N(f)) scaled by spherical spreading (d_direct / d_path)^2; multiple clear
+// sides (e.g. left + right of a tree trunk) combine incoherently by energy sum. Behind sealed walls or closed rooms,
+// no offset clears both segments and the result is 0 in every band.
+inline void EdgeDiffraction(const Rays& rays, const Vec3& listener, const Vec3& source, float gain[kBands])
+{
+	for (int b = 0; b < kBands; ++b)
+		gain[b] = 0.f;
+	const Vec3 to_source = source - listener;
+	const float direct = to_source.Length();
+	if (direct < 0.05f)
+		return;
+	const Vec3 dir = to_source * (1.f / direct);
+	float t_near = 0.f;
+	int m_near = -1;
+	if (!rays.First(listener, dir, direct, t_near, m_near))
+		return;
+
+	// Locate the obstacle centre when it is a compact solid (<= 2.5 m thick) so waypoints sit at its widest cross-section
+	// (tree trunks, pillars, rocks) and clear both entry and exit faces cleanly; otherwise anchor at the near edge.
+	float t_anchor = t_near;
+	const float rem = direct - t_near;
+	if (rem > 0.02f)
+	{
+		float t_from_src = 0.f;
+		int m_far = -1;
+		if (rays.First(source, dir * -1.f, rem, t_from_src, m_far))
+		{
+			const float span = rem - t_from_src;
+			if (span >= 0.f && span <= 2.5f)
+				t_anchor = t_near + 0.5f * span;
+		}
+	}
+	const Vec3 anchor = listener + dir * t_anchor;
+
+	// Orthonormal flanking axes perpendicular to listener -> source: horizontal right and upward perpendicular.
+	Vec3 right(-dir.z, 0.f, dir.x);
+	if (right.Length() < 1e-4f)
+		right = Vec3(1.f, 0.f, 0.f);
+	else
+		right = right.Normalized();
+	Vec3 up = right.Cross(dir).Normalized();
+	if (up.y < 0.f)
+		up = up * -1.f;
+
+	const Vec3 axes[3] = { right, right * -1.f, up };
+	constexpr float kOffsets[4] = { 0.35f, 0.70f, 1.15f, 1.65f };
+	double energy[kBands] = {};
+	// Both legs run slightly past the waypoint: on a single-sheet wall it can lie in the sheet itself, where rays ending
+	// or starting on the surface both miss it and the wall would leak.
+	const auto clear = [&](const Vec3& wp)
+	{
+		constexpr float kOverlap = 0.02f;
+		return rays.Clear(listener, wp + (wp - listener).Normalized() * kOverlap) &&
+			rays.Clear(wp + (wp - source).Normalized() * kOverlap, source);
+	};
+
+	for (const Vec3& axis : axes)
+	{
+		float best_offset = -1.f;
+		for (int i = 0; i < 4; ++i)
+		{
+			const Vec3 wp = anchor + axis * kOffsets[i];
+			if (clear(wp))
+			{
+				best_offset = kOffsets[i];
+				// Refine once against the previous failed step so path detour delta stays accurate for medium trunks.
+				if (i > 0)
+				{
+					const float mid_offset = 0.5f * (kOffsets[i - 1] + kOffsets[i]);
+					const Vec3 mid_wp = anchor + axis * mid_offset;
+					if (clear(mid_wp))
+						best_offset = mid_offset;
+				}
+				break;
+			}
+		}
+		if (best_offset < 0.f)
+			continue;
+
+		const Vec3 wp = anchor + axis * best_offset;
+		const float path = (wp - listener).Length() + (source - wp).Length();
+		const double delta = (std::max)(double(path - direct), 0.0);
+		const double spread = double(direct) / (std::max)(double(path), double(direct));
+		const double spread2 = spread * spread;
+		// Maekawa Fresnel number N(f) = 2 * delta * f / c -> 20 * N(f) = (40 * delta / c) * f.
+		// Exact log-frequency band average of 1 / (1 + a * f) over [f0, f1]:
+		//   log1p((f1 - f0) / (f0 * (1 + a * f1))) / log(f1 / f0), cancellation-free for all a >= 0.
+		const double a = 40.0 * delta / double(kSpeedOfSound);
+		for (int b = 0; b < kBands; ++b)
+		{
+			const double f0 = detail::kBandEdge[b];
+			const double f1 = detail::kBandEdge[b + 1];
+			const double band_e = std::log1p((f1 - f0) / (f0 * (1.0 + a * f1))) / std::log(f1 / f0);
+			energy[b] += spread2 * band_e;
+		}
+	}
+
+	for (int b = 0; b < kBands; ++b)
+		gain[b] = float((std::min)(std::sqrt((std::max)(energy[b], 0.0)), 1.0));
+}
+
 // Near-field ILD beyond the far-field HRTF (Brungart & Rabinowitz 1999): at 0.25 m fully lateral the near ear gains
 // ~+6 dB and the far ear loses ~8 dB; it scales with the lateral component and with 1/distance, smoothstepped from
 // 0 at 1 m to full at 0.25 m, held to the head radius and faded to 0 at its centre so a source passing through the
