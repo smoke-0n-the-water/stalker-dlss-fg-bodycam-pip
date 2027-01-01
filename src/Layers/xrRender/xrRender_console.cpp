@@ -440,7 +440,7 @@ float ps_r_rt_wet = 2.f; // needs r_rt_reflections 1: open ground and roads mirr
 int ps_r_rt_fog_weather = 1; // with r_rt_fog: the weather's fog takes the light of the room inside buildings
 int ps_r_rt_fog = 0; // docs/rt_fog: traced sun beams and room haze in place of the installed sun shafts, needs r_rt 1
 float ps_r_rt_fog_density = .07f; // how thick the haze is; Walter picked .07 in game
-float ps_r_rt_fog_lamps = .35f; // halos and beams of lamps and fires; 0 = none, the installed lamp beams stay
+float ps_r_rt_fog_lamps = .15f; // halos and beams of lamps and fires; 0 = none, the installed lamp beams stay
 float ps_r_rt_fog_flashlight = 1.f; // the same for the player's flashlight
 int ps_r_rt_particles = 0; // docs/rt_particles: smoke, dust and debris take the light around them, needs r_rt_fog 1
 float ps_r_rt_particles_lift = 1.f; // how far strong light may lift them above their installed brightness, 0 = never

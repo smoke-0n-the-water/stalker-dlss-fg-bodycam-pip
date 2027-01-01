@@ -2051,6 +2051,26 @@ $scenarios['S100_scope_settings_back_once'] = {
     Assert-BackToOriginal $pre $s.Root "uninstall puts the old values back"
 }
 
+$scenarios['S101_lamp_glow_default_once'] = {
+    $s = New-Scenario 'S101_lamp_glow_default_once'
+    $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+    W $ltx ((T $ltx).TrimEnd() + "`r`nr_rt_fog_lamps 0.35`r`n")
+    $pre = Snap $s.Root
+    $c = Install $s
+    Check ($c -eq 0 -and (T $ltx) -match '(?m)^r_rt_fog_lamps 0\.15\s*$') "old default 0.35 becomes 0.15 (got $c)"; Show-OnFail ($c -eq 0)
+    W $ltx ((T $ltx) -replace '(?m)^r_rt_fog_lamps \S+', 'r_rt_fog_lamps 0.35')
+    $c = Install $s
+    Check ($c -eq 0 -and (T $ltx) -match '(?m)^r_rt_fog_lamps 0\.35\s*$') "chosen by the player after that: stays (got $c)"
+    W $ltx ((T $ltx) -replace '(?m)^r_rt_fog_lamps \S+', 'r_rt_fog_lamps 0.15')
+    $c = Uninstall $s
+    Assert-BackToOriginal $pre $s.Root "uninstall puts the old glow back"
+    $s = New-Scenario 'S101_lamp_glow_other_value'
+    $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+    W $ltx ((T $ltx).TrimEnd() + "`r`nr_rt_fog_lamps 0.5`r`n")
+    $c = Install $s
+    Check ($c -eq 0 -and (T $ltx) -match '(?m)^r_rt_fog_lamps 0\.5\s*$') "another value stays (got $c)"
+}
+
 # --- v0.8.0: renamed copies of the engine archive that the game still loads (player reports 2026-12-22) ----------
 $dbDir = 'Anomaly\db\mods'
 $scenarios['S83_stray_archives'] = {

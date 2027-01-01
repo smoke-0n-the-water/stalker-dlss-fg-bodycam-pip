@@ -1354,6 +1354,10 @@ if (Test-Path -LiteralPath $ltx) {
         $cur = $ltxNow | Where-Object { $_ -match "^$k\s+[\d.]+\s*$" } | Select-Object -First 1
         if ($cur -and [math]::Abs([double]::Parse(($cur.Trim() -split '\s+')[1], [cultureinfo]::InvariantCulture) - $laser[$n][0]) -lt 0.001) { $ltxSet[$k] = $laser[$n][1] }
     }
+    # lamp and fire glow (v0.8.2): the game saved the old default 0.35 in user.ltx. Replaced once, only where still that.
+    $k = 'r_rt_fog_lamps'
+    if (-not ($sr.Record -and $sr.Record.keys["$ltxRel|$k"] -and $null -ne $sr.Record.keys["$ltxRel|$k"].written) -and
+        ($ltxNow | Where-Object { $_ -match "^$k\s+0?\.350*\s*$" })) { $ltxSet[$k] = '0.15' }
 } else {
     Warn "no user.ltx yet (game never launched) - engine defaults apply"
     $todo.Add("In game: Settings > Video: MSAA off, VSync off, upscaler DLSS (RTX) or FSR")

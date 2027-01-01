@@ -132,7 +132,7 @@ end
 local ray_tracing_defaults = {
     {"probe_light", "0"}, {"probe_light_strength", 1}, {"rt_bounce", 1}, {"rt_flashlight", 1}, {"rt_reflections", "0"},
     {"rt_puddle_ripples", 0.1}, {"rt_tree_leaves", "1"}, {"rt_wet", 2}, {"rt_gun", "2"}, {"rt_gun_shine", 0.1},
-    {"rt_fog", "0"}, {"rt_fog_density", 0.07}, {"rt_fog_lamps", 0.35}, {"rt_fog_flashlight", 1}, {"rt_fog_weather", "1"},
+    {"rt_fog", "0"}, {"rt_fog_density", 0.07}, {"rt_fog_lamps", 0.15}, {"rt_fog_flashlight", 1}, {"rt_fog_weather", "1"},
     {"rt_sun", "0"}, {"rt_sun_soft", 0.3}, {"rt_detail", "0"}, {"rt_lamps", "0"}, {"rt_lamp_shadows", "0"}, {"rt_tree_sway", "1"}, {"rt_particles", "0"},
     {"rt_tracers", "0"}, {"rt_tracers_light", 0.1}, {"rt_tracers_haze", 0.5},
 }

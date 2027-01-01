@@ -186,7 +186,7 @@ DirectX 12 only. Takes effect immediately.</text></string>
     <string id="ui_mm_video_basic_rt_fog_density"><text>Haze thickness</text></string>
     <string id="ui_mm_video_basic_rt_fog_density_desc"><text>How thick the haze is that makes sunlight and room light visible. 0.07 is the default, higher values are thicker. Lamps and your flashlight have their own settings. It does not cost FPS.\nWorks only while Light beams and fog is on. Takes effect at once.</text></string>
     <string id="ui_mm_video_basic_rt_fog_lamps"><text>Lamp and fire glow</text></string>
-    <string id="ui_mm_video_basic_rt_fog_lamps_desc"><text>How strongly lamps and fires glow in the air around them. 0 brings back their normal beams, 0.35 is the default, higher values are stronger.\nWorks only while Light beams and fog is on. Takes effect at once.</text></string>
+    <string id="ui_mm_video_basic_rt_fog_lamps_desc"><text>How strongly lamps and fires glow in the air around them. 0 brings back their normal beams, 0.15 is the default, higher values are stronger.\nWorks only while Light beams and fog is on. Takes effect at once.</text></string>
     <string id="ui_mm_video_basic_rt_fog_flashlight"><text>Flashlight beam</text></string>
     <string id="ui_mm_video_basic_rt_fog_flashlight_desc"><text>How visible the beam of your own flashlight is in the air. 0 brings back its normal beam, 1 is the default, higher values are stronger. How much the flashlight lights up the room is set by Flashlight glow strength.\nWorks only while Light beams and fog is on. Takes effect at once.</text></string>
     <string id="ui_mm_video_basic_rt_fog_weather"><text>Darker fog indoors</text></string>

@@ -1,6 +1,6 @@
 # Step 2: lamps, fires and the player's flashlight
 
-Console: `r_rt_fog_lamps` 0 to 5, default 0.35 (picked in game); `r_rt_fog_flashlight` 0 to 5, default 1. 0 = off, the installed beams come back.
+Console: `r_rt_fog_lamps` 0 to 5, default 0.15 since v0.8.2 (0.35 before); `r_rt_fog_flashlight` 0 to 5, default 1. 0 = off, the installed beams come back.
 Both need `r_rt_fog 1`. Neither depends on `r_rt_fog_density`: a thin haze keeps its lamp halos.
 
 ## How it works
