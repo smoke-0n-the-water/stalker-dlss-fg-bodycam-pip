@@ -1,5 +1,5 @@
 # ===========================================================================
-#  1-click installer: GAMMA v0.8.1-hotfix (DX12 + frame gen + bodycam + PiP
+#  1-click installer: GAMMA v0.8.2-dev (DX12 + frame gen + bodycam + PiP
 #  scopes + DLSS/FSR)
 #
 #  PLAIN TEXT SCRIPT. Read it in Notepad first if you like. It:
@@ -53,7 +53,7 @@ $tools = Split-Path -Parent $MyInvocation.MyCommand.Path
 # in the pack the scripts sit in "Installer files", next to the STEP folders
 $pack = $(if (Get-ChildItem -LiteralPath $tools -Directory -Filter 'STEP 1*') { $tools } else { Split-Path -Parent $tools })
 Import-Module "$tools\SlopRay.psm1" -Force -DisableNameChecking
-$PackVersion = 'v0.8.1-hotfix'
+$PackVersion = 'v0.8.2-dev'
 $OptiVersion = '0.1.38'      # the F5 version in STEP 6
 $fail = 0
 $todo = New-Object System.Collections.Generic.List[string]
