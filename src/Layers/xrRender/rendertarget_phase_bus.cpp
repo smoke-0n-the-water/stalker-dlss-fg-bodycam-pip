@@ -163,6 +163,7 @@ static bool bus_runs_any = false;
 static double bus_clock = 0.0;
 static ref_rt bus_scene_copy;
 static ref_rt bus_scene_copy_svp; // the same scratch in the scope view's size
+static ref_rt bus_scene_copy_hdr; // and in the scene's format while it is floating point (dlss_hdr_begin)
 // the failed passes by id and enable count, so each failure logs once
 static xr_vector<std::pair<shared_str, u32>> bus_failed;
 
@@ -347,6 +348,7 @@ void bus_passes_release()
 {
 	bus_scene_copy.destroy();
 	bus_scene_copy_svp.destroy();
+	bus_scene_copy_hdr.destroy();
 	for (u32 s = 0; s < ShaderBus::stage_count; ++s)
 		bus_runs[s].clear();
 	bus_runs_serial = u32(-1);
@@ -485,6 +487,7 @@ void bus_passes_update()
 	{
 		bus_scene_copy.destroy();
 		bus_scene_copy_svp.destroy();
+		bus_scene_copy_hdr.destroy();
 	}
 
 	for (u32 s = 0; s < ShaderBus::stage_count; ++s)
@@ -652,17 +655,21 @@ void CRenderTarget::phase_bus(u32 stage, CRT* scene_override, bool skip_scene_wr
 		{
 			CRT* scratch = stage == ShaderBus::stage_scene ? &*bus_scene_copy : &*rt_Generic_0;
 			CTexture* image = &*scratch->pTexture; // what the pass reads as s_image
-			// CopyResource needs equal sizes, so the scope view has a scratch of its own, shown through the same texture
-			if (stage == ShaderBus::stage_scene && (scene->dwWidth != scratch->dwWidth || scene->dwHeight != scratch->dwHeight))
+			// CopyResource needs equal sizes and formats. The scope view has a size of its own, and the main
+			// scene is floating point when the post chain runs after the upscaler with HDR input: each gets
+			// a scratch of its own, shown through the same texture. A failed copy left s_image black.
+			const bool other_size = scene->dwWidth != scratch->dwWidth || scene->dwHeight != scratch->dwHeight;
+			if (stage == ShaderBus::stage_scene && (other_size || scene->fmt != scratch->fmt))
 			{
-				if (bus_scene_copy_svp && (bus_scene_copy_svp->dwWidth != scene->dwWidth || bus_scene_copy_svp->dwHeight != scene->dwHeight ||
-					bus_scene_copy_svp->fmt != scene->fmt))
-					bus_scene_copy_svp.destroy();
-				if (!bus_scene_copy_svp)
-					bus_scene_copy_svp.create("$user$bus_engine_scene_copy_svp", scene->dwWidth, scene->dwHeight, scene->fmt);
-				if (!bus_scene_copy_svp->pSurface)
+				ref_rt& own = other_size ? bus_scene_copy_svp : bus_scene_copy_hdr;
+				if (own && (own->dwWidth != scene->dwWidth || own->dwHeight != scene->dwHeight || own->fmt != scene->fmt))
+					own.destroy();
+				if (!own)
+					own.create(other_size ? "$user$bus_engine_scene_copy_svp" : "$user$bus_engine_scene_copy_hdr",
+						scene->dwWidth, scene->dwHeight, scene->fmt);
+				if (!own->pSurface)
 					continue;
-				scratch = &*bus_scene_copy_svp;
+				scratch = &*own;
 			}
 			RCache.set_RT(nullptr);
 			RCache.unbind_texture(image);
