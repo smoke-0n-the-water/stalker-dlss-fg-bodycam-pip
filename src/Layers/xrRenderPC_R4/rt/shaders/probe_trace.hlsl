@@ -143,7 +143,8 @@ void main(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
 	const float2 oldDist = PrevDist.Load(int3(tile + texel, 0));
 	const float keep = (age == 0u || !HasPrevious) ? 0.0 : min(float(age) / float(age + 1u), MaxKeep);
 	const float4 newLight = (keep <= 0.0 || oldLight.a < 0.0) ? light : lerp(light, oldLight, keep);
-	const float2 newDist = keep <= 0.0 ? dist : lerp(dist, oldDist, keep);
+	// as the light: the old distances come from a probe inside a wall, a fifth of the way to what it saw from behind
+	const float2 newDist = (keep <= 0.0 || oldLight.a < 0.0) ? dist : lerp(dist, oldDist, keep);
 
 	// Inside a wall or under the ground when about a quarter of the rays say so. The limit depends on the last answer, so a
 	// probe near it does not switch back and forth with every trace.

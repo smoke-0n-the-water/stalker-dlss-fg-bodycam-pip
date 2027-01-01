@@ -49,7 +49,7 @@ const char* Apply(xr_string& text, const FileEdits& f)
 	return Apply(text, f.other, f.otherCount) ? missing : nullptr;
 }
 const FileEdits kFiles[] = {
-	{"hmodel.h", g_hmodel_edits, std::size(g_hmodel_edits)},
+	{"hmodel.h", g_hmodel_hf2_edits, std::size(g_hmodel_hf2_edits), g_hmodel_edits, std::size(g_hmodel_edits)},
 	{"atmos_sun_bounce.h", g_sun_bounce_edits, std::size(g_sun_bounce_edits)},
 	{"screenspace_reflections.h", g_puddles_edits, std::size(g_puddles_edits)}, // from here on RT Reflections
 	{"ssfx_water_ssr.ps", g_water_edits, std::size(g_water_edits), g_water_hf1_edits, std::size(g_water_hf1_edits)},

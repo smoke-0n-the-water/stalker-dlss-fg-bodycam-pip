@@ -172,9 +172,9 @@ constexpr UINT kTorchDescriptors = kPosedDescriptors + ProbeTracer::kMaxBodies; 
 constexpr UINT kFogDescriptors = kTorchDescriptors + ProbeTracer::kSlots * ProbeTracer::kSlots * 2; // twice three SRVs (the last grid), then kFogUavs for each slot and each of the two
 constexpr UINT kFogUavs = 6;
 constexpr UINT kSunDescriptors = kFogDescriptors + 6 + ProbeTracer::kSlots * 2 * kFogUavs; // see MakeSun
-constexpr UINT kDetailDescriptors = kSunDescriptors + 12; // see MakeDetail
+constexpr UINT kShadeDescriptors = 15; // for each light
+constexpr UINT kDetailDescriptors = kSunDescriptors + kShadeDescriptors; // see MakeDetail
 constexpr UINT kLampDescriptors = kDetailDescriptors + 22; // as for the sun, the first one unused
-constexpr UINT kShadeDescriptors = 12; // for each light
 constexpr UINT kStreakDescriptors = kLampDescriptors + kShadeDescriptors * ProbeTracer::kLampLayers; // the result to write
 constexpr UINT kDescriptors = kStreakDescriptors + 1;
 constexpr int kSunFrames = 6; // that may be on their way at once
@@ -391,6 +391,9 @@ struct ProbeTracer::Impl
 	std::unordered_map<u32, SwayPlace> swayPlaces; // by index in swaying
 	u32 swayVertex = 0; // the first free ones
 	UINT64 swayBlas = 0;
+	std::unordered_map<u32, SwayPlace> swayKept; // only if this list had to start over
+	u32 swayKeptVertex = 0;
+	UINT64 swayKeptBlas = 0;
 	void ForgetPlaces()
 	{
 		swayPlaces.clear();
@@ -944,7 +947,8 @@ struct ProbeTracer::Impl
 			desc[i].AccelerationStructure = doorBlas;
 		}
 		const auto read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, copy = D3D12_RESOURCE_STATE_COPY_DEST;
-		const D3D12_RESOURCE_BARRIER open = Transition(instances.Get(), read, copy);
+		// the buffer is COMMON again when a list begins: it decays after each one, so this barrier has to say COMMON
+		const D3D12_RESOURCE_BARRIER open = Transition(instances.Get(), D3D12_RESOURCE_STATE_COMMON, copy);
 		cmd->ResourceBarrier(1, &open);
 		cmd->CopyBufferRegion(instances.Get(), fixedInstances * sizeof(*desc), s.upload.Get(), kDoorOffset, kMaxDoors * sizeof(*desc));
 		// the trace before this one may still read the top level
@@ -1780,7 +1784,9 @@ void ProbeTracer::Impl::ReleaseFog()
 void ProbeTracer::Impl::TraceFog(const Fvector& camera, const Fog& fog, Slot& s, UINT pick, UINT from)
 {
 	FogConstants c = fogView; // the last grid's view
-	c.oldEye[3] = fogLast >= 0 ? 1.f : 0.f;
+	// A grid made without sun rays cannot lend its visibility to the first frame with haze.
+	c.oldEye[3] = fogLast >= 0 && (fogSmoke || fog.density <= 0.f || fogView.eye[3] > 0.f) ? 1.f : 0.f;
+	fogView.eye[3] = fog.density;
 	const float tx = fog.tangent[0] * kFogMargin, ty = fog.tangent[1] * kFogMargin;
 	const Fvector* axis[2]{&fog.right, &fog.up};
 	const float size[2]{tx, ty};
@@ -2255,6 +2261,9 @@ void ProbeTracer::MoveTrees(const Wind& wind, const Fvector& eye)
 	d.treePick = pick;
 	d.treeSways = wind.on;
 	d.treeWorker.Add([&d, pick, wind, eye] {
+		d.swayKept.clear();
+		d.swayKeptVertex = d.swayVertex;
+		d.swayKeptBlas = d.swayBlas;
 		CTimer timer;
 		timer.Start();
 		Impl::TreeFrame& f = d.treeFrames[pick];
@@ -2278,7 +2287,13 @@ void ProbeTracer::Impl::DropTrees()
 	if (treePick < 0) return;
 	treeWorker.Finish();
 	treePick = -1;
-	ForgetPlaces(); // what it would have built is not there
+	// Only places appended by the unsent list are missing on the card.
+	if (!swayKept.empty()) swayPlaces.swap(swayKept);
+	for (auto i = swayPlaces.begin(); i != swayPlaces.end(); )
+		if (i->second.vertex >= swayKeptVertex) i = swayPlaces.erase(i);
+		else ++i;
+	swayVertex = swayKeptVertex;
+	swayBlas = swayKeptBlas;
 }
 
 // Before a list whose rays want this frame's trees.
@@ -2517,6 +2532,7 @@ void ProbeTracer::Impl::SwayTrees(ID3D12GraphicsCommandList4* cmd, u8* mapped, D
 				swayBuild[i].structure = treeBlas->GetGPUVirtualAddress() + at->second.blas;
 			}
 			if (!full) break;
+			if (!again) swayPlaces.swap(swayKept);
 			ForgetPlaces(); // the trees of this frame alone fit, see above
 		}
 		for (size_t i = 0; i < bent.size(); ++i)
@@ -2813,8 +2829,9 @@ void ProbeTracer::ReleaseReflections()
 }
 
 // Descriptors from s.descriptors, kShadeDescriptors for each light: 1 and 2 what the trace writes (distances, tiles), 3 to 5 the same two and the half done blur to
-// read (4: the tiles with those around them), 6 and 7 what the two passes of the blur write; 8 to 10 the same three with the tiles as the
-// trace wrote them, 11 to write 4. kSunDescriptors itself: the position both read.
+// read (4: the tiles with those around them), 6 and 7 what the two passes of the blur write; 8 to 10 the distances and twice the tiles as the
+// trace wrote them, 11 to write 4; 12 to 14 the same two for the first pass of the blur, which writes half and so may not have it bound.
+// kSunDescriptors itself: the position both read.
 bool ProbeTracer::Impl::MakeShade(Shade& s, const char*& what)
 {
 	if (!s.pso || !s.blurPso)
@@ -2872,8 +2889,12 @@ bool ProbeTracer::Impl::MakeLayer(Shade& s, u32 i)
 	WriteView(at + 7, s.shadow12.Get());
 	ReadView(at + 8, l.distance.Get());
 	ReadView(at + 9, l.tiles.Get());
-	ReadView(at + 10, l.half.Get());
+	ReadView(at + 10, l.tiles.Get());
 	WriteView(at + 11, l.wide.Get());
+	// the first pass of the blur reads 12 to 14 instead: it writes half in the same dispatch
+	ReadView(at + 12, l.distance.Get());
+	ReadView(at + 13, l.wide.Get());
+	ReadView(at + 14, l.wide.Get());
 	Msg("* [RT] %s: light %u, %u x %u, %.1f MB", s.name, i + 1, w, h, double(w) * h * 14 / 1048576.0);
 	return true;
 }
@@ -3258,7 +3279,7 @@ bool ProbeTracer::Impl::TraceShade(Shade& s, const SunView* views, u32 viewCount
 		if (pass) turn({&ShadeLayer::half}, unordered, shaderRead);
 		cmd->SetComputeRoot32BitConstant(1, pass, 0);
 		each([&](UINT at) {
-			cmd->SetComputeRootDescriptorTable(2, d.Gpu(at + 3));
+			cmd->SetComputeRootDescriptorTable(2, d.Gpu(pass ? at + 3 : at + 12));
 			cmd->SetComputeRootDescriptorTable(4, d.Gpu(at + 6 + pass));
 			cmd->Dispatch(x, y, 1);
 		});

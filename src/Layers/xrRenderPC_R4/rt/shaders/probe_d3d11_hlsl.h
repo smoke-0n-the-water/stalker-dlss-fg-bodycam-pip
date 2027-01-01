@@ -1062,13 +1062,17 @@ static const ShaderEdit g_hmodel_edits[] = {
 	"    float  probe_w = probe_light_at(Pnt, probe_l);\n"
 	"    if (m_hud) probe_w = 0.0f;\n"},
 	{
+	"env_d = SRGBToLinear(hm_env_sample(nwRemap, CUBE_IRR_MIP));",
+	false,
+	"\n"
+	"        float3 probe_e = env_d;"},
+	{
 	"env_d += amb_col_lin;",
 	false,
 	"\n"
 	"        env_d -= amb_col_lin * (1.0f - probe_flat_keep(atmos_sky_vis(vis, 1.0f), m_hud));\n"
 	"        [branch] if (probe_w > 0.0f)\n"
 	"        {\n"
-	"            float3 probe_e = SRGBToLinear(hm_env_sample(nwRemap, CUBE_IRR_MIP));\n"
 	"            probe_e = max(probe_e - g_lad_e_dn * saturate(0.5f - 0.5f * nwRemap.y), 0.0f);\n"
 	"            env_d = lerp(env_d, (probe_e * env_col_lin + amb_col_lin) * probe_l.a + probe_l.rgb, probe_w);\n"
 	"        }\n"},
@@ -1113,6 +1117,174 @@ static const ShaderEdit g_hmodel_edits[] = {
 	"ao_multibounce(ao_in, saturate(P_d.albedo))",
 	false,
 	", rt_ao_mb(ao_in, saturate(P_d.albedo), 1.0f), rt_kept)"},
+};
+static const ShaderEdit g_hmodel_hf2_edits[] = {
+	{
+	"void hmodel",
+	true,
+	"\n"
+	"Texture2D s_probe_light;\n"
+	"Texture2D s_probe_cover;\n"
+	"uniform float4 probe_light_params; // x strength, y 1 = the held gun mirrors the room, z = r_rt_detail\n"
+	"Texture2D s_gun_refl;      // the traced reflections, see REFLECT_LOOKUP\n"
+	"Texture2D s_gun_refl_from;\n"
+	"Texture2D s_gun_mark;      // 1 = the held gun, not the hands\n"
+	"uniform float4 gun_refl_params; // xy size, 0 = no rays for the gun; z = 1 paints every hit pink; w = shine\n"
+	"static float probe_range = 0.0f; // 1 where the probes could reach this pixel\n"
+	"static float3 rt_detail_show = 0.0f; // the light of the room alone\n"
+	"static float rt_stock_ao = 1.0f, rt_share = 1.0f; // r_rt_detail: the installed corner shading, and what the rays left of the light\n"
+	"// Where the rays shaded a place already, the installed shading only adds what it finds beyond that: the darker of the two counts.\n"
+	"float3 rt_ao_mb(float v, float3 albedo, float kept)\n"
+	"{\n"
+	"    return lerp(ao_multibounce(v, albedo), min(ao_multibounce(rt_stock_ao, albedo) / rt_share, 1.0f), kept);\n"
+	"}\n"
+	"float probe_light_at(float3 Pv, out float4 pl)\n"
+	"{\n"
+	"    pl = float4(0.0f, 0.0f, 0.0f, 1.0f);\n"
+	"    [branch] if (probe_light_params.x <= 0.0f || Pv.z <= 0.01f)\n"
+	"        return 0.0f;\n"
+	"    float2 px = (Pv.xy / Pv.z + pos_decompression_params.xy) / pos_decompression_params.zw;\n"
+	"    px += ssfx_jitter.xy * (float2(screen_res.x, -screen_res.y) * 0.5f);\n"
+	"    int3 at = int3(px, 0);\n"
+	"    pl = s_probe_light.Load(at);\n"
+	"    float2 cover = saturate(s_probe_cover.Load(at).xy);\n"
+	"    probe_range = cover.y;\n"
+	"    return cover.x * probe_light_params.x;\n"
+	"}\n"
+	"// Where no probe sees the surface, the stock light stays, but its flat ambient only where the baked light saw some sky.\n"
+	"// Otherwise a sealed room would brighten as the viewer walks out of the reach of the near probes.\n"
+	"float probe_flat_keep(float sky, bool hud)\n"
+	"{\n"
+	"    return hud ? 1.0f : lerp(1.0f, saturate(sky * 4.0f), probe_light_params.x * probe_range);\n"
+	"}\n"
+	"// What everything held mirrors: the installed weather reflection only where there is sky, the light of the room elsewhere.\n"
+	"float3 gun_room(float3 env, float vis, float3 ao, float3 Pv)\n"
+	"{\n"
+	"    float4 room;\n"
+	"    float  w = probe_light_at(Pv, room);\n"
+	"    return env * lerp(1.0f, saturate(room.a / max(vis, 0.05f)), w) + room.rgb * ao * w; // vis has darkened env already\n"
+	"}\n"
+	"// The held gun itself: the traced picture, and the sky where the rays met nothing. The gun stays put on the screen, so\n"
+	"// that is read at the same place. The shine makes it answer like polished metal, whatever its textures say.\n"
+	"void gun_shine(float3 v2Pnt, float3 nw, float3 Pv, float rough, float3 ao, float3 sky_col, float3 env, float3 Rs, inout float3 hdiffuse, inout float3 hspecular)\n"
+	"{\n"
+	"    float2 px = (Pv.xy / Pv.z + pos_decompression_params.xy) / pos_decompression_params.zw + ssfx_jitter.xy * (float2(screen_res.x, -screen_res.y) * 0.5f);\n"
+	"    [branch] if (s_gun_mark.Load(int3(px, 0)).x < 0.5f)\n"
+	"        return;\n"
+	"    // 9 rays with soft weights: 4 would show the single rays while the gun moves\n"
+	"    float2 at   = px * screen_res.zw * gun_refl_params.xy;\n"
+	"    int2   base = int2(floor(at));\n"
+	"    float2 f    = at - floor(at) - 0.5f;\n"
+	"    float4 sum  = 0.0f;\n"
+	"    float  known = 0.0f;\n"
+	"    [unroll] for (int i = 0; i < 9; i++)\n"
+	"    {\n"
+	"        int2   o  = int2(i % 3, i / 3) - 1;\n"
+	"        float4 c  = s_gun_refl.Load(int3(base + o, 0));\n"
+	"        float2 b  = (o == 0) ? 0.75f - f * f : 0.5f * (0.5f + f * float2(o)) * (0.5f + f * float2(o));\n"
+	"        float  tw = (b.x * b.y + 1e-3f) * (c.a > 0.0f && s_gun_refl_from.Load(int3(base + o, 0)).w > 3.5f);\n"
+	"        float  hit = (c.a < 1500.0f) ? 1.0f - saturate(c.a * fog_params.w + fog_params.x) : 0.0f;\n"
+	"        sum   += float4(c.rgb * hit, hit) * tw;\n"
+	"        known += tw;\n"
+	"    }\n"
+	"    sum /= max(known, 1e-5f);\n"
+	"    known = saturate(known * 4.0f);\n"
+	"    float  shine  = saturate(gun_refl_params.w);\n"
+	"    float  share  = known * max(smoothstep(0.4f, 0.2f, rough), shine);\n"
+	"    float3 sky    = SRGBToLinear(hm_env_sample(reflect(v2Pnt, nw), 1.0f)) * sky_col;\n"
+	"    float3 mirror = lerp(env, (sky * (1.0f - sum.a) + sum.rgb) * ao, share);\n"
+	"    float  f0     = lerp(0.6f, 0.3f, rough); // its rough parts stay duller, so the worn edges and engravings keep showing\n"
+	"    float  fres   = f0 + (1.0f - f0) * 0.5f * pow(1.0f - saturate(dot(nw, -v2Pnt)), 5.0f);\n"
+	"    float  gain   = known * shine;\n"
+	"    hdiffuse  *= 1.0f - gain * fres; // what is mirrored does not go in\n"
+	"    hspecular  = mirror * lerp(Rs, max(Rs, fres), gain) * lerp(1.0f, max(gun_refl_params.w, 1.0f), known);\n"
+	"    hspecular  = lerp(hspecular, float3(0.5f, 0.0f, 0.5f), gun_refl_params.z * share * sum.a);\n"
+	"}\n"},
+	{
+	"float3 env_s    = Rf.env_s;",
+	false,
+	"\n"
+	"    [branch] if (m_hud && !M.cloth && probe_light_params.y > 0.5f)\n"
+	"        env_s = gun_room(env_s, vis, so_ao3, Pnt);\n"},
+	{
+	"hspecular = env_s * Rs;",
+	false,
+	"\n"
+	"    [branch] if (m_hud && gun_refl_params.x > 0.5f)\n"
+	"        gun_shine(v2Pnt, nw, Pnt, rough, so_ao3, env_spec_lin, env_s, Rs, hdiffuse, hspecular);"},
+	{
+	"float3 env_d = 0.0f;",
+	false,
+	"\n"
+	"    float4 probe_l;\n"
+	"    float  probe_w = probe_light_at(Pnt, probe_l);\n"
+	"    if (m_hud) probe_w = 0.0f;\n"},
+	{
+	"env_d = SRGBToLinear(hm_env_sample(nwRemap, CUBE_IRR_MIP));",
+	false,
+	"\n"
+	"        float3 probe_e = env_d;"},
+	{
+	"env_d += amb_col_lin;",
+	false,
+	"\n"
+	"        env_d -= amb_col_lin * (1.0f - probe_flat_keep(atmos_sky_vis(vis, 1.0f), m_hud));\n"
+	"        [branch] if (probe_w > 0.0f)\n"
+	"        {\n"
+	"            probe_e = max(probe_e - g_lad_e_dn * saturate(0.5f - 0.5f * nwRemap.y), 0.0f);\n"
+	"            env_d = lerp(env_d, (probe_e * env_col_lin + amb_col_lin) * probe_l.a + probe_l.rgb, probe_w);\n"
+	"        }\n"},
+	{
+	"env_bk = env_bk * env_col_lin * vis + amb_col_lin;",
+	false,
+	"\n"
+	"        env_bk -= amb_col_lin * (1.0f - probe_flat_keep(atmos_sky_vis(vis, 1.0f), m_hud));\n"
+	"        env_bk = lerp(env_bk, env_d, probe_w);\n"},
+	{
+	"g_lad_vis_sky = atmos_sky_vis(vis, 1.0f);",
+	false,
+	"\n"
+	"        float3 probe_flat = amb_col_lin * probe_flat_keep(g_lad_vis_sky, m_hud);\n"
+	"        g_lad_vis_sky = lerp(g_lad_vis_sky, probe_l.a, probe_w);\n"
+	"        vis           = lerp(vis, 0.0f, probe_w);\n"
+	"        amb_col_lin   = lerp(probe_flat, amb_col_lin * probe_l.a + probe_l.rgb, probe_w);\n"},
+	{
+	"float ao_in = saturate(hm_ao);",
+	false,
+	"\n"
+	"    bool rt_detail = probe_light_params.z > 0.5f && !m_hud;\n"
+	"    [branch] if (rt_detail && Pnt.z > 0.01f)\n"
+	"    {\n"
+	"        float2 rt_open = saturate(s_probe_cover.Load(int3((Pnt.xy / Pnt.z + pos_decompression_params.xy) / pos_decompression_params.zw + ssfx_jitter.xy * (float2(screen_res.x, -screen_res.y) * 0.5f), 0)).zw);\n"
+	"        rt_stock_ao = ao_in;\n"
+	"        rt_share = max(rt_open.y, 0.02f);\n"
+	"        ao_in = min(ao_in, rt_open.x);\n"
+	"    }\n"},
+	{
+	"float3 ao_mb = ao_multibounce(ao, saturate(albedo));",
+	false,
+	"\n"
+	"    float rt_kept = rt_detail ? probe_w : 0.0f;\n"
+	"    ao_mb = rt_ao_mb(ao, saturate(albedo), rt_kept);\n"
+	"    rt_detail_show = env_d * lerp(ao, min(rt_stock_ao / rt_share, 1.0f), rt_kept);\n"},
+	{
+	"ao_multibounce(ao_in, saturate(P_d.albedo))",
+	true,
+	"lerp("},
+	{
+	"ao_multibounce(ao_in, saturate(P_d.albedo))",
+	false,
+	", rt_ao_mb(ao_in, saturate(P_d.albedo), 1.0f), rt_kept)"},
+	{
+	"float3 amb_f = amb_col_lin * ((M.grass_sheen || pflora_grass_hm) ? 1.0f : g_lad_vis_sky);",
+	false,
+	"\n"
+	"        float3 probe_amb = lerp(amb_f, amb_col_lin, probe_w);"},
+	{
+	"float3 E_up = g_hm_e_up * g_lad_vis_sky * env_col_lin + amb_f;",
+	true,
+	"amb_f = probe_amb;\n"
+	"        "},
 };
 static const ShaderEdit g_sun_bounce_edits[] = {
 	{
@@ -1213,15 +1385,23 @@ static const ShaderEdit g_puddles_edits[] = {
 	"        color    = float4(film.rgb * film.a, film.a);\n"
 	"        hitdepth = film_z;\n"
 	"        return;\n"
+	"    }\n"
+	"    float rt_known = 0.0f, rt_mirror_z = 0.0f;\n"
+	"    float4 rt_c = 0.0f;\n"
+	"    [branch] if (m_terrain) // asked here, before the guess of the sky that it can make needless\n"
+	"    {\n"
+	"        rt_c = rt_refl_lookup(P.xyz, 2.0f, rt_known, rt_mirror_z);\n"
 	"    }"},
+	{
+	"(hit_uv.w > 0.0f) && !all(hit_uv.xy)",
+	true,
+	"(m_terrain && rt_known >= 1.0f) || "},
 	{
 	"float3 reflection   = 0.0f;",
 	true,
-	"float rt_known = 0.0f, rt_mirror_z = 0.0f;\n"
-	"    float4 rt_shine = 0.0f; // premultiplied, on shiny surfaces\n"
+	"float4 rt_shine = 0.0f; // premultiplied, on shiny surfaces\n"
 	"    [branch] if (m_terrain)\n"
 	"    {\n"
-	"        float4 rt_c  = rt_refl_lookup(P.xyz, 2.0f, rt_known, rt_mirror_z);\n"
 	"        sky_fallback = lerp(sky_fallback, lerp(gloss.rgb, rt_c.rgb, rt_c.a), rt_known);\n"
 	"    }\n"
 	"    else if (weight > 0.008f && rough < 0.4f && HudMask > 0.5f)\n"
@@ -1441,11 +1621,14 @@ static const ShaderEdit g_gloss_edits[] = {
 	true,
 	"\n"
 	"uniform float4 rt_wet_params; // x strength, 0 = off, y least weight, so the pink of r_rt_reflections 2 is easy to see, z share of the puddles' ripples\n"
-	"float rt_wet_film(float3 P, float3 N, float4 D, float mtl, float hemi, float moving)\n"
+	"float rt_wet_film(float3 P, float3 N, float4 D, float mtl, float hemi, float2 uv)\n"
 	"{\n"
 	"    float wet = saturate(rain_params.y) * smoothstep(0.1f, 0.35f, hemi); // under a roof it stays dry\n"
 	"    bool soil = abs(mtl - MAT_TERRAIN_SENTINEL) <= MAT_TERRAIN_SENTINEL_E; // has its own mark where others tell that they move\n"
-	"    [branch] if (rt_wet_params.x <= 0.0f || wet <= 0.01f || (!soil && abs(moving) > 0.01f))\n"
+	"    [branch] if (rt_wet_params.x <= 0.0f || wet <= 0.01f)\n"
+	"        return 0.0f;\n"
+	"    // Read here where it can matter. As an argument it was read for every pixel of the pass, in dry weather and with r_rt_wet 0 too.\n"
+	"    [branch] if (!soil && abs(s_motion_vectors.SampleLevel(smp_nofilter, uv, 0).z) > 0.01f)\n"
 	"        return 0.0f;\n"
 	"    float3 nw = normalize(mul((float3x3)m_inv_V, N));\n"
 	"    wet *= smoothstep(0.6f, 0.85f, nw.y);\n"
@@ -1480,7 +1663,7 @@ static const ShaderEdit g_gloss_edits[] = {
 	"float  hemi = saturate(gbuf_unpack_hemi(Pos.w));",
 	false,
 	"\n"
-	"    float wet_film = rt_wet_film(P, N, D, mtl, hemi, s_motion_vectors.SampleLevel(smp_nofilter, I.tc0, 0).z);\n"
+	"    float wet_film = rt_wet_film(P, N, D, mtl, hemi, I.tc0);\n"
 	"    [branch] if (wet_film > 0.0f)\n"
 	"    {\n"
 	"        if (abs(mtl - MAT_TERRAIN_SENTINEL) <= MAT_TERRAIN_SENTINEL_E)\n"
@@ -1902,9 +2085,9 @@ static const ShaderEdit g_sun_near_hf2_edits[] = {
 	"	s_map *= rt_sun;\n"
 	"	"},
 	{
-	"atmos_foliage_shadow( s_map, contact, PS, length(_P.xyz)",
+	"if (leaf_kind > 0",
 	false,
-	" * (1.0f - rt_sun_params.x)"},
+	" && rt_sun_params.x <= 0.0f"},
 };
 static const ShaderEdit g_sun_far_hf2_edits[] = {
 	{
@@ -1924,9 +2107,9 @@ static const ShaderEdit g_sun_far_hf2_edits[] = {
 	"	s *= rt_sun;\n"
 	"	"},
 	{
-	"atmos_foliage_shadow( s_noss, contact, PS, length(_P.xyz)",
+	"if (leaf_kind > 0",
 	false,
-	" * (1.0f - rt_sun_params.x)"},
+	" && rt_sun_params.x <= 0.0f"},
 };
 static const ShaderEdit g_sun_map_edits[] = {
 	{
@@ -1970,10 +2153,14 @@ static const ShaderEdit g_lamp_edits[] = {
 	"float rt_lamp_seen(int2 at)\n"
 	"{\n"
 	"	const int2 last = int2(rt_lamp_params.zw), q = at >> 1, odd = at & 1;\n"
+	"	[branch] if (!any(odd)) // the upper left of its four: one texel, not the same read four times\n"
+	"		return s_rt_lamp.Load(int3(min(q, last) + int2(rt_lamp_place.xy), 0)).x;\n"
 	"	const float z = s_position.Load(int3(at, 0)).z;\n"
 	"	float sum = 0.0f, weight = 0.0f;\n"
 	"	[unroll] for (int i = 0; i < 4; ++i)\n"
 	"	{\n"
+	"		if (((i & 1) && !odd.x) || ((i & 2) && !odd.y)) // skip both repeats so the two weights keep their ratio\n"
+	"			continue;\n"
 	"		const int2 side = int2(i & 1, i >> 1);\n"
 	"		const int2 c = min(q + side * odd, last);\n"
 	"		const float w = 1.0f / (0.002f + abs(s_position.Load(int3(c * 2, 0)).z - z) / max(z, 0.01f));\n"
@@ -2006,10 +2193,14 @@ static const ShaderEdit g_lamp_open_edits[] = {
 	"float rt_lamp_seen(int2 at)\n"
 	"{\n"
 	"	const int2 last = int2(rt_lamp_params.zw), q = at >> 1, odd = at & 1;\n"
+	"	[branch] if (!any(odd)) // the upper left of its four: one texel, not the same read four times\n"
+	"		return s_rt_lamp.Load(int3(min(q, last) + int2(rt_lamp_place.xy), 0)).x;\n"
 	"	const float z = s_position.Load(int3(at, 0)).z;\n"
 	"	float sum = 0.0f, weight = 0.0f;\n"
 	"	[unroll] for (int i = 0; i < 4; ++i)\n"
 	"	{\n"
+	"		if (((i & 1) && !odd.x) || ((i & 2) && !odd.y)) // skip both repeats so the two weights keep their ratio\n"
+	"			continue;\n"
 	"		const int2 side = int2(i & 1, i >> 1);\n"
 	"		const int2 c = min(q + side * odd, last);\n"
 	"		const float w = 1.0f / (0.002f + abs(s_position.Load(int3(c * 2, 0)).z - z) / max(z, 0.01f));\n"

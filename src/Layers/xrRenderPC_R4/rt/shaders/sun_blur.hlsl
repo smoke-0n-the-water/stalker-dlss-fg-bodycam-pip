@@ -61,8 +61,19 @@ void main(uint2 id : SV_DispatchThreadID)
 	const uint2 to = id + (Vertical ? Place : 0u);
 	if (own < 0.0)
 	{
-		Output[to] = 1.0;
-		return;
+		const float z = PositionAt(id).z;
+#ifdef LAMP
+		// Hands and gun that this light does not shade take none, as before
+		const bool none = abs(z) <= 0.01 || (HeldToo == 0u && z < 0.0);
+#else
+		const bool none = abs(z) <= 0.01;
+#endif
+		if (none) // the sky
+		{
+			Output[to] = 1.0;
+			return;
+		}
+		// Skin can be lit from behind. Where there was no ray, use the traced neighbours.
 	}
 	float2 tiles;
 	Tiles.GetDimensions(tiles.x, tiles.y);
@@ -83,7 +94,7 @@ void main(uint2 id : SV_DispatchThreadID)
 	const float straight = length(next * p.z - P);
 	const float metres = along < -0.05 ? clamp(length(next * (plane / along) - P), straight, straight * 20.0) : straight;
 	const float radius = min((own > 0.0 ? own : around.x / around.y) * Spread / metres, REACH);
-	if (radius < LEAST)
+	if (own >= 0.0 && radius < LEAST)
 	{
 		Output[to] = Seen(id, own);
 		return;
@@ -91,9 +102,10 @@ void main(uint2 id : SV_DispatchThreadID)
 	// a pixel further along is at here * z + turn * (off * z): how far off the surface it lies and how far away
 	const float3 turn = next - here;
 	const float offHere = dot(n, here), offTurn = dot(n, turn), hh = dot(here, here), ht = 2.0 * dot(here, turn), tt = dot(turn, turn);
-	const int side = min(int(ceil(radius)), SIDE);
-	const float step = radius / side;
-	float sum = Seen(id, own), weight = 1.0;
+	const int side = clamp(int(ceil(radius)), 1, SIDE);
+	const float step = (own < 0.0 ? max(radius, 1.0) : radius) / side;
+	float weight = own < 0.0 && !Vertical ? 0.0 : 1.0;
+	float sum = Seen(id, own) * weight;
 	for (int i = -side; i <= side; ++i)
 	{
 #ifdef LAMP
@@ -112,13 +124,14 @@ void main(uint2 id : SV_DispatchThreadID)
 		if (abs(deeper * offHere + aside * offTurn) > 0.02 + p.z * 0.003 + 0.35 * sqrt(max(deeper * deeper * hh + deeper * aside * ht + aside * aside * tt, 0.0)))
 			continue;
 #ifdef LAMP
-		const float away = off / (radius + 1.0), share = (1.0 - away * away) * min(radius, 1.0);
+		const float reach = own < 0.0 ? max(radius, 1.0) : radius;
+		const float away = off / (reach + 1.0), share = (1.0 - away * away) * min(reach, 1.0);
 #else
 		const float away = i / (side + 1.0), share = 1.0 - away * away;
 #endif
 		sum += Seen(q, d) * share;
 		weight += share;
 	}
-	Output[to] = sum / weight;
+	Output[to] = weight > 0.0 ? sum / weight : 1.0 - saturate(around.y / around.z);
 }
 #endif

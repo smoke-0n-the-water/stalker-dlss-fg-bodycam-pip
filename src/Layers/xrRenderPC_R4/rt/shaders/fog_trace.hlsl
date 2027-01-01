@@ -302,6 +302,8 @@ void main(uint3 id : SV_DispatchThreadID)
 	const float toSun = dot(normalize(centre), SunDir.xyz);
 	const float3 sun = SunColor.rgb * (kSunGain * 0.25 * (0.5 + 0.375 / pow(1.25 - toSun, 1.5))); // half of it goes on forwards
 	const uint pick = (id.x + id.y + FogFrame) & 1u;
+	// The sun's share of a cell shows in the haze, which needs dust, or in the light of the smoke. Without both a sun ray changes no pixel.
+	const bool sunShown = FogEye.w > 0.0 || LightSmoke;
 
 	Air last;
 	last.light = 0.0;
@@ -345,7 +347,8 @@ void main(uint3 id : SV_DispatchThreadID)
 				air[pick].light.rgb = lerp(fresh.light.rgb, air[pick].light.rgb, keepAir);
 				air[pick].closed = lerp(fresh.closed, air[pick].closed, keepAir);
 			}
-			air[pick].light.a = lerp(SunAt(P, key + pair), air[pick].light.a, keep);
+			[branch] if (sunShown)
+				air[pick].light.a = lerp(SunAt(P, key + pair), air[pick].light.a, keep);
 			[branch] if (LampBeams > 0.0 || LightSmoke)
 				air[pick].lamps = lerp(LampsAt(P, key + pair), air[pick].lamps, keep);
 		}
@@ -355,7 +358,8 @@ void main(uint3 id : SV_DispatchThreadID)
 			const float a = pair + other ? FogDepth(float(pair + other)) : 0.0;
 			const float3 P = FogEye.xyz + aim * min(lerp(a, FogDepth(float(pair + other) + 1.0), jitter.z), max(wall * 0.98 - 0.03, a));
 			air[other] = AirAt(P);
-			air[other].light.a = SunAt(P, key + pair + 1u);
+			[branch] if (sunShown)
+				air[other].light.a = SunAt(P, key + pair + 1u);
 			[branch] if (LampBeams > 0.0 || LightSmoke)
 				air[other].lamps = LampsAt(P, key + pair + 1u);
 		}

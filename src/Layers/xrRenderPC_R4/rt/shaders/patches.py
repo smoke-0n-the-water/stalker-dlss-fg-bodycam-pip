@@ -96,11 +96,12 @@ void gun_shine(float3 v2Pnt, float3 nw, float3 Pv, float rough, float3 ao, float
     float  probe_w = probe_light_at(Pnt, probe_l);
     if (m_hud) probe_w = 0.0f;
 """),
+    # The cube read for the installed diffuse light is kept: the probes' light needs the same value. Read once, not twice.
+    ("env_d = SRGBToLinear(hm_env_sample(nwRemap, CUBE_IRR_MIP));", "after", "\n        float3 probe_e = env_d;"),
     ("env_d += amb_col_lin;", "after", """
         env_d -= amb_col_lin * (1.0f - probe_flat_keep(atmos_sky_vis(vis, 1.0f), m_hud));
         [branch] if (probe_w > 0.0f)
         {
-            float3 probe_e = SRGBToLinear(hm_env_sample(nwRemap, CUBE_IRR_MIP));
             probe_e = max(probe_e - g_lad_e_dn * saturate(0.5f - 0.5f * nwRemap.y), 0.0f);
             env_d = lerp(env_d, (probe_e * env_col_lin + amb_col_lin) * probe_l.a + probe_l.rgb, probe_w);
         }
@@ -134,6 +135,15 @@ void gun_shine(float3 v2Pnt, float3 nw, float3 Pv, float rough, float3 ao, float
 """),
     ("ao_multibounce(ao_in, saturate(P_d.albedo))", "before", "lerp("),
     ("ao_multibounce(ao_in, saturate(P_d.albedo))", "after", ", rt_ao_mb(ao_in, saturate(P_d.albedo), 1.0f), rt_kept)"),
+]
+
+# Atmospherics 2.69 Hotfix 2 and later work out the light on leaves (amb_f) from amb_col_lin times the share of the sky. The edit above has
+# already put both the share and the probes' light into amb_col_lin, so leaves lost it twice (Clorky). Hotfix 1 has no amb_f: it keeps HMODEL.
+# Leaf Light With Rays may mix amb_f between these two lines. The original value is used just once.
+HMODEL_HF2 = HMODEL + [
+    ("float3 amb_f = amb_col_lin * ((M.grass_sheen || pflora_grass_hm) ? 1.0f : g_lad_vis_sky);", "after",
+     "\n        float3 probe_amb = lerp(amb_f, amb_col_lin, probe_w);"),
+    ("float3 E_up = g_hm_e_up * g_lad_vis_sky * env_col_lin + amb_f;", "before", "amb_f = probe_amb;\n        "),
 ]
 
 # The sun bounce repeats what the probes already carry; so the function returns nothing.
@@ -233,13 +243,21 @@ PUDDLES = [
         color    = float4(film.rgb * film.a, film.a);
         hitdepth = film_z;
         return;
+    }
+    float rt_known = 0.0f, rt_mirror_z = 0.0f;
+    float4 rt_c = 0.0f;
+    [branch] if (m_terrain) // asked here, before the guess of the sky that it can make needless
+    {
+        rt_c = rt_refl_lookup(P.xyz, 2.0f, rt_known, rt_mirror_z);
     }"""),
+    # Where the rays know a puddle completely, the guess of its sky and cover from the screen is not made: its 6 depth reads,
+    # 7 picture reads and the rest changed nothing there, for the lookup below replaced all of it. A ray that saw sky
+    # (saw_sky) takes that short way, and gives the same sky_fallback.
+    ("(hit_uv.w > 0.0f) && !all(hit_uv.xy)", "before", "(m_terrain && rt_known >= 1.0f) || "),
     # the sky and cover guess gives way to what the ray saw
-    ("float3 reflection   = 0.0f;", "before", """float rt_known = 0.0f, rt_mirror_z = 0.0f;
-    float4 rt_shine = 0.0f; // premultiplied, on shiny surfaces
+    ("float3 reflection   = 0.0f;", "before", """float4 rt_shine = 0.0f; // premultiplied, on shiny surfaces
     [branch] if (m_terrain)
     {
-        float4 rt_c  = rt_refl_lookup(P.xyz, 2.0f, rt_known, rt_mirror_z);
         sky_fallback = lerp(sky_fallback, lerp(gloss.rgb, rt_c.rgb, rt_c.a), rt_known);
     }
     else if (weight > 0.008f && rough < 0.4f && HudMask > 0.5f)
@@ -263,11 +281,14 @@ PUDDLES = [
 # They are told to the passes after it by a colour no sky has (soil) or a roughness nothing else has (1 of 63).
 WET_FILM = """
 uniform float4 rt_wet_params; // x strength, 0 = off, y least weight, so the pink of r_rt_reflections 2 is easy to see, z share of the puddles' ripples
-float rt_wet_film(float3 P, float3 N, float4 D, float mtl, float hemi, float moving)
+float rt_wet_film(float3 P, float3 N, float4 D, float mtl, float hemi, float2 uv)
 {
     float wet = saturate(rain_params.y) * smoothstep(0.1f, 0.35f, hemi); // under a roof it stays dry
     bool soil = abs(mtl - MAT_TERRAIN_SENTINEL) <= MAT_TERRAIN_SENTINEL_E; // has its own mark where others tell that they move
-    [branch] if (rt_wet_params.x <= 0.0f || wet <= 0.01f || (!soil && abs(moving) > 0.01f))
+    [branch] if (rt_wet_params.x <= 0.0f || wet <= 0.01f)
+        return 0.0f;
+    // Read here where it can matter. As an argument it was read for every pixel of the pass, in dry weather and with r_rt_wet 0 too.
+    [branch] if (!soil && abs(s_motion_vectors.SampleLevel(smp_nofilter, uv, 0).z) > 0.01f)
         return 0.0f;
     float3 nw = normalize(mul((float3x3)m_inv_V, N));
     wet *= smoothstep(0.6f, 0.85f, nw.y);
@@ -304,7 +325,7 @@ GLOSS = [
     ("float3 inVec     = normalize(P.xyz);", "before", RIPPLES % ("m_terrain", "rt_wet_params.z")),
     ("float3 SSR_VisibleSky(float3 dir, float intensity", "before", WET_FILM), # Atmospherics 2.69 Hotfix 2 has one more argument
     ("float  hemi = saturate(gbuf_unpack_hemi(Pos.w));", "after", """
-    float wet_film = rt_wet_film(P, N, D, mtl, hemi, s_motion_vectors.SampleLevel(smp_nofilter, I.tc0, 0).z);
+    float wet_film = rt_wet_film(P, N, D, mtl, hemi, I.tc0);
     [branch] if (wet_film > 0.0f)
     {
         if (abs(mtl - MAT_TERRAIN_SENTINEL) <= MAT_TERRAIN_SENTINEL_E)
@@ -494,10 +515,11 @@ SUN_NEAR = [_SUN_DECLARE, ("float s_noss = s;", "before", _SUN_LOOKUP)]
 SUN_FAR = [_SUN_DECLARE, ("float s_noss = s;", "before", _SUN_LOOKUP)]
 # Atmospherics 2.69 Hotfix 2 works out the sun on grass and leaves apart from the rest: up close from the map's own result, and the
 # further away, the more from how deep the map says a leaf lies in the shade. With rays the map is empty, so everything lies in the sun.
-_SUN_LEAVES = " * (1.0f - rt_sun_params.x)"
+# At zero distance the result is just the shadow times contact, already in s_rgb in both passes.
+_SUN_LEAVES = ("if (leaf_kind > 0", "after", " && rt_sun_params.x <= 0.0f")
 SUN_NEAR_HF2 = [_SUN_DECLARE, ("float \ts \t= clouds * s_map;", "before", _SUN_LOOKUP.replace("s *= rt_sun;", "s_map *= rt_sun;")),
-                ("atmos_foliage_shadow( s_map, contact, PS, length(_P.xyz)", "after", _SUN_LEAVES)]
-SUN_FAR_HF2 = SUN_FAR + [("atmos_foliage_shadow( s_noss, contact, PS, length(_P.xyz)", "after", _SUN_LEAVES)]
+                _SUN_LEAVES]
+SUN_FAR_HF2 = SUN_FAR + [_SUN_LEAVES]
 SUN_MAP = [("#if SUN_QUALITY > 3 // Blocker search ( Penumbra ) and filter", "before", """
 #ifdef RT_SUN_MAP_BLUR
 	[branch] if (rt_sun_params.w > 0.0f)
@@ -530,10 +552,14 @@ uniform float4 rt_lamp_params; // x the share of the rays, 0 = there are none fo
 float rt_lamp_seen(int2 at)
 {
 	const int2 last = int2(rt_lamp_params.zw), q = at >> 1, odd = at & 1;
+	[branch] if (!any(odd)) // the upper left of its four: one texel, not the same read four times
+		return s_rt_lamp.Load(int3(min(q, last) + int2(rt_lamp_place.xy), 0)).x;
 	const float z = s_position.Load(int3(at, 0)).z;
 	float sum = 0.0f, weight = 0.0f;
 	[unroll] for (int i = 0; i < 4; ++i)
 	{
+		if (((i & 1) && !odd.x) || ((i & 2) && !odd.y)) // skip both repeats so the two weights keep their ratio
+			continue;
 		const int2 side = int2(i & 1, i >> 1);
 		const int2 c = min(q + side * odd, last);
 		const float w = 1.0f / (0.002f + abs(s_position.Load(int3(c * 2, 0)).z - z) / max(z, 0.01f));
