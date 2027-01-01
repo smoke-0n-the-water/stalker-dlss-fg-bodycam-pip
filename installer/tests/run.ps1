@@ -2035,14 +2035,17 @@ $scenarios['S100_scope_settings_back_once'] = {
     foreach ($k in $first.Keys) { Check ((T $ltx) -match "(?m)^$k $([regex]::Escape($first[$k]))\s*`$") "first pack wrote $k $($first[$k])" }
     # the player picked their own culling strength
     W $ltx ((T $ltx) -replace '(?m)^r__svp_cull_ssa 4\.', 'r__svp_cull_ssa 2.')
+    # and the costly lens mode, which that pack's menu went on showing as Off
+    W $ltx ((T $ltx) -replace '(?m)^r__svp_lens_after_upscale 2', 'r__svp_lens_after_upscale 1')
     W $f $now
     $c = Install $s
     Check ($c -eq 0) "update exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     foreach ($k in 'r__svp_lens_after_upscale', 'r__svp_lod', 'r__svp_skip_ssr') { Check ((T $ltx) -match "(?m)^$k 0(\.0*)?\s*`$") "put back: $k 0" }
     Check ((T $ltx) -match '(?m)^r__svp_cull_ssa 2\.\s*$') "a value the player set stays"
-    W $ltx ((T $ltx) -replace '(?m)^r__svp_lod \S+', 'r__svp_lod 1.')
+    W $ltx ((T $ltx) -replace '(?m)^r__svp_lod \S+', 'r__svp_lod 1.' -replace '(?m)^r__svp_lens_after_upscale \S+', 'r__svp_lens_after_upscale 1')
     $c = Install $s
-    Check ($c -eq 0 -and (T $ltx) -match '(?m)^r__svp_lod 1\.\s*$') "chosen by the player after that: stays (got $c)"
+    Check ($c -eq 0 -and (T $ltx) -match '(?m)^r__svp_lod 1\.\s*$' -and (T $ltx) -match '(?m)^r__svp_lens_after_upscale 1\s*$') "chosen by the player after that: stays (got $c)"
+    W $ltx ((T $ltx) -replace '(?m)^r__svp_lens_after_upscale \S+', 'r__svp_lens_after_upscale 0')
     W $ltx ((T $ltx) -replace '(?m)^r__svp_lod \S+', 'r__svp_lod 0.' -replace '(?m)^r__svp_cull_ssa \S+', 'r__svp_cull_ssa 4.')
     $c = Uninstall $s
     Assert-BackToOriginal $pre $s.Root "uninstall puts the old values back"
