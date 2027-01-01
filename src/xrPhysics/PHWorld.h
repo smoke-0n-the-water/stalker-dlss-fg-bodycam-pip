@@ -57,6 +57,8 @@ class CPHWorld : public pureFrame,
 	PH_UPDATE_OBJECT_STORAGE m_update_objects;
 	PH_UPDATE_OBJECT_STORAGE m_freezed_update_objects;
 	xr_vector<CPHIsland*> m_step_islands;
+	// Merged this pass but never in m_objects (unbroken glass, ladders): see ResetPassive()
+	xr_vector<CPHObject*> m_passive_linked;
 	dGeomID m_motion_ray;
 	//CPHCommander				*m_commander;
 	IPHWorldUpdateCallbck* m_update_callback;
@@ -108,6 +110,9 @@ public:
 	void FrameStep(dReal step = 0.025f);
 	void Step();
 	void StepTouch();
+	void TrackPassive(CPHObject* object) { m_passive_linked.push_back(object); }
+	void UntrackPassive(CPHObject* object);
+	void ResetPassive();
 	void CutVelocity(float l_limit, float a_limit);
 	void GetState(V_PH_WORLD_STATE& state);
 	void Freeze();

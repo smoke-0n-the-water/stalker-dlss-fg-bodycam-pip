@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "PHStaticGeomShell.h"
+#include "PHWorld.h"
 #include "SpaceUtils.h"
 //#include "GameObject.h"
 #include "IPhysicsShellHolder.h"
@@ -38,6 +39,7 @@ void CPHStaticGeomShell::Activate(const Fmatrix& form)
 void CPHStaticGeomShell::Deactivate()
 {
 	spatial_unregister();
+	if (ph_world)ph_world->UntrackPassive(this);
 	CPHUpdateObject::Deactivate();
 	destroy();
 }

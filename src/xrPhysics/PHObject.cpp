@@ -177,6 +177,7 @@ void CPHObject::reinit_single()
 		obj->IslandReinit();
 	}
 	result.clear_not_free();
+	ph_world->ResetPassive();
 	dJointGroupEmpty(ContactGroup);
 	ContactFeedBacks.empty();
 	ContactEffectors.empty();

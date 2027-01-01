@@ -540,6 +540,7 @@ void CPHWorld::Step()
 		++i_update_object;
 		obj->PhDataUpdate(fixed_step);
 	}
+	ResetPassive();
 	}
 
 #ifdef DEBUG
@@ -551,6 +552,21 @@ void CPHWorld::Step()
 	ContactFeedBacks.empty();
 	ContactEffectors.empty();
 	}
+}
+
+// A static shell (unbroken glass, ladder) gets merged into whatever touches it, but the
+// reinit loops only walk m_objects. Without this its island kept pointing at the temporary
+// activation box of a dying NPC after the box was gone, and the next NearCallback crashed.
+void CPHWorld::ResetPassive()
+{
+	for (CPHObject* object : m_passive_linked)
+		object->IslandReinit();
+	m_passive_linked.clear_not_free();
+}
+
+void CPHWorld::UntrackPassive(CPHObject* object)
+{
+	m_passive_linked.erase(std::remove(m_passive_linked.begin(), m_passive_linked.end(), object), m_passive_linked.end());
 }
 
 void CPHWorld::StepTouch()
@@ -578,6 +594,7 @@ void CPHWorld::StepTouch()
 		obj->IslandReinit();
 		obj->spatial_move();
 	}
+	ResetPassive();
 	dJointGroupEmpty(ContactGroup);
 	ContactFeedBacks.empty();
 	ContactEffectors.empty();
