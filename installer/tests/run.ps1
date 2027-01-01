@@ -1524,9 +1524,9 @@ $scenarios['S59_glossy_12_no_flat_shader'] = {
 # --- PiP scope defaults (v0.7.3): Walter's tested PiP settings, written once like the other video keys ---
 $pipWant = [ordered]@{
     'r__svpscope' = '2'; 'r__svp_supersample' = '1.2'; 'r__svp_scope_res' = 'performance'; 'r__svp_sharpen' = '0.5'
-    'r__svp_bloom' = '0'; 'r__svp_cull_ssa' = '4.'; 'r__svp_lens_shooter' = '0'; 'r__svp_lod' = '1.'
-    'r__svp_near_blur' = '0.02'; 'r__svp_roll_stabilize' = '1'; 'r__svp_skip_motionblur' = '1'; 'r__svp_skip_ssr' = '1'
-    'r__svp_skip_volumetric' = '1'; 'r__svp_twilight' = '0.'; 'r__svp_lens_after_upscale' = '2'; 'r__svp_wpn_dof' = '0'
+    'r__svp_bloom' = '0'; 'r__svp_cull_ssa' = '0.'; 'r__svp_lens_shooter' = '0'; 'r__svp_lod' = '0.'
+    'r__svp_near_blur' = '0.02'; 'r__svp_roll_stabilize' = '1'; 'r__svp_skip_motionblur' = '1'; 'r__svp_skip_ssr' = '0'
+    'r__svp_skip_volumetric' = '1'; 'r__svp_twilight' = '0.'; 'r__svp_lens_after_upscale' = '0'; 'r__svp_wpn_dof' = '0'
 }
 $scenarios['S60_pip_defaults_once'] = {
     $s = New-Scenario 'S60_pip_defaults_once'
@@ -2021,36 +2021,6 @@ $scenarios['S96_laser_defaults_once'] = {
     Assert-BackToOriginal $pre $s.Root "uninstall puts the old values back"
 }
 
-# v0.8.2: the scope defaults. The 0 written by packs up to v0.8.1 is replaced once, the player's own values stay
-$scenarios['S100_scope_defaults_once'] = {
-    $new = [ordered]@{ 'r__svp_lod' = '1.'; 'r__svp_cull_ssa' = '4.'; 'r__svp_skip_ssr' = '1'; 'r__svp_lens_after_upscale' = '2' }
-    $s = New-Scenario 'S100_scope_defaults_once'
-    $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
-    $f = "$($s.Pack)\install.ps1"; $now = T $f
-    $old = $now
-    foreach ($k in $new.Keys) { $old = $old -replace "(?m)^(\s*'$k'\s*=\s*)'[^']*'", "`$1'0'" }
-    $pre = Snap $s.Root
-    W $f $old
-    $c = Install $s
-    Check ($c -eq 0) "old install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    foreach ($k in $new.Keys) { Check ((T $ltx) -match "(?m)^$k 0\s*`$") "old pack wrote $k 0" }
-    # the game saves floats as 0. ; the player picked their own culling strength
-    W $ltx ((T $ltx) -replace '(?m)^r__svp_lod 0', 'r__svp_lod 0.' -replace '(?m)^r__svp_cull_ssa 0', 'r__svp_cull_ssa 2.')
-    W $f $now
-    $c = Install $s
-    Check ($c -eq 0) "update exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    foreach ($k in 'r__svp_lod', 'r__svp_skip_ssr', 'r__svp_lens_after_upscale') {
-        Check ((T $ltx) -match "(?m)^$k $([regex]::Escape($new[$k]))\s*`$") "old default replaced: $k $($new[$k])"
-    }
-    Check ((T $ltx) -match '(?m)^r__svp_cull_ssa 2\.\s*$') "a value the player set stays"
-    W $ltx ((T $ltx) -replace '(?m)^r__svp_lens_after_upscale \S+', 'r__svp_lens_after_upscale 0')
-    $c = Install $s
-    Check ($c -eq 0 -and (T $ltx) -match '(?m)^r__svp_lens_after_upscale 0\s*$') "switched off by the player after that: stays off (got $c)"
-    W $ltx ((T $ltx) -replace '(?m)^r__svp_lens_after_upscale \S+', 'r__svp_lens_after_upscale 2' -replace '(?m)^r__svp_cull_ssa \S+', 'r__svp_cull_ssa 0')
-    $c = Uninstall $s
-    Assert-BackToOriginal $pre $s.Root "uninstall puts the old values back"
-}
-
 # --- v0.8.0: renamed copies of the engine archive that the game still loads (player reports 2026-12-22) ----------
 $dbDir = 'Anomaly\db\mods'
 $scenarios['S83_stray_archives'] = {
@@ -2148,9 +2118,9 @@ $scenarios['S87_no_fps_regression'] = {
     }
     Check ($cpp -match '(?m)^int ps_r__svp_skip_volumetric = 1;') "engine default: no volumetric lights in the scope pass"
     # the installer and both copies of the menu agree
-    Check ((T "$src\install.ps1") -match "(?m)^\s*'r__svp_lens_after_upscale'\s*=\s*'2'") "installer writes r__svp_lens_after_upscale 2 (lens only), never 1"
+    Check ((T "$src\install.ps1") -match "(?m)^\s*'r__svp_lens_after_upscale'\s*=\s*'0'") "installer writes r__svp_lens_after_upscale 0"
     foreach ($g in 'gamedata', 'extras\dlss_gamma\gamedata') {
-        Check ((T "$repo\$g\scripts\modxml_dlss_options.script") -match 'id = "svp_lens_after_upscale", type = "list", val = 2,') "menu default is Lens only, not Everything ($g)"
+        Check ((T "$repo\$g\scripts\modxml_dlss_options.script") -match 'id = "svp_lens_after_upscale", type = "list", val = 0,') "menu default is Off ($g)"
     }
     # v0.7.8 shipped with it on and its installer did not touch it: the update turns the saved 1 off, once
     $s = New-Scenario 'S87_no_fps_regression'
@@ -2163,8 +2133,8 @@ $scenarios['S87_no_fps_regression'] = {
     W $f $now
     $c = Install $s
     Check ($c -eq 0) "update exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ((T $ltx) -match '(?m)^r__svp_lens_after_upscale 2\s*$' -and (T $ltx) -notmatch '(?m)^r__svp_lens_after_upscale 1') "the 1 saved by v0.7.8 becomes 2"
-    W $ltx ((T $ltx) -replace '(?m)^r__svp_lens_after_upscale 2', 'r__svp_lens_after_upscale 1')
+    Check ((T $ltx) -match '(?m)^r__svp_lens_after_upscale 0\s*$' -and (T $ltx) -notmatch '(?m)^r__svp_lens_after_upscale 1') "the 1 saved by v0.7.8 becomes 0"
+    W $ltx ((T $ltx) -replace '(?m)^r__svp_lens_after_upscale 0', 'r__svp_lens_after_upscale 1')
     $c = Install $s
     Check ((T $ltx) -match '(?m)^r__svp_lens_after_upscale 1\s*$') "switched on by the player after that: stays on"
 }

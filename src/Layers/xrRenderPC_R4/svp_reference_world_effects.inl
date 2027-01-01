@@ -63,13 +63,10 @@ bool CRenderTarget::scope_reference_capture_particles()
     g_pGamePersistent->Environment().RenderLast();
     RCache.set_CullMode(CULL_CCW);
     g_svp_reference_particle_replay = true;
-    {
-        CDSGraphManager::SvpForwardCull cull;
-        graph.r_dsgraph_render_static(1, false);
-        graph.r_dsgraph_render_dynamic(1, false);
-        graph.r_dsgraph_render_dlss_effects_scope(); // particles the main view holds for after the upscaler
-        graph.r_dsgraph_render_sorted(false);
-    }
+    graph.r_dsgraph_render_static(1, false);
+    graph.r_dsgraph_render_dynamic(1, false);
+    graph.r_dsgraph_render_dlss_effects_scope(); // particles the main view holds for after the upscaler
+    graph.r_dsgraph_render_sorted(false);
     g_svp_reference_particle_replay = false;
     RCache.set_ColorWriteEnable();
     // Replay SVP-eligible stage_scene Shader Bus scene passes (e.g. Convergence water orb, lifted water,

@@ -728,17 +728,14 @@ void CRenderTarget::phase_combine()
 	// reticle glow) draws between the reconstruction point and phase_pp with the
 	// render-size scene depth, so scope frames keep the 0.63 order (DlssPostAfterUpscale).
 	const bool postAfterUpscale = DlssPostAfterUpscale();
-	// r__svp_lens_after_upscale 2: reconstruct later, between DOF and the LUT, for the lens alone
-	const bool lensOnlyAfter = DlssLensOnlyAfterUpscale();
-	const bool chainAfterUpscale = postAfterUpscale && !lensOnlyAfter;
 	// With the post chain after reconstruction, the volumetric lights are added after it too,
 	// unless sunshafts are set to go through the upscaler.
-	const bool sunshaftsBeforeUpscale = chainAfterUpscale && ps_r_upscaler_sunshafts == UPSCALER_SUNSHAFTS_UPSCALED;
+	const bool sunshaftsBeforeUpscale = postAfterUpscale && ps_r_upscaler_sunshafts == UPSCALER_SUNSHAFTS_UPSCALED;
 	const bool screenSpaceSunshafts = !_menu_pp && !probe_light::Fog(this) &&
 		(ps_sunshafts_mode == R2SS_SCREEN_SPACE || ps_sunshafts_mode == R2SS_COMBINE_SUNSHAFTS);
 	if (!_menu_pp)
 		probe_light::DrawFog(this);
-	if (volumetric && (!chainAfterUpscale || sunshaftsBeforeUpscale))
+	if (volumetric && (!postAfterUpscale || sunshaftsBeforeUpscale))
 	{
 		timers.begin(svp_stats::SEC_D_VOLCOMB);
 		phase_combine_volumetric();
@@ -824,7 +821,7 @@ void CRenderTarget::phase_combine()
 	RCache.set_Stencil(FALSE);
 
 	// With an upscaler, reconstruct here: the rest of the post chain runs at display resolution.
-	if (chainAfterUpscale)
+	if (postAfterUpscale)
 	{
 		// Only scene passes read the previous positions: keep them render-sized.
 		if (ssfx_PrevPos_Requiered)
@@ -921,7 +918,7 @@ void CRenderTarget::phase_combine()
 	}
 	// Post-Upscale Lens: the same slot at display size, after reconstruction and before the
 	// post-processing below, which then grades the lens with the rest of the frame.
-	else if (lensSlot && chainAfterUpscale && ps_r__svp_lens_after_upscale)
+	else if (lensSlot && ps_r__svp_lens_after_upscale)
 	{
 		svp_stats::cpu_begin(svp_stats::CPU_LENS);
 		svp_stats::section_begin(svp_stats::SEC_D_RETICLE);
@@ -986,26 +983,6 @@ void CRenderTarget::phase_combine()
 		timers.begin(svp_stats::SEC_C_DOF);
 		phase_dof();
 		timers.end(svp_stats::SEC_C_DOF);
-	}
-
-	// r__svp_lens_after_upscale 2: sunshafts, fog, blur, bloom and DOF are done at render size. Reconstruct,
-	// draw the lens at display size, then the LUT and the combine grade it with the rest of the frame.
-	// Every frame takes this order, aimed or not, so the upscaler's input never changes as a scope comes up.
-	if (lensOnlyAfter)
-	{
-		if (ssfx_PrevPos_Requiered)
-			HW.pContext->CopyResource(rt_ssfx_prevPos->pSurface, rt_Position->pSurface);
-		phase_svp_lens_motion();
-		dlss_post_upscale();
-		dlss_post_effects(dlss_post_jitter.x, dlss_post_jitter.y); // laser beams, under the lens
-		if (lensSlot)
-		{
-			svp_stats::cpu_begin(svp_stats::CPU_LENS);
-			svp_stats::section_begin(svp_stats::SEC_D_RETICLE);
-			phase_lens_after_upscale();
-			svp_stats::section_end(svp_stats::SEC_D_RETICLE);
-			svp_stats::cpu_end(svp_stats::CPU_LENS);
-		}
 	}
 
 	// lean drops the lut grade and its copy back, only once the resolved shader verifies as a passthrough

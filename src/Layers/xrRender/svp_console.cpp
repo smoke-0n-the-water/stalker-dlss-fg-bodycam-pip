@@ -72,8 +72,8 @@ u32 svp_ledger_fwd_keep = 0;
 u32 svp_ledger_grass_cull = 0;
 int ps_r__3db_debug = 0; // 3db ballistics overlay, 1 = bone markers + fire axis + crosshair ray + sight line + mrad log, 2 = adds the zeroed ray, 3 = adds fading shot tracers
 float ps_r__svp_adaptive_res = 0.f; // adaptive SVP resolution: size the SVP render to the on-screen eyepiece disc * this margin. 0 = off (full svp_height, default: a resize recreates the SVP target = a hitch on lens changes), 1.0 = render exactly at the disc (sharpest, mild pan shimmer), 1.2 = keep ~1.2x SSAA. big oculars clamp to no-op
-float ps_r__svp_lod = 1.0f; // SVP LOD reduction strength [0..1]: scale the scope's LOD selection to its true pixel coverage (coarser at low mag, capped at the main view so zoomed detail is never worse). 0 = off
-float ps_r__svp_cull_ssa = 4.0f; // SVP small-object cull strength: skip scope geometry below this * the LOD-out ssa, scaled by magnification (tiny distant clutter at low mag). 0 = off, higher = more aggressive
+float ps_r__svp_lod = 0.0f; // SVP LOD reduction strength [0..1]: scale the scope's LOD selection to its true pixel coverage (coarser at low mag, capped at the main view so zoomed detail is never worse). 0 = off
+float ps_r__svp_cull_ssa = 0.0f; // SVP small-object cull strength: skip scope geometry below this * the LOD-out ssa, scaled by magnification (tiny distant clutter at low mag). 0 = off, higher = more aggressive
 int ps_r__svp_dlss = 0; // SVP DLSS-SR master gate, 0 = stock (render_scale inert), nonzero = scaffolding active
 // svpscope 2 geometric objective (single-lens scopes have no distinct front lens to capture, derive it
 // along the optical axis from the eyepiece), lengths are in eyepiece radii (the only mesh-scale-robust
@@ -146,7 +146,7 @@ xr_token svp_scope_res_token[] = {
 	{"same", 0}, {"ultra_performance", 5}, {"performance", 1}, {"balanced", 2}, {"quality", 3}, {"native", 4}, {nullptr, 0}};
 int ps_r__svp_fg_reticle_mask = 1; // frame generation takes the 3DSS reticle from the presented frame (needs r_fg_laser_fill; 0 = interpolate it)
 int ps_r__svp_taa = 1; // the scope view keeps its own TAA under an upscaler, where ssfx_taa is off (0 = only when ssfx_taa is on)
-int ps_r__svp_lens_after_upscale = 2; // Post-Upscale Lens: the PiP lens drawn at display size after DLSS/FSR (0 = the upscaler reconstructs it). 2 = only the lens, the LUT and the final combine run at display size; 1 = the whole post chain does, every frame, which costs a lot of FPS (Trohm, v0.7.8). Default 2 since v0.8.2 (Walter)
+int ps_r__svp_lens_after_upscale = 0; // Post-Upscale Lens: the PiP lens drawn again at display size after DLSS/FSR (0 = the upscaler reconstructs it). Off by default: the post chain then runs at display size every frame (Trohm, v0.7.8)
 float ps_r__svp_lens_body_motion = 1.0f; // share of the scope body's motion the lens IMAGE keeps on top of its own (reticle always keeps it); diagnostic A/B
 float ps_r__svp_fg_lens_motion = 1.0f; // DLSS and frame generation: scale of the scope image's own motion written into the lens (0 = off, lens keeps the scope model's motion only)
 float ps_r__svp_nvg_bleach = 0.0f; // svp NVG highlight bleach roll-off, replaces the hard clamp so bright sources compress not clip (0 = off, stock)
@@ -164,7 +164,7 @@ int ps_r__svp_skip_hud_distort = 1;
 // note the distort guard always keeps the lens footprint unwarped in the main view, this only covers the scope pass
 int ps_r__svp_wpn_dof = 0; // DOF while a PiP scope is aimed: 0 = none at all (default since v0.7.9; it blurred the scope), 1 = SSS weapon DOF on the main view with the lens held out
 int ps_r__svp_emissive = 1; // svp replay self-illum geometry into the scope image so lamps glow through the scope (0 = main-only emissive)
-int ps_r__svp_skip_ssr = 1; // svp scope reflections, 0 reflective water + sky reflection + SSR (parity with the main view), 1 flat water + SSR (default), 2 flat water + no SSR
+int ps_r__svp_skip_ssr = 0; // svp scope reflections, 0 reflective water + sky reflection + SSR (default, parity with the main view), 1 flat water + SSR, 2 flat water + no SSR
 int ps_r__svp_skip_volumetric = 1; // svp skip volumetric lights on the scope pass, subtle at magnification (0 = keep)
 int ps_r__svp_skip_grass = 0; // svp skip grass/details on the scope pass, near grass is mostly off a zoomed cone (0 = keep)
 int ps_r__svp_grass_cull = 1; // svp draw only the grass slot spans the scope view keeps (0 = draw every main-view span)
@@ -340,7 +340,7 @@ void svp_console_init()
 	CMD4(CCC_Integer, "r__svp_uv_debug", &ps_r__svp_uv_debug, 0, 2); // svp sample coordinate display
 	CMD4(CCC_Float, "r__svp_sharpen", &ps_r__svp_sharpen, 0.0f, 2.0f); // svp contrast-adaptive sharpen (0 = off, 1 = the old maximum, up to 2)
 	CMD4(CCC_Integer, "r__svp_taa", &ps_r__svp_taa, 0, 1); // scope view TAA under an upscaler
-	CMD4(CCC_Integer, "r__svp_lens_after_upscale", &ps_r__svp_lens_after_upscale, 0, 2); // PiP lens at display size after the upscaler; needs vid_restart (its display twins are made when the renderer starts)
+	CMD4(CCC_Integer, "r__svp_lens_after_upscale", &ps_r__svp_lens_after_upscale, 0, 1); // PiP lens at display size after the upscaler; needs vid_restart (its display twins are made when the renderer starts)
 	CMD4(CCC_Float, "r__svp_lens_body_motion", &ps_r__svp_lens_body_motion, 0.0f, 1.0f); // lens image: scope body motion share (A/B)
 	CMD4(CCC_Integer, "r__svp_fg_reticle_mask", &ps_r__svp_fg_reticle_mask, 0, 1); // FG shows the scope reticle from the real frame
 	CMD3(CCC_Token, "r__svp_scope_res", &ps_r__svp_scope_res, svp_scope_res_token); // scope image size vs the lens on screen

@@ -1818,28 +1818,9 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		// main upscaler pass and keeps its render-size chain.
 		// The Post-Upscale Lens (r__svp_lens_after_upscale) needs the post chain after reconstruction
 		// on every frame, whatever r_upscaler_post_after says.
-		dlss_post_lens_only = isMain && ps_r__svp_lens_after_upscale == 2 && s_dlss_display_copy && !RImplementation.o.dx10_msaa;
-		if (isMain && (dlss_post_lens_only || (!ps_r_upscaler_post_after && !ps_r__svp_lens_after_upscale)))
+		if (isMain && !ps_r_upscaler_post_after && !ps_r__svp_lens_after_upscale)
 		{
-			if (dlss_post_lens_only)
-			{
-				// Scene first. Position and distortion are read by pixel in the combine, the lens marks the
-				// motion vectors. Bloom and blur are only sampled, so they keep their render-size targets.
-				dlss_post_twin(rt_Generic_0);
-				dlss_post_twin(rt_Position, 1.f, 0);
-				dlss_post_twin(rt_ssfx_motion_vectors, 1.f, 2);
-				dlss_post_twin(rt_Generic_1, 1.f, 3);
-				dlss_post_twin(rt_Generic);
-				dlss_post_twin(rt_Color);
-				if (RImplementation.o.dx11_hdr10) // written after the combine, from the display-size frame
-				{
-					dlss_post_twin(rt_HDR10_HalfRes[0], 2.f);
-					dlss_post_twin(rt_HDR10_HalfRes[1], 2.f);
-				}
-				Msg("[Upscaler] r__svp_lens_after_upscale 2: scope lens, LUT and final combine after reconstruction, the rest before it");
-			}
-			else
-				Msg("[Upscaler] r_upscaler_post_after is off: post-processing, volumetric lights and particles stay before reconstruction");
+			Msg("[Upscaler] r_upscaler_post_after is off: post-processing, volumetric lights and particles stay before reconstruction");
 			// Screen-space sunshafts are drawn here before reconstruction from jittered depth: thin
 			// grass changes the mask every frame and the radial blur spreads it along the whole
 			// shaft, which reached the screen as grass flickering in the sun rays (98torino,

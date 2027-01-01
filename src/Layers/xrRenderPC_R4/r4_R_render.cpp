@@ -857,33 +857,21 @@ void CRender::render_forward()
 		// level
 		phase = PHASE_NORMAL;
 		//	Igor: we don't want to render old lods on next frame.
-		{
-			CDSGraphManager::SvpForwardCull cull;
-			GMBase.r_dsgraph_render_static(1, fwd_clear); // normal level, secondary priority
-		}
+		GMBase.r_dsgraph_render_static(1, fwd_clear); // normal level, secondary priority
 		CParticlesAsync::Wait();
 		if (Target == TargetMain && GMBase.bus_mask_runs()) GMBase.r_dsgraph_bus_keep_forward();
-		{
-			CDSGraphManager::SvpForwardCull cull;
-			GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
-		}
+		GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
 		// pip the scope view has no pass after an upscaler: it draws the main view's held effects here
 		if (Target != TargetMain && Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
 		{
-			{
-				CDSGraphManager::SvpForwardCull cull;
-				GMBase.r_dsgraph_render_dlss_effects_scope();
-			}
+			GMBase.r_dsgraph_render_dlss_effects_scope();
 			GMBase.r_dsgraph_render_svp_lasers(false);
 		}
 		// Effects held for after the upscaler, if this frame is not reconstructed after all
 		if (Target == TargetMain && !Target->DlssEffectsAfterUpscale())
 			GMBase.r_dsgraph_render_dlss_effects();
 		GMBase.fade_render(); // faded-portals
-		{
-			CDSGraphManager::SvpForwardCull cull;
-			GMBase.r_dsgraph_render_sorted(false); // strict-sorted geoms
-		}
+		GMBase.r_dsgraph_render_sorted(false); // strict-sorted geoms
 		if (Target == TargetMain && GMBase.bus_mask_runs()) GMBase.r_dsgraph_render_bus_forward();
 		//g_pGamePersistent->Environment().RenderLast(); // rain/thunder-bolts
 
