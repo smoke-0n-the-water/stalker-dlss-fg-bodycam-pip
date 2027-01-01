@@ -188,6 +188,7 @@
 "166EB4ED91B2D97C914F11ADE783595DF94BA97C72D2027F98772869042E78F2": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/aco/rdna4/int4/records/10e080fd0f0a3f8f.nrp",
 "169C3F387561DAACA4DA090542CBEDA6E26DD1ACA80780E357F845C671B8FE74": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/aco/rdna3/int4/records/3d054eec4835dcff.nrp",
 "16FA7D0B912FC567A71A12C22F668436C298B34BF58CCB6D51F87BFA925A20BD": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/shaders/r3/scope_custom_reticle.h",
+"170E847F23109C49FED0263C4B8A7161D6E8DB5EAB7D20D436AC27E62D24B613": "SlopRay v0.8.2-dev/STEP 2 - MO2 mods (7 is optional)/3 - DLSS-FSR3 Compat Patch remerged (0.721).zip:gamedata/scripts/modxml_dlss_options.script",
 "170FDB8DC984A6C80A151C5EA5605FB246337824DF4D37002824F38EFA17E923": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/2 - Bodycam-Grass-Optimisation-5.0.0.zip:gamedata/shaders/r3/deffer_grass_inst_merge_occ_thin.vs",
 "1715F3BD453485745301336D79C9F161BE008863BC4C323AE9E67F3577769569": "GAMMA v0.8.0-dev + DLSS 0.721 + Frame Gen - Full Pack.zip:SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/linux-model-tools/unpack_splitswin.py",
 "17EF0DC3B3C77CC98FF3AD17B30BF1EBBEE5C811A1FD0D2D45F59C118B00BD35": "SlopRay v0.7.7-dev/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.1.1.zip:gamedata/shaders/r3/scope_glass_pbr_material.h",
@@ -200,6 +201,7 @@
 "19368085DC619AB2A4E308FD1C2597E5DA6783794CF5E4B5BF82B5774F50CFF6": "SlopRay v0.7.7-dev/STEP 3 - Optional MO2 add-ons (only if you use that mod)/Add-on - 3DSS 5.02 helpers.zip:gamedata/scripts/zz_walter_3dss502_bus_shim.script",
 "1938B926FE03EE9F6473B648F61833D467D04DB5631DEDA3D264416331544B39": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-balanced/vit/b33.qkv.aq.bin",
 "19549675F172793159E948D4B7814832F9FB857D7BF3BB13D5D06389F753B96E": "GAMMA v0.6-dev + SSS24 (private) - Full Pack.zip:GAMMA v0.6-dev + DLSS 0.721 + Frame Gen - Full Pack/STEP 7 - Frame generation (copy the bin folder into Anomaly)/bin/AnomalyDX12.exe",
+"1984758AAF20C781344D64EB292865B63EE0973FF1B6B5F872A00314AD10AE91": "GAMMA v0.8.2-dev + DLSS 0.721 + Frame Gen - Full Pack.zip:SlopRay v0.8.2-dev/STEP 7 - Frame generation (copy the bin folder into Anomaly)/bin/AnomalyDX12.exe",
 "19959EDD15AE2FC049CAC7CE19CBD9FA300EB590DBAA60A96A64D68650CB7E64": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/aco/rdna3/records/9ac02370e73e8d0d.nrp",
 "19ACBB91DD384731B6F8B2497B70ECCB0B05152F8DED063596239F5D345984A8": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack (with scope fixes).zip:GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 7 - Frame generation (copy the bin folder into Anomaly)/bin/AnomalyDX12.exe",
 "19B4735FD7243D7C8C4887B61A38C0002B225097551F7805607CC3502A2E960E": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/shaders/g_gemmprojw.spv",
@@ -329,6 +331,7 @@
 "27329B9D9C70DA9781B05CC4908D6F47D854B0E3627713386AE16C07C58E779A": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/aco/rdna3/CC_SILVER_AARDWOLD_OPTIMIZED/shaders/temporal/temporal_post_fp32hp_grade.spv",
 "276A3DCDACA85DB7FB7F706F44B969211CE0B5B253D3D96D9E4C3AF87C0DD6A1": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/shaders/d3d12/wilsjo2/wilsjo2_spatial.hlsl",
 "2786FCF4EACB4B9839518A9CBB47121B2A912C8207F2B3FFF6413CC4E9B56F24": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/aco/rdna3/CC_SILVER_AARDWOLD_OPTIMIZED/shaders/g_fswinpds256.spv",
+"27BBE931144B2810C9D9CB6C18F142CCC00D472485F59A421A6B9E7424BAC3E0": "GAMMA v0.8.2-dev + DLSS 0.721 + Frame Gen - Full Pack.zip:SlopRay v0.8.2-dev/STEP 1 - Engine (copy into Anomaly folder)/db/mods/00_modded_exes_gamedata.db0",
 "2838A64A5996DE2F223E9C0A1586D27E0F6CCD85A236093839A01D468B339C01": "SlopRay v0.7.7-dev/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.1.1.zip:gamedata/shaders/r3/bodycam_gun_smoke.s",
 "285F1F7DD410CB3443E69246852FB93C501A7EBCE6992C646220CC4D1EB037E6": "GAMMA v0.8.0-dev + DLSS 0.721 + Frame Gen - Full Pack.zip:SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/OptiScaler_AMD_Windows.ini",
 "286895A022CD3D8DDD067594CB35548C2603C19E254C3422CFE06A9FA5A3AA7D": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/aco/rdna3/shells/g_fswinp128.spv",
@@ -673,6 +676,7 @@
 "506B9163B257ED691FE3BACD86C38AA8A490EB488CACC0F07E9432C9F095096A": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/scripts/slaxml.script",
 "5079580C1FA1A1520342F84571FACBAD19B2DC00CE53F8C480A67147D7CC5F50": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 5)/1 - Bodycam-GAMMA-Patch-1.1.0.zip:gamedata/scripts/lam2.script",
 "5082AF4F911DA4ABD219ED164AD66061D2B6E826D22D850B1484F60E2476627A": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED-balanced/vit/b41.attn.fix.bin",
+"5144EA4C1F9B2C9773E495CEF5E56AE50BA68345C8B43D14CC5D9418A8D4A1C4": "GAMMA v0.8.2-dev + DLSS 0.721 + Frame Gen - Full Pack.zip:SlopRay v0.8.2-dev/STEP 1 - Engine (copy into Anomaly folder)/bin/AnomalyDX11AVX.exe",
 "517A1B7EA850FA856EC67EB129F65DE27FD0A3B87FF4FD76829F5219DDE8E969": "GAMMA v0.6-dev + SSS24 (private) - Full Pack.zip:GAMMA v0.6-dev + DLSS 0.721 + Frame Gen - Full Pack/STEP 6 - OptiScaler (FG unlock RTX 20-40, optional DLSS 5)/dxgi.dll",
 "518AEC5AD419E4FEB95D3E28DCE85D8C88738105F2EE44D4B690709C15429FB6": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/aco/rdna4/int4/shaders/temporal/temporal_post_fp32hp_grade.spv",
 "518B6EC5CF27B98EFAFC9AD0A244DF2593422DB674174F1E73ECCD604E59D2C1": "GAMMA Bodycam 0.3.1 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 6)/1 - Bodycam-GAMMA-Patch-2.0.1.zip:gamedata/configs/mod_pip_objective_offsets_gamma_patch.ltx",
@@ -723,6 +727,7 @@
 "56C60839D52AD2950C47B4ABD66BEE22988D10CC2E4CF755C86F80EFA4976EB4": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/aco/rdna3/int4/records/a4787891689f8b11.nrp",
 "56D35B393C14B4E5D6E23E348269405C52801287D346A3FBE19384CDACABA1D9": "SlopRay v0.8.0-dev/STEP 2 - MO2 mods (7 and 9 are optional)/8 - Trohm Fixes.zip:gamedata/configs/mod_system_zzz_trohm_voodoo_thermal_battery.ltx",
 "56DA1819BDF848E76AF54A2F2632B3E8F7B081D92DCE5F29A0D44EB913F41D97": "GAMMA Bodycam 0.3 + DLSS + DLSS 5 + Frame Gen - Full Pack/STEP 2 - MO2 mods (install all 5)/1 - Bodycam-GAMMA-Patch-1.1.0.zip:gamedata/shaders/r3/reticle_reflex_vertex.h",
+"56E8A3035C2B4191F27860BA9ACE641C6F574EA4FA85BE793BEDB1DFD7B0DD39": "SlopRay v0.8.2-dev/STEP 2 - MO2 mods (7 is optional)/3 - DLSS-FSR3 Compat Patch remerged (0.721).zip:gamedata/configs/text/eng/st_monolith_dlss.xml",
 "56FAC67C1BDBDEA3C58078AE660357CB0434E4577D5CD81BE0D8953A8DA7CA3A": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/aco/rdna4/int4/shaders/temporal/temporal_post_fp32h16_grade.spv",
 "57226CDB6E929E8FA3B3F992CD0660AFA31084D6CDC13F5C13080393FD9A5295": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-Mochi-0.1.1-component.zip:dlssnr-amd/aco/rdna3/int4/records/14ac1f806405d977.nrp",
 "572651948AAF9C0DAF2A2EA2F0A3669065B4A6824D24C7D0827CBE290F8A426A": "SlopRay v0.8.0-dev/STEP 8 - DLSS 5 for AMD (experimental)/AMDNR-v0.3.5.8.32.zip:dlssnr-amd/shaders/g_fswin32.spv",
@@ -2295,6 +2300,7 @@
 "5696D8413A23983A2AF3A03534DE694B2037250C2DCEC8E76CF58FCCF893EA70",
 "6ECE4C8056978CED0B085145986B18714BA221A1E58203935FE072BCF0D0D2FB",
 "71A80FF9FCCD76641AB4D0FE28615BB2E159FE3B8DACD0E3481BB52D77C81C0F",
+"76245C5183F4919A13F4851D321976E2C009192C5B068E007424297084E701CA",
 "80708C20E38BDE75DEAFFE87D6E1C505CAD36D37F9E1936683D4D1B4F36CDAF2",
 "80D97606AAC5E76F8BC2BF529F38A0594A7C46FB7BDE9F7FBB91D855174B7DC4",
 "861515E51EEE5D3AC0141C960F6D0A9EBFA95684A35100D0B71F983E2368A634",
@@ -2356,6 +2362,7 @@
 "GAMMA v0.7.9-dev + DLSS 0.721 + Frame Gen - Full Pack.zip",
 "GAMMA v0.8.0-dev + DLSS 0.721 + Frame Gen - Full Pack.zip",
 "GAMMA v0.8.1-dev + DLSS 0.721 + Frame Gen - Full Pack.zip",
-"GAMMA v0.8.1-hotfix + DLSS 0.721 + Frame Gen - Full Pack.zip"
+"GAMMA v0.8.1-hotfix + DLSS 0.721 + Frame Gen - Full Pack.zip",
+"GAMMA v0.8.2-dev + DLSS 0.721 + Frame Gen - Full Pack.zip"
 ]
 }

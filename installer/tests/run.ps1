@@ -2021,6 +2021,33 @@ $scenarios['S96_laser_defaults_once'] = {
     Assert-BackToOriginal $pre $s.Root "uninstall puts the old values back"
 }
 
+# v0.8.2: its first pack switched the sharp scope lens on for everybody; the next one puts the old scope settings back once
+$scenarios['S100_scope_settings_back_once'] = {
+    $first = [ordered]@{ 'r__svp_lens_after_upscale' = '2'; 'r__svp_lod' = '1.'; 'r__svp_cull_ssa' = '4.'; 'r__svp_skip_ssr' = '1' }
+    $s = New-Scenario 'S100_scope_settings_back_once'
+    $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+    $f = "$($s.Pack)\install.ps1"; $now = T $f; $old = $now
+    foreach ($k in $first.Keys) { $old = $old -replace "(?m)^(\s*'$k'\s*=\s*)'[^']*'", "`$1'$($first[$k])'" }
+    $pre = Snap $s.Root
+    W $f $old
+    $c = Install $s
+    Check ($c -eq 0) "first v0.8.2 install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    foreach ($k in $first.Keys) { Check ((T $ltx) -match "(?m)^$k $([regex]::Escape($first[$k]))\s*`$") "first pack wrote $k $($first[$k])" }
+    # the player picked their own culling strength
+    W $ltx ((T $ltx) -replace '(?m)^r__svp_cull_ssa 4\.', 'r__svp_cull_ssa 2.')
+    W $f $now
+    $c = Install $s
+    Check ($c -eq 0) "update exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    foreach ($k in 'r__svp_lens_after_upscale', 'r__svp_lod', 'r__svp_skip_ssr') { Check ((T $ltx) -match "(?m)^$k 0(\.0*)?\s*`$") "put back: $k 0" }
+    Check ((T $ltx) -match '(?m)^r__svp_cull_ssa 2\.\s*$') "a value the player set stays"
+    W $ltx ((T $ltx) -replace '(?m)^r__svp_lod \S+', 'r__svp_lod 1.')
+    $c = Install $s
+    Check ($c -eq 0 -and (T $ltx) -match '(?m)^r__svp_lod 1\.\s*$') "chosen by the player after that: stays (got $c)"
+    W $ltx ((T $ltx) -replace '(?m)^r__svp_lod \S+', 'r__svp_lod 0.' -replace '(?m)^r__svp_cull_ssa \S+', 'r__svp_cull_ssa 4.')
+    $c = Uninstall $s
+    Assert-BackToOriginal $pre $s.Root "uninstall puts the old values back"
+}
+
 # --- v0.8.0: renamed copies of the engine archive that the game still loads (player reports 2026-12-22) ----------
 $dbDir = 'Anomaly\db\mods'
 $scenarios['S83_stray_archives'] = {

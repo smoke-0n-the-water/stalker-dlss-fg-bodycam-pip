@@ -1335,6 +1335,11 @@ if (Test-Path -LiteralPath $ltx) {
             # engine default 1, which the new blur turns into a smear over half the scope. Other values stay.
             if ($k -eq 'r__svp_near_blur' -and "$($e.written)" -match '^r__svp_near_blur\s+0(\.0*)?$' -and
                 ($ltxNow | Where-Object { $_ -match '^r__svp_near_blur\s+[01](\.0*)?\s*$' })) { $ltxSet[$k] = $want[$k] }
+            # v0.8.2: its first pack wrote other scope settings (sharp lens always on). Put back once, only where they are
+            # still exactly what that pack wrote. Other values stay.
+            $first082 = @{ 'r__svp_lens_after_upscale' = '2'; 'r__svp_lod' = '1'; 'r__svp_cull_ssa' = '4'; 'r__svp_skip_ssr' = '1' }[$k]
+            if ($first082 -and "$($e.written)" -match "^$k\s+$first082(\.0*)?\s*$" -and
+                ($ltxNow | Where-Object { $_ -match "^$k\s+$first082(\.0*)?\s*$" })) { $ltxSet[$k] = $want[$k] }
             continue
         }
         $ltxSet[$k] = $want[$k]
