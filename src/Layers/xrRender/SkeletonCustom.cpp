@@ -337,9 +337,9 @@ void CKinematics::Load(const char* N, IReader* data, u32 dwFlags)
 
 	bones_size = bones->size();
 #if RENDER == R_R4
-	// svp: meshes on a 3DSS eyepiece become scope glass (scope_glass_eyepiece.cpp)
-	extern void scope_glass_mark_eyepiece_glass(CKinematics&);
-	scope_glass_mark_eyepiece_glass(*this);
+	// svp: meshes on a 3DSS eyepiece (and separate binocular HUD lens meshes) become scope glass (scope_glass_eyepiece.cpp)
+	extern void scope_glass_mark_eyepiece_glass(CKinematics&, LPCSTR);
+	scope_glass_mark_eyepiece_glass(*this, N);
 #endif
 }
 

@@ -198,6 +198,52 @@ inline bool IsEyepieceGlass(const std::vector<Eyepiece>& eyepieces, const std::v
 	}
 	return on;
 }
+
+// Universal geometric check for binocular lens submeshes: every connected part is a thin flat/slightly convex
+// optical element (IsFlatElement) within sensible lens dimensions (8 mm..240 mm diameter), and the submesh
+// consists of a small set of lens elements (1..8 parts: eyepieces and/or objectives, single or double-sided).
+inline bool IsBinocularLensGeometry(const std::vector<scope_surface_vertex>& v, const std::vector<unsigned>& indices,
+	bool requirePairedElements)
+{
+	const auto parts = Parts(v.size(), indices);
+	if (parts.empty() || parts.size() > 8)
+		return false;
+	std::vector<bool> member(v.size(), false);
+	std::vector<float> validRadii;
+	validRadii.reserve(parts.size());
+	for (const auto& part : parts)
+	{
+		for (unsigned i : part)
+			member[i] = true;
+		svp_v3 normal;
+		const Plane plane = PlaneOf(v, part, member, indices);
+		const bool flat = IsFlatElement(v, part, member, indices, normal);
+		for (unsigned i : part)
+			member[i] = false;
+		if (!flat)
+			return false;
+		if (plane.valid)
+		{
+			if (plane.radius < 0.004f || plane.radius > 0.12f)
+				return false;
+			validRadii.push_back(plane.radius);
+		}
+	}
+	if (validRadii.empty())
+		return false;
+	if (!requirePairedElements)
+		return true;
+	// Fallback without texture-name hints: require at least one symmetric pair of matching-size discs (left + right lenses).
+	for (size_t i = 0; i < validRadii.size(); ++i)
+		for (size_t j = i + 1; j < validRadii.size(); ++j)
+		{
+			const float hi = std::max(validRadii[i], validRadii[j]);
+			const float lo = std::min(validRadii[i], validRadii[j]);
+			if (hi > 0.f && (hi - lo) / hi <= 0.15f)
+				return true;
+		}
+	return false;
+}
 // A mesh's shape up to a rigid motion: its vertex and index counts and its vertices' distances from their centroid,
 // sorted. A magnifier flipped aside carries the same lens mesh as when it is up, turned about its hinge, under its
 // own bone or in a model of its own.

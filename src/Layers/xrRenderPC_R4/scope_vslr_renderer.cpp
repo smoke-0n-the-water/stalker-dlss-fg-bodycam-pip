@@ -553,6 +553,12 @@ void ScopeVslr::capture_mirror(CRenderTarget& target, IRenderable& viewer, const
 	RCache.set_c("vslr_capture_params", 1.f / Device.dwWidth, scope_vslr::mirror_far_m, pass.weight, 0.f);
 	quad();
 	RCache.set_RT(nullptr, 0);
+	// Unbind OM target and PS SRVs before GenerateMips (matching publish(); main_view.restore() calls RCache.Invalidate()).
+	HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+	{
+		ID3D11ShaderResourceView* null_srvs[16] = {};
+		HW.pContext->PSSetShaderResources(0, 16, null_srvs);
+	}
 	mirror_.finish();
 	if (ps_scope_vslr_debug == 2)
 		mirror_.dump();
@@ -627,6 +633,10 @@ void ScopeVslr::publish()
 	// The last face's targets are still bound; mips are not generated for a bound target. The restore
 	// after this rebinds the main view.
 	HW.pContext->OMSetRenderTargets(0, nullptr, nullptr);
+	{
+		ID3D11ShaderResourceView* null_srvs[16] = {};
+		HW.pContext->PSSetShaderResources(0, 16, null_srvs);
+	}
 	Microsoft::WRL::ComPtr<ID3D11Resource> colour, distance, coverage, direct;
 	capture_.colour()->GetResource(colour.GetAddressOf());
 	capture_.distance()->GetResource(distance.GetAddressOf());

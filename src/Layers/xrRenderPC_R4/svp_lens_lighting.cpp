@@ -289,8 +289,12 @@ class LensAdjustLightBinder final : public R_constant_setup
 			RCache.set_c(constant, 0.f, 0.f, 0.f, 0.f);
 			return;
 		}
+		// With r__svp_ads_glass 1, keep ADS glass opacity at 0 (0.7.6 behavior) so raising ADS Reflection
+		// (r__svp_lens_environment_ads up to 1.0) brightens the reflected face/sky cleanly over the
+		// magnified sight picture without dimming or blacking out the scope image.
+		const float adsOpacity = ps_r__svp_ads_glass ? 0.f : (SvpLensLighting::LensAim() * ps_r__svp_lens_environment_ads);
 		RCache.set_c(constant, ps_r__svp_lens_environment - 1.f, ps_r__svp_lens_direct - 1.f, LensEnvironmentVisibility() - 1.f,
-			SvpLensLighting::LensAim() * ps_r__svp_lens_environment_ads);
+			adsOpacity);
 	}
 };
 

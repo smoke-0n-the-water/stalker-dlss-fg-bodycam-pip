@@ -13,6 +13,7 @@
 #include "r4_shader_compile_screen.h"
 #include "r4_shader_warmup.h"
 #include "gp_compat_patcher.h"
+#include "svp_glass_mirror_patcher.h"
 #include "rt/probe_light.h"
 #include "rt/probe_shaders.h"
 
@@ -170,6 +171,8 @@ void gather_includes(const char* data, size_t size, xr_set<xr_string>& closure, 
 			{
 				FS.r_close(file);
 				atmos_compat_patch_header(name, text); // as the includer in r4.cpp does
+				if (!xr_strcmp(name, "scope_glass_shading.h"))
+					svp_classic_mirror_patch_header(text);
 			}
 			known = warmup.includes.emplace(name, xr_vector<char>()).first;
 			known->second.assign(text.begin(), text.end());
@@ -259,6 +262,8 @@ void add_shader(LPCSTR name, LPCSTR type = "ps", int source_skinning = -1)
 			job->source.assign(text.begin(), text.end());
 	}
 	job->source_crc ^= atmos_compat_crc();
+	if (type[0] == 'p' && strstr(name, "models_scope_glass_shade"))
+		job->source_crc ^= kSvpClassicMirrorShaderCrcSalt;
 
 	xr_set<xr_string> closure;
 	bool skinned = false;

@@ -16,11 +16,11 @@ int ps_r__svp_diag = 0; // SVP perf diagnostics: throttled log of [SVP-RES] over
 int ps_r__svp_cop_diag = 0; // svp optics diagnostics, 1 = throttled [SVPCOP]/[SVP-HUD]/[SVP-BARREL], 2 = adds the per-frame [SVP-AIM] reticle-vs-screen-center delta
 int ps_r__svp_flip_fix = 3; // local fix: frames a new lens must be seen in a row before the eyepiece fit seeds from it, 0 = stock behaviour
 float ps_r__svp_reference_ghosts = 1.f;
-float ps_r__scope_fisheye = 0.f;
-float ps_r__scope_edge_warp = 0.f;
-float ps_r__scope_distortion = 0.09f; // Blend all scene distortion from flat (0) to authored (1).
+float ps_r__scope_fisheye = 0.18f;
+float ps_r__scope_edge_warp = -0.2f;
+float ps_r__scope_distortion = 1.0f; // Blend all scene distortion from flat (0) to authored (1).
 float ps_r__scope_edge_radius = 0.f;
-float ps_r__scope_edge_falloff = 3.f;
+float ps_r__scope_edge_falloff = 1.f;
 int ps_r__svp_reference_coating = 1;
 int ps_r__svp_reference_native_compare = 0;
 int ps_r__svp_report = 0; // svp one-shot report, 1 re-dumps [SVP-CFG] + [SVP-FILES] on the next scoped frame then clears itself
@@ -32,9 +32,11 @@ extern int ps_scope_vslr_cost;
 extern float ps_scope_vslr_indirect;
 int ps_r__scope_glass = 1; // route configured materials when resources are created; reload required after changing
 int ps_r__scope_glass_debug = 0; // log each configured scope-glass material route during resource creation
+int ps_r__svp_glass_style = 1; // 0 = Modern Physical AR Stack, 1 = Classic 0.7.6 Mirror (single-surface real-time VSLR mirror)
+int ps_r__svp_ads_glass = 1; // 0 = clean ADS ocular (0.8.2 default), 1 = keep physical glass & VSLR face/environment reflection in ADS (0.7.6 behavior)
 float ps_r__svp_lens_environment = 1.f;
-float ps_r__svp_lens_environment_ads = .25f;
-float ps_r__svp_lens_edge_width = 0.f; // scales the inked lens edge band and bevel (scope_glass_edge.h), 0 = none
+float ps_r__svp_lens_environment_ads = 1.f;
+float ps_r__svp_lens_edge_width = 1.32f; // scales the inked lens edge band and bevel (scope_glass_edge.h), 0 = none
 float ps_r__svp_tube_illumination = 0.05f;
 float ps_r__svp_lens_direct = 1.f;
 float ps_r__svp_lens_ghosts = 1.f;
@@ -50,8 +52,8 @@ float ps_r__svp_lens_saturation = .64f; // coating saturation scale
 float ps_r__svp_lens_blur = .1f; // extra reflection blur, -1 sharper .. 1 fully rough
 float ps_r__svp_lens_dirt = 1.f; // glass dirt scale
 float ps_r__svp_lens_head = .09f; // radius in metres of the player figure's head in the lens reflection, 0 off
-int ps_r__svp_lens_shooter = 0; // the player's own body in the lens reflection, 0 off
-int ps_r__svp_lens_shooter_hip = 0; // also while not aiming
+int ps_r__svp_lens_shooter = 1; // the player's own body in the lens reflection, 0 off
+int ps_r__svp_lens_shooter_hip = 1; // also while not aiming
 float ps_r__svp_lens_shooter_ads = 0.f; // how far the player's silhouette dims the scope image, 0 physical
 // metres the player's reflected body is moved from the eye: x right, y up, z forward
 float ps_r__svp_lens_shooter_x = -.042f;
@@ -81,8 +83,8 @@ int ps_r__svp_dlss = 0; // SVP DLSS-SR master gate, 0 = stock (render_scale iner
 float ps_r__svp_near = 0.0f; // objective near plane, 0 = auto from the nearest drawn weapon, positive meters = manual override
 int ps_r__svp_steady_near = 1; // the world in the lens keeps the main view's near plane, only the gun starts nearer (svp_depth_split.h); 0 = one for both, far surfaces flicker
 // 1 sizes the SVP up to the disc past the half-height base, costs up to 4x the pixels on large oculars (0 = shrink-only, stock cost)
-int ps_r__svp_adaptive_grow = 1;
-int ps_r__svp_roll_stabilize = 0; // svp scope tilt stabilization (0 = weapon-relative image, 1 = view-level image)
+int ps_r__svp_adaptive_grow = 0;
+int ps_r__svp_roll_stabilize = 1; // svp scope tilt stabilization (0 = weapon-relative image, 1 = view-level image)
 // svp stamp the taa mask over the composited lens so the main resolve keeps the svp viewport taa there (0 = let the main taa re-resolve
 // the lens)
 int ps_r__svp_taa_mask = 1;
@@ -98,9 +100,9 @@ int ps_r__svp_thermal_sim = 1; // svp digital-sensor sim on thermal displays: se
 float ps_r__svp_twilight = 1.0f;
 float ps_r__svp_parallax = 0.0f; // svp reticle parallax, 0 = pinned center (default), 1 = the real eye deflection response
 int ps_r__svp_near_blur_enable = 1; // svp near-field barrel defocus master toggle (0 = off, 1 = on)
-float ps_r__svp_near_blur = 0.02f; // svp near-field defocus strength on the scope image (svpscope 2, 0 = off)
+float ps_r__svp_near_blur = 0.11f; // svp near-field defocus strength on the scope image (svpscope 2, 0 = off)
 float ps_r__svp_near_blur_translucency = 1.0f; // svp physical aperture see-through translucency for near foreground (0 = opaque blur, 1 = full aperture translucency)
-float ps_r__svp_near_blur_range = 1.68f; // svp near-field defocus reach multiplier around the muzzle (0.5..3.0)
+float ps_r__svp_near_blur_range = 0.51f; // svp near-field defocus reach multiplier around the muzzle (0.5..3.0)
 int ps_r__svp_laser_blur_enable = 1; // exclusive PiP edge-to-center optical blur for weapon laser beams (0 = off, 1 = on)
 float ps_r__svp_laser_blur_strength = 60.0f; // max laser beam blur radius in SVP pixels at the scope rim (0..60)
 float ps_r__svp_laser_blur_inner = 0.0f; // sharp center radius fraction around the crosshair before laser blur ramps up (0..0.95)
@@ -108,7 +110,7 @@ float ps_r__svp_laser_blur_falloff = 0.5f; // edge-to-center blur ramp exponent 
 float ps_r__svp_laser_blur_boost = 0.5f; // energy visibility compensation as the laser beam widens toward the rim (0.5..4.0)
 int ps_r__svp_laser_dot_fix = 1; // exclusive PiP pinpoint laser impact dot: magnification size compensation + anti-flare composite (0 = off, 1 = on)
 float ps_r__svp_laser_dot_size = 0.55f; // relative size of the laser impact dot inside PiP scopes (0.15..2.5)
-float ps_r__svp_laser_dot_brightness = 0.85f; // controlled brightness of the laser impact dot inside PiP scopes (0.1..3.0)
+float ps_r__svp_laser_dot_brightness = 2.06f; // controlled brightness of the laser impact dot inside PiP scopes (0.1..3.0)
 int ps_r__svp_laser_dust_enable = 1; // subtle airborne dust/particle interference on PiP weapon laser beams (0 = off, 1 = on)
 float ps_r__svp_laser_dust_strength = 2.0f; // airborne dust interference intensity on PiP laser beams (0..2.0)
 int ps_r__svp_laser_flicker_enable = 1; // unstable electrical laser flicker near poltergeists, electrical anomalies, and emissions (0 = off, 1 = on)
@@ -135,13 +137,13 @@ int ps_r__svp_autoflip_reticle = 1; // svp auto-correct a mesh-inverted reticle 
 float ps_r__svp_coating = 0.0f; // svp lens coating, typical multi-coated glass transmission loss + faint warm tint (0 = off, 1 = physical)
 float ps_r__svp_mirage = 0.0f; // svp heat mirage on distant ground, grows with sun heat and magnification (0 = off)
 int ps_r__svp_flat_window = 1; // svp flat-screen optics render the panel's see-through window subtense so magnification tracks the stock look (1 = on)
-float ps_r__svp_sharpen = 0.0f; // svp contrast-adaptive sharpen on the scope image (0 = off, 1 = max); off by default, menu "Scope sharpening"
+float ps_r__svp_sharpen = 0.5f; // svp contrast-adaptive sharpen on the scope image (0 = off, 1 = max); menu "Scope sharpening"
 float ps_r__svp_sharpen_falloff = 0.0f; // svp sharpen radial falloff toward the disc rim, crisp center soft edge (0 = uniform)
 float ps_r__svp_sharpen_inner = 0.0f; // svp sharpen inner crisp-zone radius before the falloff starts (0 = from center)
 // Scope Resolution: the scope image size as a share of the lens's on-screen (display) size, chosen
 // apart from the main upscaler. same = the older sizing (render-size base, r__svp_adaptive_res,
 // r__svp_supersample); any other value replaces the first two and is multiplied by r__svp_supersample.
-u32 ps_r__svp_scope_res = 0;
+u32 ps_r__svp_scope_res = 5;
 xr_token svp_scope_res_token[] = {
 	{"same", 0}, {"ultra_performance", 5}, {"performance", 1}, {"balanced", 2}, {"quality", 3}, {"native", 4}, {nullptr, 0}};
 int ps_r__svp_fg_reticle_mask = 1; // frame generation takes the 3DSS reticle from the presented frame (needs r_fg_laser_fill; 0 = interpolate it)
@@ -158,17 +160,17 @@ int ps_r__svp_weapon_continuity = 1; // svp same frame weapon pose and entrance 
 int ps_r__svp_clipon = 1; // svp a clip-on ahead of the objective owns the entrance (0 = lens pair front)
 // svp cull the scope geometry to the scope frustum, the SVP re-submits the whole main-frustum world otherwise (1 = on)
 int ps_r__svp_cull = 1;
-int ps_r__svp_skip_motionblur = 0; // svp skip motion blur on the scope pass, magnified blur is an artifact and a small cost (0 = keep)
+int ps_r__svp_skip_motionblur = 1; // svp skip motion blur on the scope pass, magnified blur is an artifact and a small cost (0 = keep)
 // svp skip hud-layer distortion on the scope pass, the muzzle heat billboard sits on the entrance pupil and warps the image (1 = skip)
 int ps_r__svp_skip_hud_distort = 1;
 // note the distort guard always keeps the lens footprint unwarped in the main view, this only covers the scope pass
-int ps_r__svp_wpn_dof = 0; // DOF while a PiP scope is aimed: 0 = none at all (default since v0.7.9; it blurred the scope), 1 = SSS weapon DOF on the main view with the lens held out
+int ps_r__svp_wpn_dof = 1; // DOF while a PiP scope is aimed: 0 = none at all, 1 = SSS weapon DOF on the main view with the lens held out
 int ps_r__svp_emissive = 1; // svp replay self-illum geometry into the scope image so lamps glow through the scope (0 = main-only emissive)
-int ps_r__svp_skip_ssr = 0; // svp scope reflections, 0 reflective water + sky reflection + SSR (default, parity with the main view), 1 flat water + SSR, 2 flat water + no SSR
+int ps_r__svp_skip_ssr = 2; // svp scope reflections, 0 reflective water + sky reflection + SSR (parity with the main view), 1 flat water + SSR, 2 flat water + no SSR
 int ps_r__svp_skip_volumetric = 1; // svp skip volumetric lights on the scope pass, subtle at magnification (0 = keep)
 int ps_r__svp_skip_grass = 0; // svp skip grass/details on the scope pass, near grass is mostly off a zoomed cone (0 = keep)
 int ps_r__svp_grass_cull = 1; // svp draw only the grass slot spans the scope view keeps (0 = draw every main-view span)
-int ps_r__svp_sss_sun = 0; // svp compute the scope SSS pass and keep the sun contact shadow term on the scope, expensive (0 = off)
+int ps_r__svp_sss_sun = 1; // svp compute the scope SSS pass and keep the sun contact shadow term on the scope, expensive (0 = off)
 // svp cone-cull the mirrored light blends, skip a light whose sphere never meets the scope cone (1 = on, 0 = mirror everything)
 int ps_r__svp_light_cull = 1;
 
@@ -262,6 +264,8 @@ void svp_console_init()
 	CMD4(CCC_Float, "r__scope_vslr_indirect", &ps_scope_vslr_indirect, 0.f, 16.f); // bounced light in the capture
 	CMD4(CCC_Integer, "r__scope_glass", &ps_r__scope_glass, 0, 1);
 	CMD4(CCC_Integer, "r__scope_glass_debug", &ps_r__scope_glass_debug, 0, 1);
+	CMD4(CCC_Integer, "r__svp_glass_style", &ps_r__svp_glass_style, 0, 1); // 0 = Modern AR Stack, 1 = Classic 0.7.6 Mirror
+	CMD4(CCC_Integer, "r__svp_ads_glass", &ps_r__svp_ads_glass, 0, 1); // 0 = clean ADS ocular, 1 = ADS physical glass & VSLR face/environment reflection
 	CMD4(CCC_Float, "r__svp_lens_environment", &ps_r__svp_lens_environment, 0.f, 4.f);
 	CMD4(CCC_Float, "r__svp_tube_illumination", &ps_r__svp_tube_illumination, 0.f, 4.f);
 	CMD4(CCC_Float, "r__svp_lens_environment_ads", &ps_r__svp_lens_environment_ads, 0.f, 1.f);

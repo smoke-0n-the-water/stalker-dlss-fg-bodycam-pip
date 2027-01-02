@@ -23,6 +23,8 @@ extern ECORE_API int ps_r__svp_reference_native_compare; // 1 shows the stock sc
 extern ECORE_API int ps_r__svp_report;
 extern ECORE_API int ps_r__scope_glass;
 extern ECORE_API int ps_r__scope_glass_debug;
+extern ECORE_API int ps_r__svp_glass_style;
+extern ECORE_API int ps_r__svp_ads_glass;
 // session-lifetime ever-fired ledger latches, set at the gated call sites, swept once per session
 extern ECORE_API u32 svp_ledger_cull_reject;
 extern ECORE_API u32 svp_ledger_ssa_culled;
