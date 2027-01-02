@@ -30,7 +30,13 @@ void main(uint2 id : SV_DispatchThreadID)
 	if (g.w > 0.5)
 	{
 		const float3 n = ProbeOctDecode(g.xy), nView = mul((float3x3)InvView, n);
-		const float3 P = DetailRay(id, Tangent, Jitter) * g.z;
+		// DetailRay(q) is affine in q, so dot(nView, DetailRay(q)) reduces to one scalar mad per tap.
+		const float3 rayCenter = DetailRay(id, Tangent, Jitter);
+		const float nDotP = dot(nView, rayCenter) * g.z;
+		const float2 rayStep = (float2(2.0, -2.0) / float2(Size)) * Tangent;
+		const float2 nDotStep = float2(nView.x * rayStep.x, nView.y * rayStep.y);
+		const float nDotOrigin = dot(nView, DetailRay(float2(0.0, 0.0), Tangent, Jitter));
+		const float invPlane = 1.0 / (0.02 + g.z * 0.004);
 		const float open = light.a, same = 1.0 / (0.06 + 0.8 / g.w); // few frames: let more in
 		float weight = 1.0;
 		for (int y = -2; y <= 2; ++y)
@@ -42,10 +48,14 @@ void main(uint2 id : SV_DispatchThreadID)
 				const float4 h = Geo.Load(int3(q, 0));
 				if (h.w < 0.5)
 					continue;
-				const float4 l = InLight.Load(int3(q, 0));
-				const float off = abs(dot(nView, DetailRay(q, Tangent, Jitter) * h.z - P)) / (0.02 + g.z * 0.004);
+				// Reject perpendicular/backfacing neighbours before loading InLight/InAo or computing exp2.
 				const float turn = saturate(dot(n, ProbeOctDecode(h.xy)));
-				const float w = exp2(-0.4 * float(x * x + y * y) - off * off - abs(l.a - open) * same) * turn * turn * turn * turn * min(h.w / g.w, 1.0);
+				if (turn <= 0.0)
+					continue;
+				const float4 l = InLight.Load(int3(q, 0));
+				const float off = abs((nDotOrigin + dot(float2(q), nDotStep)) * h.z - nDotP) * invPlane;
+				const float turn2 = turn * turn;
+				const float w = exp2(-0.4 * float(x * x + y * y) - off * off - abs(l.a - open) * same) * (turn2 * turn2) * min(h.w / g.w, 1.0);
 				light += l * w;
 				ao += InAo.Load(int3(q, 0)) * w;
 				weight += w;

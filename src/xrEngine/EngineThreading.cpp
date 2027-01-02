@@ -97,11 +97,10 @@ void XRay::Engine::PreRenderPostTransformsThread()
 
 struct SpatialSnapshot
 {
-	ISpatialShared ptr;
-    IKinematics* pKin;
-    float distSq;
+	IKinematics* pKin;
+	float distSq;
 
-    SpatialSnapshot(ISpatialShared _ptr, IKinematics* _pKin, float _distSq) : ptr(_ptr), pKin(_pKin), distSq(_distSq) {};
+	SpatialSnapshot(IKinematics* _pKin, float _distSq) : pKin(_pKin), distSq(_distSq) {};
 };
 void XRay::Engine::CalculateBonesThread()
 {
@@ -124,7 +123,7 @@ void XRay::Engine::CalculateBonesThread()
     spatials.clear();
 	g_SpatialSpace->q_sphere(
 		spatials,
-		ISpatial_DB::O_ORDERED,
+		0,
 		STYPE_RENDERABLE + STYPE_RENDERABLESHADOW + STYPE_PARTICLE + STYPE_LIGHTSOURCE,
 		Device.frame_camera.position,
 		g_pGamePersistent->Environment().CurrentEnv->fog_distance
@@ -133,7 +132,7 @@ void XRay::Engine::CalculateBonesThread()
 	static xr_vector<SpatialSnapshot> spatialsSnapshot;
 	spatialsSnapshot.clear();
 	{
-		for (ISpatialShared spatial : spatials)
+		for (const ISpatialShared& spatial : spatials)
 		{
 			if (!spatial)
 				continue;
@@ -162,7 +161,7 @@ void XRay::Engine::CalculateBonesThread()
             if (!pKin)
                 continue;
 
-			spatialsSnapshot.emplace_back(spatial, pKin, distSq);
+			spatialsSnapshot.emplace_back(pKin, distSq);
 		}
 	}
 

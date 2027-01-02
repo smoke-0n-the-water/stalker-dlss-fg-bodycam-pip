@@ -298,6 +298,8 @@ private:
     FrameGenerationInputs m_inputs{};
     UINT m_framesToGenerate{1};
     bool m_allowGeneration{}, m_sceneValid{}, m_hudlessValid{}, m_resetHistory{true};
+    ID3D11Texture2D* m_capturedDepthSrc{};
+    ID3D11Texture2D* m_capturedMotionSrc{};
     ComPtr<ID3D12Resource> m_depthExport12;
     UINT64 m_depthExportGeneration{};
     bool m_depthExportWanted{}, m_depthValid{}, m_depthExportFailed{};

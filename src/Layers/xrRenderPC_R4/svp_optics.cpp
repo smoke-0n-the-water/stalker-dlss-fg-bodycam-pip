@@ -12,6 +12,7 @@
 #include "svp_shader_probe.h"
 #include "svp_physical_optics.h"
 #include "svp_optics.h"
+#include "svp_alias.h"
 #include "../xrRender/svp_console.h"
 #include "svp_target.h"
 #include "svp_lens_lighting.h"
@@ -50,7 +51,7 @@ void CRenderTarget::phase_scope_reference_filters(const ref_rt& source, float th
 		svp_reference_unbind();
 		// Highlights and dispersion read the capture; each blur reads the target before it.
 		const ref_rt& input = (mode == 0 || mode == 3) ? source : rt_scope_reference_filter[mode - 1];
-		t_scope_reference_filter_source->surface_set(input->pSurface);
+		svp_alias_to_target(t_scope_reference_filter_source, input);
 		u_setrt(rt_scope_reference_filter[mode], nullptr, nullptr, nullptr);
 		set_viewport_size(HW.pContext, float(width), float(height));
 		RCache.set_Element(s_scope_reference_filter->E[0]);
@@ -134,7 +135,7 @@ bool CRenderTarget::phase_scope_reference_composite(
 	for (unsigned i = 0; i < 3; ++i)
 		if (!t_scope_reference_composite[i])
 			t_scope_reference_composite[i].create(names[i]);
-	t_scope_reference_composite[0]->surface_set(RImplementation.TargetSVP->scope_reference_image()->pSurface);
+	svp_alias_to_target(t_scope_reference_composite[0], RImplementation.TargetSVP->scope_reference_image());
 	for (unsigned i = 1; i < 3; ++i)
 	{
 		ID3DBaseTexture* surface = scope_reference_packet.materials[i - 1]->surface_get();
@@ -424,6 +425,7 @@ void CRenderTarget::stamp_svp_corner_mask()
 void CRenderTarget::phase_svp_capture()
 {
 	PIX_EVENT(PHASE_SCOPE_SVP_CAPTURE);
+	svp_capture_frame = Device.dwFrame;
 	// pip near-field defocus, thermal falls through to the plain copy
 	if (!svp_nearblur_pass())
 	{
@@ -971,8 +973,7 @@ void CRenderTarget::draw_pip_image(const ref_shader& scope_image_shader)
 	{
 		ref_texture t;
 		t.create(name);
-		if (!t->surface_is(target->pSurface))
-			t->surface_set(target->pSurface);
+		svp_alias_to_target(t, target);
 	};
 	remap(r2_RT_secondVP, S->rt_secondVP);
 	remap(r2_RT_generic2, S->rt_Position);
@@ -1093,6 +1094,16 @@ void CRenderTarget::draw_pip_lens(const ref_shader& scope_image_shader, bool ref
 	// composite the captured eyepiece, inactive true PiP keeps clear glass over the main scene
 	if (svp && !referenceImage)
 	{
+		// Safety fallback: if classic capture was skipped for Reference mode but ocular composition fell back,
+		// populate rt_secondVP on demand so the lens never samples a stale frame.
+		if (RImplementation.TargetSVP && RImplementation.TargetSVP->svp_capture_frame != Device.dwFrame)
+		{
+			RImplementation.TargetSVP->SetActive();
+			RImplementation.TargetSVP->phase_svp_capture();
+			M->SetActive(true);
+			u_setrt(M->rt_Generic_0, nullptr, M->rt_Position, M->baseZB);
+			lens_draw_states();
+		}
 		// JITTERFIX, cancel the TAA jitter in the VS so the lens edge has no ring
 		{
 			PIX_EVENT(SCOPE_PHASE_JITTERFIX);

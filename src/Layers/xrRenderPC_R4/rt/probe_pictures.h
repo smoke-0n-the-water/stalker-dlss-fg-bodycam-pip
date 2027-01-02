@@ -22,6 +22,7 @@ private:
 	struct Entry
 	{
 		ref_texture texture;
+		ID3D11ShaderResourceView* lastSrv = nullptr; // skips redundant GetResource/QueryInterface while texture SRV is unchanged
 		u32 users = 0;
 		u32 limit = 0; // longest side of the copy
 		u32 have = 0; // longest side of the copy made or on its way, 0 = none

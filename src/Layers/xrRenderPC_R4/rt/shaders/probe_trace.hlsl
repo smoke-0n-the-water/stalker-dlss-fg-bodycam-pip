@@ -132,7 +132,11 @@ void main(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
 		light += gsLight[i] * c;
 		lightW += c;
 		const float d = gsRay[i].w;
-		const float p = pow(c, 40.0);
+		const float c2 = c * c;
+		const float c4 = c2 * c2;
+		const float c8 = c4 * c4;
+		const float c16 = c8 * c8;
+		const float p = c16 * c16 * c8;
 		dist += float2(d, d * d) * p;
 		distW += p;
 	}

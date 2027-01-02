@@ -535,15 +535,33 @@ void CWallmarksEngine::Render()
             if (static_empty && skeleton_empty)
                 continue;
 
-            u32 w_offset;
-            FVF::LIT* w_verts, * w_start;
-            BeginStream(hGeom, w_offset, w_verts, w_start);
+            u32 w_offset = 0;
+            FVF::LIT* w_verts = nullptr;
+            FVF::LIT* w_start = nullptr;
+            bool stream_open = false;
+            auto ensure_stream = [&]()
+            {
+                if (!stream_open)
+                {
+                    BeginStream(hGeom, w_offset, w_verts, w_start);
+                    stream_open = true;
+                }
+            };
+            auto flush_if_open = [&](BOOL suppress_cull)
+            {
+                if (stream_open)
+                {
+                    FlushStream(hGeom, slot->shader, w_offset, w_verts, w_start, suppress_cull);
+                    stream_open = false;
+                }
+            };
 
             // A mark can hold more vertices than one lock (uncapped marks reach 22k triangles on dense level
             // geometry): write it in whole triangles, flushing and relocking whenever the lock is full.
             // write(first, count) emits vertices [first, first + count) of the mark and returns false to stop.
             auto write_bounded = [&](u32 total, BOOL suppress_cull, auto&& write)
             {
+                ensure_stream();
                 const u32 lock_cap = (max_verts - 1) / 3 * 3; // the stream is flushed at max_verts
                 for (u32 first = 0; first < total;)
                 {
@@ -596,9 +614,8 @@ void CWallmarksEngine::Render()
 
                 if (!skeleton_empty)
                 {
-                    // Flush stream
-                    FlushStream(hGeom, slot->shader, w_offset, w_verts, w_start, FALSE); //. remove line if !(suppress cull needed)
-                    BeginStream(hGeom, w_offset, w_verts, w_start);
+                    // Flush static stream only if any static mark actually emitted vertices
+                    flush_if_open(FALSE);
                 }
             }
 
@@ -633,6 +650,7 @@ void CWallmarksEngine::Render()
                     if (ssa < ssaCLIP)
                         continue;
 
+                    ensure_stream();
                     u32 w_count = u32(w_verts - w_start);
                     if ((w_count + W->VCount()) >= max_verts)
                     {
@@ -657,8 +675,8 @@ void CWallmarksEngine::Render()
                 }
             }
 
-            // Flush stream
-            FlushStream(hGeom, slot->shader, w_offset, w_verts, w_start, !skeleton_empty);
+            // Flush stream only if any wallmark in this slot passed visibility culling
+            flush_if_open(!skeleton_empty);
         }
     }
 	

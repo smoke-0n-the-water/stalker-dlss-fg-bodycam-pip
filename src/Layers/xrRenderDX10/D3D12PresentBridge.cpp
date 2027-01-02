@@ -734,12 +734,11 @@ HRESULT D3D12PresentBridge::EnsureCaptureState()
 HRESULT D3D12PresentBridge::ConvertToHdr(ID3D11Texture2D* source, ID3D11UnorderedAccessView* target)
 {
     BRIDGE_CHECK(EnsureCaptureState());
-    // The source is still bound as the game's render target, so use a state without its bindings.
+    // The source is still bound as the game's render target, so use a private state without OM/DSV bindings.
+    // HdrOutput::Convert already unbinds its SRV and UAV on exit, so no full-pipeline ClearState() is needed.
     ComPtr<ID3DDeviceContextState> previous;
     m_context11->SwapDeviceContextState(m_captureState.Get(), &previous);
-    m_context11->ClearState();
     const HRESULT result = m_hdrOutput.Convert(m_device11.Get(), m_context11.Get(), source, target, m_hdrWhite);
-    m_context11->ClearState();
     m_context11->SwapDeviceContextState(previous.Get(), nullptr);
     return Check(result, "HDR output conversion");
 }
@@ -911,6 +910,14 @@ HRESULT D3D12PresentBridge::SubmitFrame()
     const UINT index = m_swapChain->GetCurrentBackBufferIndex();
     if (index >= m_slots.size()) return Check(E_UNEXPECTED, "Invalid D3D12 backbuffer index");
     auto& slot = m_slots[m_currentSlot];
+
+    // Flush DX11 work + signal m_ready11 BEFORE CPU fence waits & DX12 recording so the GPU runs in parallel.
+    if (m_hdr) BRIDGE_CHECK(ConvertToHdr(slot.sdr11.Get(), slot.sharedUAV.Get()));
+    const UINT64 serial = ++m_serial;
+    BRIDGE_CHECK(m_context11->Signal(m_ready11.Get(), serial));
+    m_lastReady = serial;
+    m_context11->Flush(); // Submit the signal before D3D12 waits for it.
+
     // Only allocator reuse may wait on the CPU. Pixel transport never involves CPU readback.
     BRIDGE_CHECK(WaitFor(m_finished12.Get(), slot.finished, true));
     if (slot.timestampPending)
@@ -933,12 +940,6 @@ HRESULT D3D12PresentBridge::SubmitFrame()
     BRIDGE_CHECK(slot.allocator->Reset());
     BRIDGE_CHECK(slot.commands->Reset(slot.allocator.Get(), nullptr));
 
-    if (m_hdr) BRIDGE_CHECK(ConvertToHdr(slot.sdr11.Get(), slot.sharedUAV.Get()));
-
-    const UINT64 serial = ++m_serial;
-    BRIDGE_CHECK(m_context11->Signal(m_ready11.Get(), serial));
-    m_lastReady = serial;
-    m_context11->Flush(); // Submit the signal before D3D12 waits for it.
     BRIDGE_CHECK(m_queue->Wait(m_ready12.Get(), serial));
 
     if (m_profiling) slot.commands->EndQuery(m_timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, m_currentSlot * 2);
@@ -993,7 +994,7 @@ HRESULT D3D12PresentBridge::SubmitFrame()
         {
             if (FAILED(TagStreamline(slot))) BRIDGE_CHECK(FailGeneration("FG constants/tags/options"));
         }
-        else if (!m_streamline.ClearTags()) BRIDGE_CHECK(FailGeneration("Suspend FG"));
+        else if (m_lastGenerated && !m_streamline.ClearTags()) BRIDGE_CHECK(FailGeneration("Suspend FG"));
     }
     m_resetHistory = !generate;
     return S_OK;
@@ -1004,6 +1005,8 @@ HRESULT D3D12PresentBridge::BeginFrame(UINT frameLimitUs, bool allowGeneration, 
     m_allowGeneration = allowGeneration;
     m_framesToGenerate = framesToGenerate < 1 ? 1 : framesToGenerate > 5 ? 5 : framesToGenerate;
     m_sceneValid = m_hudlessValid = m_depthValid = false;
+    m_capturedDepthSrc = nullptr;
+    m_capturedMotionSrc = nullptr;
     if (m_runtimeKind != PresentRuntime::Streamline || !m_streamline.IsReady() || m_fgFailed) return S_OK;
     return m_streamline.BeginFrame(frameLimitUs) ? S_OK : FailGeneration("Begin Reflex frame");
 }
@@ -1019,6 +1022,9 @@ bool D3D12PresentBridge::NeedsFGInputs() const
 HRESULT D3D12PresentBridge::CreateInputs(UINT width, UINT height, DXGI_FORMAT motionFormat)
 {
     BRIDGE_CHECK(WaitIdle());
+    if (m_upQueue) BRIDGE_CHECK(WaitUpscalerIdle());
+    m_capturedDepthSrc = nullptr;
+    m_capturedMotionSrc = nullptr;
     // DLSS-G may still read the old inputs after our queue drains; release them
     // only once its input fences have completed.
     for (auto& slot : m_slots)
@@ -1078,7 +1084,6 @@ HRESULT D3D12PresentBridge::ConvertDepthMotion(ID3D11Texture2D* depth, ID3D11Tex
         ~RestoreState() { context->SwapDeviceContextState(previous.Get(), nullptr); }
     } restore{m_context11.Get()};
     m_context11->SwapDeviceContextState(m_captureState.Get(), &restore.previous);
-    m_context11->ClearState();
     if (copyTarget && copySource) m_context11->CopyResource(copyTarget, copySource);
     if (!m_depthShader)
     {
@@ -1137,9 +1142,10 @@ RWTexture2D<float2> outputMotion : register(u1);
     m_context11->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
     m_context11->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
     ID3D11UnorderedAccessView* nullUAVs[2]{};
+    ID3D11ShaderResourceView* nullSRVs[2]{};
     m_context11->CSSetUnorderedAccessViews(0, 2, nullUAVs, nullptr);
+    m_context11->CSSetShaderResources(0, 2, nullSRVs);
     if (sample && m_profiling) BRIDGE_CHECK(SampleInputs());
-    m_context11->ClearState();
     return S_OK;
 }
 
@@ -1234,6 +1240,8 @@ HRESULT D3D12PresentBridge::CaptureScene(ID3D11Resource* depth, ID3D11Resource* 
         m_inputWidth, m_inputHeight, true));
     m_inputs = inputs;
     m_sceneValid = true;
+    m_capturedDepthSrc = depthTexture.Get();
+    m_capturedMotionSrc = motionTexture.Get();
     m_depthValid = m_depthExportWanted && SUCCEEDED(PrepareDepthExport());
     ++m_statistics.sceneCaptures;
     m_statistics.inputCopyBytes += UINT64(d.Width) * d.Height * 8;
@@ -2075,10 +2083,23 @@ HRESULT D3D12PresentBridge::DlssUpscale(ID3D11Texture2D* color, ID3D11Texture2D*
         BRIDGE_CHECK(CreateSharedTexture(m_upRenderWidth, m_upRenderHeight, TypedColorFormat(colorDesc.Format), false, m_upColor12, m_upColor11));
         m_upColorFormat = colorDesc.Format;
     }
-    BRIDGE_CHECK(ConvertDepthMotion(depth, motion, m_upDepthUAV.Get(), m_upMotionUAV.Get(), m_upRenderWidth, m_upRenderHeight, false,
-        m_upColor11.Get(), color));
+    const bool reuseCaptured = m_sceneValid && m_acquired && !m_submitted &&
+        m_inputWidth == m_upRenderWidth && m_inputHeight == m_upRenderHeight &&
+        m_capturedDepthSrc == depth && m_capturedMotionSrc == motion &&
+        m_currentSlot < m_slots.size() && m_slots[m_currentSlot].inputs12[0] && m_slots[m_currentSlot].inputs12[1];
+    ID3D12Resource* const upDepth12 = reuseCaptured ? m_slots[m_currentSlot].inputs12[0].Get() : m_upDepth12.Get();
+    ID3D12Resource* const upMotion12 = reuseCaptured ? m_slots[m_currentSlot].inputs12[1].Get() : m_upMotion12.Get();
+    if (reuseCaptured)
+        m_context11->CopyResource(m_upColor11.Get(), color);
+    else
+        BRIDGE_CHECK(ConvertDepthMotion(depth, motion, m_upDepthUAV.Get(), m_upMotionUAV.Get(), m_upRenderWidth, m_upRenderHeight, false,
+            m_upColor11.Get(), color));
 
+    // Signal + Flush DX11 immediately so the GPU converts/copies inputs while the CPU records DX12 DLSS.
     const UINT64 serial = ++m_upSerial;
+    BRIDGE_CHECK(m_context11->Signal(m_upReady11.Get(), serial));
+    m_context11->Flush();
+
     const UINT allocatorIndex = UINT(serial % UpscaleAllocators);
     BRIDGE_CHECK(WaitFor(m_upDone12.Get(), m_upAllocatorFence[allocatorIndex], true));
     BRIDGE_CHECK(m_upAllocators[allocatorIndex]->Reset());
@@ -2086,15 +2107,15 @@ HRESULT D3D12PresentBridge::DlssUpscale(ID3D11Texture2D* color, ID3D11Texture2D*
 
     D3D12_RESOURCE_BARRIER beforeBarriers[]{
         Transition(m_upColor12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-        Transition(m_upDepth12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-        Transition(m_upMotion12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        Transition(upDepth12, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        Transition(upMotion12, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
         Transition(m_upOutput12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)};
     m_upCommands->ResourceBarrier(4, beforeBarriers);
 
     dlss::D3D12EvalParams evalParams{};
     evalParams.color = m_upColor12.Get();
-    evalParams.depth = m_upDepth12.Get();
-    evalParams.motionVectors = m_upMotion12.Get();
+    evalParams.depth = upDepth12;
+    evalParams.motionVectors = upMotion12;
     evalParams.output = m_upOutput12.Get();
     evalParams.renderW = m_upRenderWidth;
     evalParams.renderH = m_upRenderHeight;
@@ -2113,16 +2134,14 @@ HRESULT D3D12PresentBridge::DlssUpscale(ID3D11Texture2D* color, ID3D11Texture2D*
 
     D3D12_RESOURCE_BARRIER afterBarriers[]{
         Transition(m_upColor12.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
-        Transition(m_upDepth12.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
-        Transition(m_upMotion12.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
+        Transition(upDepth12, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
+        Transition(upMotion12, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
         Transition(m_upOutput12.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON)};
     m_upCommands->ResourceBarrier(4, afterBarriers);
 
     BRIDGE_CHECK(m_upCommands->Close());
     if (evaluated)
     {
-        BRIDGE_CHECK(m_context11->Signal(m_upReady11.Get(), serial));
-        m_context11->Flush();
         BRIDGE_CHECK(m_upQueue->Wait(m_upReady12.Get(), serial));
         ID3D12CommandList* lists[]{m_upCommands.Get()};
         m_upQueue->ExecuteCommandLists(1, lists);
@@ -2168,8 +2187,17 @@ HRESULT D3D12PresentBridge::Upscale(ID3D11Texture2D* color, ID3D11Texture2D* dep
         BRIDGE_CHECK(CreateSharedTexture(m_upRenderWidth, m_upRenderHeight, TypedColorFormat(colorDesc.Format), false, m_upColor12, m_upColor11));
         m_upColorFormat = colorDesc.Format;
     }
-    BRIDGE_CHECK(ConvertDepthMotion(depth, motion, m_upDepthUAV.Get(), m_upMotionUAV.Get(), m_upRenderWidth, m_upRenderHeight, false,
-        m_upColor11.Get(), color));
+    const bool reuseCaptured = m_sceneValid && m_acquired && !m_submitted &&
+        m_inputWidth == m_upRenderWidth && m_inputHeight == m_upRenderHeight &&
+        m_capturedDepthSrc == depth && m_capturedMotionSrc == motion &&
+        m_currentSlot < m_slots.size() && m_slots[m_currentSlot].inputs12[0] && m_slots[m_currentSlot].inputs12[1];
+    ID3D12Resource* const upDepth12 = reuseCaptured ? m_slots[m_currentSlot].inputs12[0].Get() : m_upDepth12.Get();
+    ID3D12Resource* const upMotion12 = reuseCaptured ? m_slots[m_currentSlot].inputs12[1].Get() : m_upMotion12.Get();
+    if (reuseCaptured)
+        m_context11->CopyResource(m_upColor11.Get(), color);
+    else
+        BRIDGE_CHECK(ConvertDepthMotion(depth, motion, m_upDepthUAV.Get(), m_upMotionUAV.Get(), m_upRenderWidth, m_upRenderHeight, false,
+            m_upColor11.Get(), color));
 
     const bool nnrEnabled = (ps_r_nnr_enable != 0);
     if (nnrEnabled && !g_nnrPrevToggle)
@@ -2197,6 +2225,10 @@ HRESULT D3D12PresentBridge::Upscale(ID3D11Texture2D* color, ID3D11Texture2D* dep
     }
 
     const UINT64 serial = ++m_upSerial;
+    // Signal + Flush DX11 immediately so the GPU converts/copies inputs while the CPU records DX12 FSR/NNR.
+    BRIDGE_CHECK(m_context11->Signal(m_upReady11.Get(), serial));
+    m_context11->Flush();
+
     const UINT allocatorIndex = UINT(serial % UpscaleAllocators);
     BRIDGE_CHECK(WaitFor(m_upDone12.Get(), m_upAllocatorFence[allocatorIndex], true));
     BRIDGE_CHECK(m_upAllocators[allocatorIndex]->Reset());
@@ -2209,8 +2241,8 @@ HRESULT D3D12PresentBridge::Upscale(ID3D11Texture2D* color, ID3D11Texture2D* dep
         dispatch.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
         dispatch.commandList = cmdList;
         dispatch.color = ffxApiGetResourceDX12(colorInput, inputState);
-        dispatch.depth = ffxApiGetResourceDX12(m_upDepth12.Get(), inputState);
-        dispatch.motionVectors = ffxApiGetResourceDX12(m_upMotion12.Get(), inputState);
+        dispatch.depth = ffxApiGetResourceDX12(upDepth12, inputState);
+        dispatch.motionVectors = ffxApiGetResourceDX12(upMotion12, inputState);
         dispatch.output = FfxShared(m_upOutput12.Get());
         dispatch.jitterOffset = {inputs.jitterX, inputs.jitterY};
         dispatch.motionVectorScale = {inputs.motionScaleX, inputs.motionScaleY};
@@ -2256,8 +2288,8 @@ HRESULT D3D12PresentBridge::Upscale(ID3D11Texture2D* color, ID3D11Texture2D* dep
     {
         D3D12_RESOURCE_BARRIER toSrv[]{
             Transition(m_upColor12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-            Transition(m_upDepth12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-            Transition(m_upMotion12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)};
+            Transition(upDepth12, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+            Transition(upMotion12, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)};
         m_upCommands->ResourceBarrier(3, toSrv);
 
         NnrFrameParams np{};
@@ -2265,14 +2297,14 @@ HRESULT D3D12PresentBridge::Upscale(ID3D11Texture2D* color, ID3D11Texture2D* dep
         np.colorState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         np.width = m_upRenderWidth;
         np.height = m_upRenderHeight;
-        np.motion = m_upMotion12.Get();
+        np.motion = upMotion12;
         np.motionState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         // AMDNR MochizukiNrRuntime.dll passes LmxxfNrFrameInfo::motion_scale_{x,y} directly into
         // EngineFrame without dividing by motionW/H, and its shader computes mv_scale * (w, h).
         // Normalize SlopRay's pixel-space motionScale (-renderW, -renderH) into UV units (-1, -1).
         np.motionScaleX = (m_upRenderWidth > 0) ? (inputs.motionScaleX / float(m_upRenderWidth)) : -1.0f;
         np.motionScaleY = (m_upRenderHeight > 0) ? (inputs.motionScaleY / float(m_upRenderHeight)) : -1.0f;
-        np.depth = m_upDepth12.Get();
+        np.depth = upDepth12;
         np.depthState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         np.depthInverted = false;
         np.reset = inputs.reset;
@@ -2284,12 +2316,7 @@ HRESULT D3D12PresentBridge::Upscale(ID3D11Texture2D* color, ID3D11Texture2D* dep
         {
             HRESULT pass1Hr = Check(m_upCommands->Close(), "NNR pass1 command list close");
             if (SUCCEEDED(pass1Hr))
-                pass1Hr = Check(m_context11->Signal(m_upReady11.Get(), serial), "NNR pass1 ready signal");
-            if (SUCCEEDED(pass1Hr))
-            {
-                m_context11->Flush();
                 pass1Hr = Check(m_upQueue->Wait(m_upReady12.Get(), serial), "NNR pass1 ready wait");
-            }
             if (FAILED(pass1Hr))
             {
                 m_nnr->CancelUnsubmitted();
@@ -2353,14 +2380,12 @@ HRESULT D3D12PresentBridge::Upscale(ID3D11Texture2D* color, ID3D11Texture2D* dep
         const auto result = m_ffx->Dispatch(&m_upContext, &dispatch.header);
         D3D12_RESOURCE_BARRIER restore[]{
             Transition(m_upColor12.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
-            Transition(m_upDepth12.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
-            Transition(m_upMotion12.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON)};
+            Transition(upDepth12, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON),
+            Transition(upMotion12, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON)};
         m_upCommands->ResourceBarrier(3, restore);
         BRIDGE_CHECK(m_upCommands->Close());
         if (result == FFX_API_RETURN_OK)
         {
-            BRIDGE_CHECK(m_context11->Signal(m_upReady11.Get(), serial));
-            m_context11->Flush();
             BRIDGE_CHECK(m_upQueue->Wait(m_upReady12.Get(), serial));
             ID3D12CommandList* lists[]{m_upCommands.Get()};
             m_upQueue->ExecuteCommandLists(1, lists);
@@ -2384,8 +2409,6 @@ HRESULT D3D12PresentBridge::Upscale(ID3D11Texture2D* color, ID3D11Texture2D* dep
     BRIDGE_CHECK(m_upCommands->Close());
     if (result == FFX_API_RETURN_OK)
     {
-        BRIDGE_CHECK(m_context11->Signal(m_upReady11.Get(), serial));
-        m_context11->Flush();
         BRIDGE_CHECK(m_upQueue->Wait(m_upReady12.Get(), serial));
         ID3D12CommandList* lists[]{m_upCommands.Get()};
         m_upQueue->ExecuteCommandLists(1, lists);

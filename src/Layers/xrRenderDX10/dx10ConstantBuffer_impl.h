@@ -4,9 +4,6 @@
 
 IC Fvector4* dx10ConstantBuffer::Access(u16 offset)
 {
-	//	TODO: DX10: Implement code which will check if set actually changes code.
-	m_bChanged = true;
-
 	//	Check buffer size in client code: don't know if actual data will cross
 	//	buffer boundaries.
 	VERIFY(offset<(int)m_uiBufferSize);
@@ -17,33 +14,32 @@ IC Fvector4* dx10ConstantBuffer::Access(u16 offset)
 IC void dx10ConstantBuffer::set(R_constant* C, R_constant_load& L, const Fmatrix& A)
 {
 	VERIFY(RC_float == C->type);
-	//	TEST
-	//return;
 
-	//Fvector4*	it	= c_f.access	(L.index);
 	Fvector4* it = Access(L.index);
+	Fvector4 tmp[4];
+	u32 rows = 0;
 	switch (L.cls)
 	{
 	case RC_2x4:
-		//c_f.dirty			(L.index,L.index+2);
 		VERIFY(u32((u32)L.index+2*lineSize) <= m_uiBufferSize);
-		it[0].set(A._11, A._21, A._31, A._41);
-		it[1].set(A._12, A._22, A._32, A._42);
+		tmp[0].set(A._11, A._21, A._31, A._41);
+		tmp[1].set(A._12, A._22, A._32, A._42);
+		rows = 2;
 		break;
 	case RC_3x4:
-		//c_f.dirty			(L.index,L.index+3);
 		VERIFY(u32((u32)L.index+3*lineSize) <= m_uiBufferSize);
-		it[0].set(A._11, A._21, A._31, A._41);
-		it[1].set(A._12, A._22, A._32, A._42);
-		it[2].set(A._13, A._23, A._33, A._43);
+		tmp[0].set(A._11, A._21, A._31, A._41);
+		tmp[1].set(A._12, A._22, A._32, A._42);
+		tmp[2].set(A._13, A._23, A._33, A._43);
+		rows = 3;
 		break;
 	case RC_4x4:
-		//c_f.dirty			(L.index,L.index+4);
 		VERIFY(u32((u32)L.index+4*lineSize) <= m_uiBufferSize);
-		it[0].set(A._11, A._21, A._31, A._41);
-		it[1].set(A._12, A._22, A._32, A._42);
-		it[2].set(A._13, A._23, A._33, A._43);
-		it[3].set(A._14, A._24, A._34, A._44);
+		tmp[0].set(A._11, A._21, A._31, A._41);
+		tmp[1].set(A._12, A._22, A._32, A._42);
+		tmp[2].set(A._13, A._23, A._33, A._43);
+		tmp[3].set(A._14, A._24, A._34, A._44);
+		rows = 4;
 		break;
 	default:
 #ifdef DEBUG
@@ -52,14 +48,18 @@ IC void dx10ConstantBuffer::set(R_constant* C, R_constant_load& L, const Fmatrix
 		NODEFAULT;
 #endif
 	}
+	const size_t bytes = rows * lineSize;
+	if (m_bChanged || 0 != memcmp(it, tmp, bytes))
+	{
+		CopyMemory(it, tmp, bytes);
+		m_bChanged = true;
+	}
 }
 
 IC void dx10ConstantBuffer::set(R_constant* C, R_constant_load& L, const Fvector4& A)
 {
 	VERIFY(RC_float == C->type);
 	VERIFY(RC_1x4 == L.cls || RC_1x3 == L.cls || RC_1x2 == L.cls || RC_1x1 == L.cls);
-	//Fvector4*	it	= Access(L.index);
-	//it->set	(A);
 
 	float* it = (float*)Access(L.index);
 
@@ -82,11 +82,13 @@ IC void dx10ConstantBuffer::set(R_constant* C, R_constant_load& L, const Fvector
 		break;
 	}
 
-	VERIFY(u32((u32)L.index+count*sizeof(float)) <= m_uiBufferSize);
-	CopyMemory(it, &A[0], count*sizeof(float));
-
-	//c_f.access	(L.index)->set	(A);
-	//c_f.dirty	(L.index,L.index+1);
+	const size_t bytes = count * sizeof(float);
+	VERIFY(u32((u32)L.index+bytes) <= m_uiBufferSize);
+	if (m_bChanged || 0 != memcmp(it, &A[0], bytes))
+	{
+		CopyMemory(it, &A[0], bytes);
+		m_bChanged = true;
+	}
 }
 
 IC void dx10ConstantBuffer::set(R_constant* C, R_constant_load& L, float A)
@@ -95,10 +97,11 @@ IC void dx10ConstantBuffer::set(R_constant* C, R_constant_load& L, float A)
 	VERIFY(RC_1x1 == L.cls);
 	float* it = (float*)Access(L.index);
 	VERIFY(u32((u32)L.index+sizeof(float)) <= m_uiBufferSize);
-	*it = A;
-
-	//c_f.access	(L.index)->set	(A);
-	//c_f.dirty	(L.index,L.index+1);
+	if (m_bChanged || 0 != memcmp(it, &A, sizeof(float)))
+	{
+		*it = A;
+		m_bChanged = true;
+	}
 }
 
 IC void dx10ConstantBuffer::set(R_constant* C, R_constant_load& L, int A)
@@ -107,53 +110,44 @@ IC void dx10ConstantBuffer::set(R_constant* C, R_constant_load& L, int A)
 	VERIFY(RC_1x1 == L.cls);
 	int* it = (int*)Access(L.index);
 	VERIFY(u32((u32)L.index+sizeof(int)) <= m_uiBufferSize);
-	*it = A;
-
-	//c_f.access	(L.index)->set	(A);
-	//c_f.dirty	(L.index,L.index+1);
+	if (m_bChanged || *it != A)
+	{
+		*it = A;
+		m_bChanged = true;
+	}
 }
 
 IC void dx10ConstantBuffer::seta(R_constant* C, R_constant_load& L, u32 e, const Fmatrix& A)
 {
-	//	TEST
-	//return;
 	VERIFY(RC_float == C->type);
-	u32 base;
-	Fvector4* it;
+	u32 base = 0;
+	u32 rows = 0;
+	Fvector4 tmp[4];
 	switch (L.cls)
 	{
 	case RC_2x4:
-		//base				= L.index + 2*e;
-		//it					= c_f.access	(base);
-		//c_f.dirty			(base,base+2);
 		base = (u32)L.index + 2 * lineSize * e;
-		it = Access((u16)base);
 		VERIFY((base+2*lineSize) <= m_uiBufferSize);
-		it[0].set(A._11, A._21, A._31, A._41);
-		it[1].set(A._12, A._22, A._32, A._42);
+		tmp[0].set(A._11, A._21, A._31, A._41);
+		tmp[1].set(A._12, A._22, A._32, A._42);
+		rows = 2;
 		break;
 	case RC_3x4:
-		//base				= L.index + 3*e;
-		//it					= c_f.access	(base);
-		//c_f.dirty			(base,base+3);
 		base = (u32)L.index + 3 * lineSize * e;
-		it = Access((u16)base);
 		VERIFY((base+3*lineSize) <= m_uiBufferSize);
-		it[0].set(A._11, A._21, A._31, A._41);
-		it[1].set(A._12, A._22, A._32, A._42);
-		it[2].set(A._13, A._23, A._33, A._43);
+		tmp[0].set(A._11, A._21, A._31, A._41);
+		tmp[1].set(A._12, A._22, A._32, A._42);
+		tmp[2].set(A._13, A._23, A._33, A._43);
+		rows = 3;
 		break;
 	case RC_4x4:
-		//base				= L.index + 4*e;
-		//it					= c_f.access	(base);
-		//c_f.dirty			(base,base+4);
 		base = (u32)L.index + 4 * lineSize * e;
-		it = Access((u16)base);
 		VERIFY((base+4*lineSize) <= m_uiBufferSize);
-		it[0].set(A._11, A._21, A._31, A._41);
-		it[1].set(A._12, A._22, A._32, A._42);
-		it[2].set(A._13, A._23, A._33, A._43);
-		it[3].set(A._14, A._24, A._34, A._44);
+		tmp[0].set(A._11, A._21, A._31, A._41);
+		tmp[1].set(A._12, A._22, A._32, A._42);
+		tmp[2].set(A._13, A._23, A._33, A._43);
+		tmp[3].set(A._14, A._24, A._34, A._44);
+		rows = 4;
 		break;
 	default:
 #ifdef DEBUG
@@ -162,12 +156,17 @@ IC void dx10ConstantBuffer::seta(R_constant* C, R_constant_load& L, u32 e, const
 		NODEFAULT;
 #endif
 	}
+	Fvector4* it = Access((u16)base);
+	const size_t bytes = rows * lineSize;
+	if (m_bChanged || 0 != memcmp(it, tmp, bytes))
+	{
+		CopyMemory(it, tmp, bytes);
+		m_bChanged = true;
+	}
 }
 
 IC void dx10ConstantBuffer::seta(R_constant* C, R_constant_load& L, u32 e, const Fvector4& A)
 {
-	//	TEST
-	//return;
 	VERIFY(RC_float == C->type);
 	VERIFY(RC_1x4 == L.cls || RC_1x3 == L.cls || RC_1x2 == L.cls);
 
@@ -175,11 +174,11 @@ IC void dx10ConstantBuffer::seta(R_constant* C, R_constant_load& L, u32 e, const
 	u32 base = (u32)L.index + lineSize * e;
 	Fvector4* it = Access((u16)base);
 	VERIFY((base+lineSize) <= m_uiBufferSize);
-	it->set(A);
-
-	//u32			base	= L.index + e;
-	//c_f.access	(base)->set	(A);
-	//c_f.dirty	(base,base+1);
+	if (m_bChanged || 0 != memcmp(it, &A, lineSize))
+	{
+		it->set(A);
+		m_bChanged = true;
+	}
 }
 
 IC void dx10ConstantBuffer::set_bytes(R_constant_load& L, const void* data, u32 bytes)
@@ -187,8 +186,27 @@ IC void dx10ConstantBuffer::set_bytes(R_constant_load& L, const void* data, u32 
 	VERIFY((u32)L.index + L.size <= m_uiBufferSize);
 	BYTE* it = (BYTE*)Access(L.index);
 	const u32 copied = _min(bytes, L.size);
-	CopyMemory(it, data, copied);
-	ZeroMemory(it + copied, L.size - copied);
+	const u32 tail = L.size - copied;
+	if (!m_bChanged)
+	{
+		bool diff = (copied && 0 != memcmp(it, data, copied));
+		if (!diff && tail)
+		{
+			for (u32 i = 0; i < tail; ++i)
+			{
+				if (it[copied + i] != 0)
+				{
+					diff = true;
+					break;
+				}
+			}
+		}
+		if (!diff)
+			return;
+	}
+	if (copied) CopyMemory(it, data, copied);
+	if (tail) ZeroMemory(it + copied, tail);
+	m_bChanged = true;
 }
 
 IC void* dx10ConstantBuffer::AccessDirect(R_constant_load& L, u32 DataSize)

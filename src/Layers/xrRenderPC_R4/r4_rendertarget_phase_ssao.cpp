@@ -215,9 +215,27 @@ void CRenderTarget::phase_ssfx_ao()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-	// Save AO frame
-	svp_copy_begin(SVP_CP_HIST, rt_copy_bytes(rt_ssfx_ao));
-	HW.pContext->CopyResource(rt_ssfx_ao->pSurface, rt_ssfx_temp->pSurface);
+	// Save AO frame (copy only the active scaled region + bilinear guard margin when ScaleFactor > 1)
+	const u32 ao_w = rt_ssfx_ao->dwWidth;
+	const u32 ao_h = rt_ssfx_ao->dwHeight;
+	const bool ao_region = ps_r__cp_scale_region != 0 && ScaleFactor > 1.0f && ao_w && ao_h;
+	u32 ao_box_w = ao_w;
+	u32 ao_box_h = ao_h;
+	if (ao_region)
+	{
+		ao_box_w = std::min(ao_w, (u32)iCeil(w / ScaleFactor) + 8);
+		ao_box_h = std::min(ao_h, (u32)iCeil(h / ScaleFactor) + 8);
+	}
+	const u32 ao_px = ao_w * ao_h;
+	const u32 ao_bpp = ao_px ? rt_copy_bytes(rt_ssfx_ao) / ao_px : 0;
+	svp_copy_begin(SVP_CP_HIST, ao_box_w * ao_box_h * ao_bpp);
+	if (ao_region)
+	{
+		D3D11_BOX ao_box = { 0, 0, 0, ao_box_w, ao_box_h, 1 };
+		HW.pContext->CopySubresourceRegion(rt_ssfx_ao->pSurface, 0, 0, 0, 0, rt_ssfx_temp->pSurface, 0, &ao_box);
+	}
+	else
+		HW.pContext->CopyResource(rt_ssfx_ao->pSurface, rt_ssfx_temp->pSurface);
 	svp_copy_end(SVP_CP_HIST);
 
 	//scale_X = w / (ScaleFactor * 2.0f);

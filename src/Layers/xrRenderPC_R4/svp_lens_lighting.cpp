@@ -31,6 +31,36 @@ struct LensLight
 LensLight selectedLights[LensLightCount];
 u32 selectionFrame = u32(-1);
 u32 inspectedLights = 0;
+Fvector capturedLensPosition = {};
+bool glassVisibilityResolved = true;
+
+void EnsureGlassVisibility()
+{
+	if (glassVisibilityResolved || selectionFrame != Device.dwFrame)
+		return;
+	glassVisibilityResolved = true;
+	// Two selected lights only; coarse visibility at the eye matches the existing HUD light sampling domain.
+	// Deferred until a glass shader actually queries glassVisibility so non-scope frames skip CDB+Dynamic raycasts.
+	for (auto& selected : selectedLights)
+	{
+		if (selected.score <= 0.f)
+			continue;
+		selected.glassVisibility = 1.f;
+		if (selected.castsShadow && g_pGameLevel)
+		{
+			Fvector direction;
+			direction.sub(selected.position, capturedLensPosition);
+			const float distance = direction.magnitude();
+			if (distance > EPS)
+			{
+				direction.div(distance);
+				if (g_pGameLevel->ObjectSpace.RayTest(
+						capturedLensPosition, direction, distance, collide::rqtBoth, nullptr, g_pGameLevel->CurrentViewEntity()))
+					selected.glassVisibility = 0.f;
+			}
+		}
+	}
+}
 
 float ScoreLight(light& source, const Fvector& lensPosition)
 {
@@ -131,31 +161,12 @@ void CaptureLights(const light_Package& normal, const light_Package& pending)
 	if (inspectedLights < MaxInspectedLights)
 		inspectPackage(pending);
 
-	// Two selected lights only; no extra scene capture or second-view light walk.
-	// Coarse visibility at the eye matches the existing HUD light sampling domain.
-	// Per-fragment direction, range and spotlight falloff are evaluated on glass.
-	for (auto& selected : selectedLights)
-	{
-		if (selected.score <= 0.f)
-			continue;
-		selected.glassVisibility = 1.f;
-		if (selected.castsShadow && g_pGameLevel)
-		{
-			Fvector direction;
-			direction.sub(selected.position, lensPosition);
-			const float distance = direction.magnitude();
-			if (distance > EPS)
-			{
-				direction.div(distance);
-				if (g_pGameLevel->ObjectSpace.RayTest(
-						lensPosition, direction, distance, collide::rqtBoth, nullptr, g_pGameLevel->CurrentViewEntity()))
-					selected.glassVisibility = 0.f;
-			}
-		}
-	}
+	capturedLensPosition = lensPosition;
+	glassVisibilityResolved = false;
 
 	if (ps_r__svp_lens_diagnostics && Device.dwTimeGlobal % 1000 < Device.dwTimeDelta)
 	{
+		EnsureGlassVisibility();
 		Msg("[SVP-LENS] inspected=%u selected={%.6f, %.6f} debug=%d", inspectedLights, selectedLights[0].score, selectedLights[1].score,
 			ps_r__svp_lens_debug);
 		Msg("[GLASS-LIGHT] frame=%u eye=(%.4f,%.4f,%.4f) light0=(%.4f,%.4f,%.4f,%.4f) rgb0=(%.4f,%.4f,%.4f) "
@@ -175,6 +186,8 @@ class GlassLightBinder final : public R_constant_setup
 {
 	void setup(R_constant* constant) override
 	{
+		if (Field == 1)
+			EnsureGlassVisibility();
 		const LensLight source = selectionFrame == Device.dwFrame ? selectedLights[LightIndex] : LensLight{};
 		if (Field == 0)
 		{

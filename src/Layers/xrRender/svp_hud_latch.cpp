@@ -49,8 +49,15 @@ bool CSkeletonX::SVP_BoneCornersWorld(u16 bone, const Fmatrix& pose, Fvector* co
 	if (!Parent || bone >= Parent->LL_BoneCount())
 		return false;
 	Fmatrix bone_x;
-	const bool snapped = SVP_BoneSnapshotXform(bone, bone_x);
+	bool bone_visible = false;
+	if (SVP_BoneSnapshotXformVisible(bone, bone_x, bone_visible))
 	{
+		if (!bone_visible)
+			return false;
+	}
+	else
+	{
+		const bool snapped = SVP_BoneSnapshotXform(bone, bone_x);
 		xrCriticalSectionGuard guard(&Parent->UCalc_Mutex);
 		if (!Parent->LL_GetBoneVisible(bone))
 			return false;
@@ -764,6 +771,7 @@ float svp_hud_near_clearance(
 		vert_count = (u32)verts.size();
 		Fvector apex;
 		apex.mad(cone_origin, cone_axis, measure_front);
+		const float tan_half_sq = tan_half * tan_half;
 		float best = flt_max;
 		for (const Fvector& w : verts)
 		{
@@ -774,8 +782,9 @@ float svp_hud_near_clearance(
 				continue;
 			Fvector radial;
 			radial.mad(o, cone_axis, -axial);
-			const float tan_t = radial.magnitude() / axial;
-			if (_valid(tan_t) && _valid(axial) && tan_t < tan_half)
+			const float radial_sq = radial.square_magnitude();
+			const float limit_sq = axial * axial * tan_half_sq;
+			if (_valid(radial_sq) && _valid(axial) && radial_sq < limit_sq)
 				best = _min(best, axial);
 		}
 		return (_valid(best) && best < flt_max) ? _max(best, 0.f) : -1.f;

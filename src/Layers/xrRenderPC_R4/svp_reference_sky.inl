@@ -115,7 +115,8 @@ void CRenderTarget::scope_reference_sky_compare()
 	set_viewport_size(HW.pContext, 1.f, 1.f);
 	RCache.set_Element(sky.check->E[0]);
 	// The sample grid moves every frame, so a pixel that differs for another reason is not always sampled.
-	const float phase = float(Device.dwFrame % 16);
+	// Once verified the comparison runs every 16th frame, so the grid advances per comparison.
+	const float phase = float((svp_reference_sky_verdict().verified() ? Device.dwFrame / 16 : Device.dwFrame) % 16);
 	RCache.set_c("scope_reference_sky_phase", fmodf(phase * .25f, 1.f), fmodf(phase * .0625f, 1.f), 0.f, 0.f);
 	svp_reference_fullscreen(g_combine);
 	svp_reference_unbind();
@@ -177,8 +178,16 @@ bool CRenderTarget::phase_scope_reference_sky()
 	svp_reference_target(rt_scope_reference_raw, "$user$svp_reference_raw", Width, Height);
 	svp_reference_target(rt_scope_reference_sky_raw, "$user$svp_reference_sky_raw", Width, Height);
 
-	scope_reference_sky_draw(false);
-	scope_reference_sky_compare();
+	// The display-value draw only feeds the comparison, and the capture when the night-vision-off redraw
+	// is not wanted. A verified capture keeps being monitored (3 failed frames still reject it), but at
+	// every 16th frame instead of every frame: that is a full scope-size sky draw saved per frame.
+	extern Fvector4 ps_dev_param_8;
+	const bool captureNeedsDisplayDraw = capture && ps_dev_param_8.x < 1.f;
+	if (!svp_reference_sky_verdict().verified() || captureNeedsDisplayDraw || (Device.dwFrame & 15u) == 0)
+	{
+		scope_reference_sky_draw(false);
+		scope_reference_sky_compare();
+	}
 	if (capture)
 	{
 		scope_reference_sky_draw(true);

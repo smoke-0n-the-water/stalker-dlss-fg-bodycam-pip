@@ -418,6 +418,8 @@ public:
 	IC void set_Scissor(Irect* rect = NULL);
 
 	// constants
+	// The constant table of the bound shader stage set (read-only access for cached-constant fast paths).
+	ICF R_constant_table* get_ctable() const { return ctable; }
 	ICF R_constant* get_c(LPCSTR n)
 	{
 		if (ctable) return ctable->get(n);

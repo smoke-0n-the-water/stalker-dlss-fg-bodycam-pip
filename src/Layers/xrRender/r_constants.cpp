@@ -37,6 +37,50 @@ void R_constant_table::_copy(const R_constant_table& Other)
 #if defined(USE_DX10) || defined(USE_DX11)
 	m_CBTable = Other.m_CBTable;
 #endif
+	m_fast_cache_valid = false;
+}
+
+void R_constant_table::rebuild_fast_cache()
+{
+	m_handlers.clear_not_free();
+	c_svp_lens_object_light = nullptr;
+	c_scope_glass_probe_pos = nullptr;
+	c_scope_glass_probe_neg = nullptr;
+	c_svp_lens_probe_pos = nullptr;
+	c_svp_lens_probe_neg = nullptr;
+	c_ref_particle_transfer = nullptr;
+	c_physical_glass = nullptr;
+	c_scope_glass_surface_control = nullptr;
+	has_lens_light = false;
+	has_dx10_texture = false;
+
+	for (const ref_constant& ref : table)
+	{
+		R_constant* C = ref._get();
+		if (!C) continue;
+		if (C->handler)
+			m_handlers.push_back(C);
+#if defined(USE_DX10) || defined(USE_DX11)
+		if (C->type == RC_dx10texture)
+			has_dx10_texture = true;
+#endif
+		const char* nm = C->name.c_str();
+		if (!nm) continue;
+		if (nm[0] == 's')
+		{
+			if (0 == strcmp(nm, "svp_lens_object_light")) c_svp_lens_object_light = C;
+			else if (0 == strcmp(nm, "scope_glass_probe_positive")) c_scope_glass_probe_pos = C;
+			else if (0 == strcmp(nm, "scope_glass_probe_negative")) c_scope_glass_probe_neg = C;
+			else if (0 == strcmp(nm, "svp_lens_probe_positive")) c_svp_lens_probe_pos = C;
+			else if (0 == strcmp(nm, "svp_lens_probe_negative")) c_svp_lens_probe_neg = C;
+			else if (0 == strcmp(nm, "scope_reference_particle_transfer")) c_ref_particle_transfer = C;
+			else if (0 == strcmp(nm, "scope_reference_physical_glass")) c_physical_glass = C;
+			else if (0 == strcmp(nm, "scope_glass_surface_control")) c_scope_glass_surface_control = C;
+		}
+	}
+	has_lens_light = c_svp_lens_object_light || c_scope_glass_probe_pos || c_scope_glass_probe_neg
+		|| c_svp_lens_probe_pos || c_svp_lens_probe_neg;
+	m_fast_cache_valid = true;
 }
 
 
@@ -291,6 +335,7 @@ void R_constant_table::merge(R_constant_table* T)
 	for (u32 i = 0; i < T->m_CBTable.size(); ++i)
 		m_CBTable.push_back(T->m_CBTable[i]);
 #endif	//	USE_DX10
+	m_fast_cache_valid = false;
 }
 
 void R_constant_table::clear()
@@ -302,6 +347,18 @@ void R_constant_table::clear()
 #if defined(USE_DX10) || defined(USE_DX11)
 	m_CBTable.clear();
 #endif	//	
+	m_handlers.clear_not_free();
+	c_svp_lens_object_light = nullptr;
+	c_scope_glass_probe_pos = nullptr;
+	c_scope_glass_probe_neg = nullptr;
+	c_svp_lens_probe_pos = nullptr;
+	c_svp_lens_probe_neg = nullptr;
+	c_ref_particle_transfer = nullptr;
+	c_physical_glass = nullptr;
+	c_scope_glass_surface_control = nullptr;
+	has_lens_light = false;
+	has_dx10_texture = false;
+	m_fast_cache_valid = false;
 }
 
 BOOL R_constant_table::equal(R_constant_table& C)

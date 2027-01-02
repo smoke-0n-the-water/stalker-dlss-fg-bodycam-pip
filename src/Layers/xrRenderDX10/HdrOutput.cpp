@@ -91,17 +91,41 @@ HRESULT HdrOutput::Convert(ID3D11Device* device, ID3D11DeviceContext* context, I
         context->UpdateSubresource(m_constants.Get(), 0, nullptr, constants, 0, 0);
         m_white = whiteNits;
     }
-    ComPtr<ID3D11ShaderResourceView> view;
-    result = device->CreateShaderResourceView(source, nullptr, &view);
-    if (FAILED(result)) return result;
+    ID3D11ShaderResourceView* srv = nullptr;
+    UINT width = 0, height = 0;
+    for (const auto& entry : m_views)
+    {
+        if (entry.source.Get() == source && entry.view)
+        {
+            srv = entry.view.Get();
+            width = entry.width;
+            height = entry.height;
+            break;
+        }
+    }
+    if (!srv)
+    {
+        ComPtr<ID3D11ShaderResourceView> created;
+        result = device->CreateShaderResourceView(source, nullptr, &created);
+        if (FAILED(result)) return result;
+        D3D11_TEXTURE2D_DESC size{};
+        source->GetDesc(&size);
+        auto& slot = m_views[m_viewNext];
+        m_viewNext = (m_viewNext + 1) % (sizeof(m_views) / sizeof(m_views[0]));
+        slot.source = source;
+        slot.view = created;
+        slot.width = size.Width;
+        slot.height = size.Height;
+        srv = slot.view.Get();
+        width = size.Width;
+        height = size.Height;
+    }
 
-    D3D11_TEXTURE2D_DESC size{};
-    source->GetDesc(&size);
     context->CSSetShader(m_shader.Get(), nullptr, 0);
     context->CSSetConstantBuffers(0, 1, m_constants.GetAddressOf());
-    context->CSSetShaderResources(0, 1, view.GetAddressOf());
+    context->CSSetShaderResources(0, 1, &srv);
     context->CSSetUnorderedAccessViews(0, 1, &target, nullptr);
-    context->Dispatch((size.Width + 7) / 8, (size.Height + 7) / 8, 1);
+    context->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
     ID3D11UnorderedAccessView* noTarget{};
     ID3D11ShaderResourceView* noSource{};
     context->CSSetUnorderedAccessViews(0, 1, &noTarget, nullptr);
@@ -113,5 +137,13 @@ void HdrOutput::Reset()
 {
     m_shader.Reset();
     m_constants.Reset();
+    for (auto& entry : m_views)
+    {
+        entry.view.Reset();
+        entry.source.Reset();
+        entry.width = 0;
+        entry.height = 0;
+    }
+    m_viewNext = 0;
     m_white = -1.f;
 }

@@ -194,13 +194,14 @@ static cl_fog_plane binder_fog_plane;
 // fog-params
 class cl_fog_params : public R_constant_setup
 {
-	u32 marker;
+	u32 marker = u32(-1);
 	Fvector4 result;
 
 	virtual void setup(R_constant* C)
 	{
 		if (marker != Device.dwFrame)
 		{
+			marker = Device.dwFrame;
 			// Near/Far
 			float n = g_pGamePersistent->Environment().CurrentEnv->fog_near;
 			float f = g_pGamePersistent->Environment().CurrentEnv->fog_far;
@@ -216,13 +217,14 @@ static cl_fog_params binder_fog_params;
 // fog-color
 class cl_fog_color : public R_constant_setup
 {
-	u32 marker;
+	u32 marker = u32(-1);
 	Fvector4 result;
 
 	virtual void setup(R_constant* C)
 	{
 		if (marker != Device.dwFrame)
 		{
+			marker = Device.dwFrame;
 			CEnvDescriptor& desc = *g_pGamePersistent->Environment().CurrentEnv;
 			result.set(desc.fog_color.x, desc.fog_color.y, desc.fog_color.z, desc.fog_density);
 		}
@@ -234,13 +236,14 @@ static cl_fog_color binder_fog_color;
 
 static class cl_wind_params : public R_constant_setup
 {
-	u32 marker;
+	u32 marker = u32(-1);
 	Fvector4 result;
 
 	virtual void setup(R_constant* C)
 	{
 		if (marker != Device.dwFrame)
 		{
+			marker = Device.dwFrame;
 			CEnvDescriptor& E = *g_pGamePersistent->Environment().CurrentEnv;
 			result.set(E.wind_direction, E.wind_velocity, 0.0f, 0.0f);
 		}
@@ -254,10 +257,18 @@ static class cl_wind_params : public R_constant_setup
 // times
 class cl_times : public R_constant_setup
 {
+	float last_t = -1.f;
+	float last_sin = 0.f;
+
 	virtual void setup(R_constant* C)
 	{
 		float t = RDEVICE.fTimeGlobal;
-		RCache.set_c(C, t, t * 10, t / 10, _sin(t));
+		if (t != last_t)
+		{
+			last_t = t;
+			last_sin = _sin(t);
+		}
+		RCache.set_c(C, t, t * 10, t / 10, last_sin);
 	}
 };
 
@@ -557,13 +568,14 @@ static class cl_heatvision_args2 : public R_constant_setup
 // D-Light0
 class cl_sun0_color : public R_constant_setup
 {
-	u32 marker;
+	u32 marker = u32(-1);
 	Fvector4 result;
 
 	virtual void setup(R_constant* C)
 	{
 		if (marker != Device.dwFrame)
 		{
+			marker = Device.dwFrame;
 			CEnvDescriptor& desc = *g_pGamePersistent->Environment().CurrentEnv;
 			#if RENDER==R_R1 //Lumscale control for R1
 				result.set(desc.sun_color.x * ps_r2_sun_lumscale * ps_r2_sun_lumscale_color.x, desc.sun_color.y * ps_r2_sun_lumscale * ps_r2_sun_lumscale_color.y, desc.sun_color.z * ps_r2_sun_lumscale * ps_r2_sun_lumscale_color.z, 0);
@@ -579,13 +591,14 @@ static cl_sun0_color binder_sun0_color;
 
 class cl_sun0_dir_w : public R_constant_setup
 {
-	u32 marker;
+	u32 marker = u32(-1);
 	Fvector4 result;
 
 	virtual void setup(R_constant* C)
 	{
 		if (marker != Device.dwFrame)
 		{
+			marker = Device.dwFrame;
 			CEnvDescriptor& desc = *g_pGamePersistent->Environment().CurrentEnv;
 			result.set(desc.sun_dir.x, desc.sun_dir.y, desc.sun_dir.z, 0);
 		}
@@ -619,13 +632,14 @@ static cl_sun0_dir_e binder_sun0_dir_e;
 //
 class cl_amb_color : public R_constant_setup
 {
-	u32 marker;
+	u32 marker = u32(-1);
 	Fvector4 result;
 
 	virtual void setup(R_constant* C)
 	{
 		if (marker != Device.dwFrame)
 		{
+			marker = Device.dwFrame;
 			CEnvDescriptorMixer& desc = *g_pGamePersistent->Environment().CurrentEnv;
 			result.set(desc.ambient.x, desc.ambient.y, desc.ambient.z, desc.weight);
 		}
@@ -637,13 +651,14 @@ static cl_amb_color binder_amb_color;
 
 class cl_hemi_color : public R_constant_setup
 {
-	u32 marker;
+	u32 marker = u32(-1);
 	Fvector4 result;
 
 	virtual void setup(R_constant* C)
 	{
 		if (marker != Device.dwFrame)
 		{
+			marker = Device.dwFrame;
 			CEnvDescriptor& desc = *g_pGamePersistent->Environment().CurrentEnv;
 			result.set(desc.hemi_color.x, desc.hemi_color.y, desc.hemi_color.z, desc.hemi_color.w);
 		}
@@ -655,13 +670,14 @@ static cl_hemi_color binder_hemi_color;
 
 class cl_sky_color : public R_constant_setup
 {
-	u32 marker;
+	u32 marker = u32(-1);
 	Fvector4 result;
 
 	virtual void setup(R_constant* C)
 	{
 		if (marker != Device.dwFrame)
 		{
+			marker = Device.dwFrame;
 			CEnvDescriptor& desc = *g_pGamePersistent->Environment().CurrentEnv;
 			result.set(desc.sky_color.x, desc.sky_color.y, desc.sky_color.z, desc.sky_rotation);
 		}

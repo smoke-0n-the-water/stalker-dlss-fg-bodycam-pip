@@ -314,6 +314,22 @@ void CRenderTarget::scope_reference_capture_end()
 	scope_reference_raw_frame = Device.dwFrame;
 	scope_reference_raw_stamp = p.Stamp();
 	phase_scope_reference_nearblur();
+	svp_reference_unbind();
+	SetActive(true);
+	u_setrt(rt_Generic_0, rt_Generic_1, rt_Heat, baseZB);
+}
+
+// Run weapon DOF, highlight/glare filters, and the pinpoint laser dot AFTER scope_reference_capture_taa()
+// so r__svp_wpn_dof 1 reads the TAA-resolved rt_scope_reference_raw instead of an un-antialiased jittered capture
+// (which previously bypassed scope_reference_capture_taa() and made the scope lens grainy/aliased).
+void CRenderTarget::scope_reference_capture_finalize()
+{
+	auto* main = RImplementation.TargetMain;
+	if (this != RImplementation.TargetSVP || !main || !rt_scope_reference_raw ||
+		scope_reference_raw_frame != Device.dwFrame ||
+		scope_reference_raw_stamp != main->scope_reference_packet.Stamp())
+		return;
+	const auto& p = main->scope_reference_packet;
 	phase_scope_reference_weapon_dof();
 	phase_scope_reference_filters(scope_reference_image(), p.threshold, p.range, p.contrast);
 	// Composite the isolated pinpoint laser impact dot AFTER highlight/lens-flare filters
@@ -393,7 +409,7 @@ bool CRenderTarget::phase_scope_reference_ocular()
 		s_scope_reference_tonemap.create("scope_reference_tonemap");
 	if (!t_scope_reference_ocular)
 		t_scope_reference_ocular.create("$user$svp_reference_ocular_input");
-	t_scope_reference_ocular->surface_set(rt_scope_reference_ocular->pSurface);
+	svp_alias_to_target(t_scope_reference_ocular, rt_scope_reference_ocular);
 	scope_reference_composited_frame = Device.dwFrame;
 	return true;
 }

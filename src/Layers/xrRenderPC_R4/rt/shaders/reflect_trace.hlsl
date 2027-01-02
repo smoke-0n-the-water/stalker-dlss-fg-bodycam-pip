@@ -189,19 +189,23 @@ void main(uint2 id : SV_DispatchThreadID)
 	}
 	const float before = length(toSurface);
 
-	// Not for the gun: its rays start inside the player's own head, and people alone would have to be made ready for it.
-	MovingHit moving = (MovingHit)0;
-	moving.t = ray.TMax;
-	if (!gun)
-		moving = TraceMoving(ray, before, spread);
-	const bool hitsMoving = moving.t < ray.TMax;
-
+	// Trace the static scene first so the dynamic Moving TLAS trace can be clamped to the static hit
+	// distance, letting BVH hardware skip every character/object behind the nearest wall.
 	// The ground is drawn a little below its triangles (parallax) and decals lie above it, so a ray can start under
 	// them. It goes on through whatever it meets from behind, unless that is seen from both sides, like a leaf.
 	// Most walls are two triangles in the same place, one for each side, and the ray may find either: before it goes on it
 	// looks right there for the one that faces it. Else walls have holes, in triangles and in specks.
 	bool twin = false;
 	float past = 0.0;
+	bool sceneHit = false;
+	bool sceneResolved = false;
+	float sceneT = 1000.0;
+	float firstBackLimit = 1000.0;
+	bool hadBack = false;
+	uint hitInst = 0u, hitGeom = 0u, hitPrim = 0u, hitContrib = 0u;
+	float2 hitBary = 0.0;
+	float3x4 hitW2O = (float3x4)0;
+	uint2 hitTri = 0u;
 	for (uint i = 0; i < SKIPS * 2; ++i)
 	{
 		RayQuery<RAY_FLAG_NONE> q;
@@ -209,9 +213,8 @@ void main(uint2 id : SV_DispatchThreadID)
 		while (q.Proceed())
 			if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
 			{
-				const uint mesh = q.CandidateInstanceID() + q.CandidateGeometryIndex();
-				if (StopsRay(mesh, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), (before + q.CandidateTriangleRayT()) * spread,
-				             LoadTriangle(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex()), key))
+				if (StopsRayLazy(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(),
+				                 q.CandidateTriangleBarycentrics(), (before + q.CandidateTriangleRayT()) * spread, key))
 					q.CommitNonOpaqueTriangleHit();
 			}
 		const bool hit = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
@@ -223,32 +226,33 @@ void main(uint2 id : SV_DispatchThreadID)
 			ray.TMax = 1000.0;
 			continue;
 		}
-		// a real door wins over its box, which can be a little thicker
-		if (hitsMoving && (!hit || moving.t < t + (q.CommittedInstanceID() == DoorMesh ? 0.25 : 0.0)))
-		{
-			Output[id] = Streaked(ray, before, spread, ShadeMoving(ray, moving, before, spread, key));
-			return;
-		}
 		if (!hit)
 		{
-			Output[id] = Streaked(ray, before, spread, float4(0.0, 0.0, 0.0, SKY));
-			return;
+			sceneResolved = true;
+			break;
 		}
-		const uint2 tri = LoadTriangle(q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex());
+		const uint inst = q.CommittedInstanceID();
+		const uint geom = q.CommittedGeometryIndex();
+		const uint prim = q.CommittedPrimitiveIndex();
+		const uint2 tri = LoadTriangle(inst, geom, prim);
 		if (q.CommittedTriangleFrontFace() || (tri.x >> 31) != 0u)
 		{
-			const bool leaf = q.CommittedInstanceContributionToHitGroupIndex() == 1u && ((tri.x >> 24) & 127u) < 127u;
-			float3 albedo = FlatAlbedo(tri);
-			float4 color;
-			if (SampleTexture(q.CommittedInstanceID() + q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics(), (before + t) * spread, color))
-			{
-				// with TreeMask LIGHT_RAYS a tree keeps some of its leaves here as whole triangles: no texture between the leaves
-				const float solid = (tri.x >> 31) != 0u && !leaf ? smoothstep(0.2, 0.6, color.a) : 1.0;
-				albedo = lerp(albedo, min(pow(saturate(color.rgb), 2.2), 0.9), solid);
-			}
-			const float3 light = ShadeHit(ray.Origin + ray.Direction * t, ray.Direction, HitNormal(tri, (float3x3)q.CommittedWorldToObject3x4()), albedo, key, 0.6, 0.03, leaf ? 0.5 : 0.0);
-			Output[id] = Streaked(ray, before, spread, float4(min(max(light, 0.0), 1000.0), max(t, 0.01)));
-			return;
+			sceneHit = true;
+			sceneResolved = true;
+			sceneT = t;
+			hitInst = inst;
+			hitGeom = geom;
+			hitPrim = prim;
+			hitContrib = q.CommittedInstanceContributionToHitGroupIndex();
+			hitBary = q.CommittedTriangleBarycentrics();
+			hitW2O = q.CommittedWorldToObject3x4();
+			hitTri = tri;
+			break;
+		}
+		if (!hadBack)
+		{
+			firstBackLimit = t + (inst == DoorMesh ? 0.25 : 0.0);
+			hadBack = true;
 		}
 		const float slack = 0.002 + t * 1e-4;
 		twin = true;
@@ -256,5 +260,44 @@ void main(uint2 id : SV_DispatchThreadID)
 		ray.TMin = max(t - slack, ray.TMin);
 		ray.TMax = past;
 	}
-	Output[id] = 0.0; // only backs: inside something, the installed reflection stays
+
+	// Not for the gun: its rays start inside the player's own head, and people alone would have to be made ready for it.
+	if (!gun)
+	{
+		// a real door wins over its box, which can be a little thicker
+		const float movingLimit = sceneResolved ? (sceneHit ? sceneT + (hitInst == DoorMesh ? 0.25 : 0.0) : 1000.0) : firstBackLimit;
+		RayDesc movingRay;
+		movingRay.Origin = ray.Origin;
+		movingRay.Direction = ray.Direction;
+		movingRay.TMin = 0.0;
+		movingRay.TMax = movingLimit;
+		const MovingHit moving = TraceMoving(movingRay, before, spread);
+		if (moving.t < movingLimit)
+		{
+			Output[id] = Streaked(movingRay, before, spread, ShadeMoving(movingRay, moving, before, spread, key));
+			return;
+		}
+	}
+
+	if (!sceneResolved)
+	{
+		Output[id] = 0.0; // only backs: inside something, the installed reflection stays
+		return;
+	}
+	if (!sceneHit)
+	{
+		Output[id] = Streaked(ray, before, spread, float4(0.0, 0.0, 0.0, SKY));
+		return;
+	}
+	const bool leaf = hitContrib == 1u && ((hitTri.x >> 24) & 127u) < 127u;
+	float3 albedo = FlatAlbedo(hitTri);
+	float4 color;
+	if (SampleTexture(hitInst + hitGeom, hitPrim, hitBary, (before + sceneT) * spread, color))
+	{
+		// with TreeMask LIGHT_RAYS a tree keeps some of its leaves here as whole triangles: no texture between the leaves
+		const float solid = (hitTri.x >> 31) != 0u && !leaf ? smoothstep(0.2, 0.6, color.a) : 1.0;
+		albedo = lerp(albedo, min(pow(saturate(color.rgb), 2.2), 0.9), solid);
+	}
+	const float3 light = ShadeHit(ray.Origin + ray.Direction * sceneT, ray.Direction, HitNormal(hitTri, (float3x3)hitW2O), albedo, key, 0.6, 0.03, leaf ? 0.5 : 0.0);
+	Output[id] = Streaked(ray, before, spread, float4(min(max(light, 0.0), 1000.0), max(sceneT, 0.01)));
 }

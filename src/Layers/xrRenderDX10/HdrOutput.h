@@ -23,5 +23,14 @@ public:
 private:
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> m_shader;
     Microsoft::WRL::ComPtr<ID3D11Buffer> m_constants;
+    struct CachedView
+    {
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> source;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+        UINT width{0};
+        UINT height{0};
+    };
+    CachedView m_views[6];
+    size_t m_viewNext{0};
     float m_white{-1.f};
 };
