@@ -139,6 +139,7 @@ struct bus_pass_clock
 static xr_vector<bus_pass_clock> g_bus_pass_clocks;
 static u32 g_bus_pass_clock_frame = 0;
 static u32 g_bus_targets_serial = 0;
+static u32 g_bus_pass_enable_serial = 0;
 static bool g_bus_targets_enabled = false;
 
 ENGINE_API const ShaderBus::lane* ShaderBus::hotness_lane = nullptr;
@@ -2593,7 +2594,7 @@ bool ShaderBus::enable_pass(u32 token, bool on)
 	if (on)
 		++p.enables;
 	p.enabled = on;
-	++g_bus_targets_serial;
+	++g_bus_pass_enable_serial;
 	return true;
 }
 
@@ -2653,6 +2654,23 @@ u32 ShaderBus::targets_serial()
 {
 	xrCriticalSectionGuard guard(&g_bus_lock);
 	return g_bus_targets_serial;
+}
+
+u32 ShaderBus::pass_enable_serial()
+{
+	xrCriticalSectionGuard guard(&g_bus_lock);
+	return g_bus_pass_enable_serial;
+}
+
+bool ShaderBus::pass_enable_state(const shared_str& id, bool& enabled, u32& enables)
+{
+	xrCriticalSectionGuard guard(&g_bus_lock);
+	const int entry = bus_pass_find(id);
+	if (entry < 0 || g_bus_passes[entry].released)
+		return false;
+	enabled = g_bus_passes[entry].enabled;
+	enables = g_bus_passes[entry].enables;
+	return true;
 }
 
 void ShaderBus::targets_copy(xr_vector<target_spec>& targets, xr_vector<pass_spec>& passes)

@@ -377,9 +377,9 @@ bool StreamlineIntegration::AfterPresent(ID3D12Fence** inputFence, UINT64& input
     *inputFence = nullptr;
     inputFenceValue = 0;
     m_presentedFrames = 0;
-    // Do not keep querying a failed FG plugin after successful recovery. Reflex
-    // and ordinary proxy presentation remain active; FG statistics are unavailable.
-    if (m_failed && !m_enabled) return true;
+    // Do not keep querying a failed FG plugin after successful recovery, or poll steady-state FG-off
+    // frames once capabilities are known (Reflex remains active via BeginFrame/markers).
+    if (!m_enabled && (m_failed || (!m_diagnosticPresents && m_framesMax > 0))) return true;
     sl::DLSSGState state{};
     // A warning is not a failed Present. Still require usable output: alternative
     // runtimes may return a warning without filling the state/fence fields.

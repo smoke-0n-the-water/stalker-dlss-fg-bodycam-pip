@@ -18,12 +18,12 @@ bool SamplePicture(uint texture, float2 uv, float uvPerMetre, float width, out f
 	color = 0.0;
 	if (texture == NO_TEXTURE)
 		return false;
-	const uint at = PictureOf[texture];
-	if (at == NOT_LOADED)
+	const uint packed = PictureOf[texture];
+	if (packed == NOT_LOADED)
 		return false;
-	uint w, h, levels;
-	Textures[NonUniformResourceIndex(at)].GetDimensions(0, w, h, levels);
-	color = Textures[NonUniformResourceIndex(at)].SampleLevel(Repeat, uv, log2(max(width * uvPerMetre * float(max(w, h)), 1.0)));
+	const uint at = packed & 0xFFFFu;
+	const float maxDim = float(packed >> 16);
+	color = Textures[NonUniformResourceIndex(at)].SampleLevel(Repeat, uv, log2(max(width * uvPerMetre * maxDim, 1.0)));
 	return true;
 }
 
@@ -42,6 +42,16 @@ bool StopsRay(uint mesh, uint primitive, float2 bary, float width, uint2 tri, ui
 	float4 color;
 	if ((MeshTextures[mesh] & BLENDED) != 0u || !SampleTexture(mesh, primitive, bary, width, color))
 		return Blocks(tri, ray, primitive);
+	return color.a >= 0.5;
+}
+
+// Same as StopsRay, loading the triangle record only on the fallback path (no texture or blended).
+bool StopsRayLazy(uint inst, uint geom, uint primitive, float2 bary, float width, uint ray)
+{
+	const uint mesh = inst + geom;
+	float4 color;
+	if ((MeshTextures[mesh] & BLENDED) != 0u || !SampleTexture(mesh, primitive, bary, width, color))
+		return Blocks(LoadTriangle(inst, geom, primitive), ray, primitive);
 	return color.a >= 0.5;
 }
 

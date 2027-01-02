@@ -704,7 +704,17 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 
 		svp_stats::cpu_begin(svp_stats::CPU_MISC);
 		svp_stats::section_begin(svp_stats::SEC_D_CAPTURE);
-		TargetSVP->phase_svp_capture(); // SVP combined color -> rt_secondVP, ready for the main lens
+		// In Reference Scope mode, the ocular reads rt_scope_reference_raw/filter directly and never samples
+		// rt_secondVP unless r__scope_debug is enabled; skip the 6-pass classic nearblur + copy on those frames.
+		extern ECORE_API int scope_debug;
+		const bool skip_classic_capture = !scope_debug && TargetMain && TargetMain->scope_reference_current()
+			&& TargetSVP->scope_reference_raw_frame == Device.dwFrame
+			&& TargetSVP->scope_reference_raw_stamp == TargetMain->scope_reference_packet.Stamp()
+			&& Device.m_SecondViewport.eyepiece.radius > EPS
+			&& Device.m_SecondViewport.svp_camera_frame == Device.dwFrame
+			&& Device.m_SecondViewport.svp_lens_frame == Device.dwFrame;
+		if (!skip_classic_capture)
+			TargetSVP->phase_svp_capture(); // SVP combined color -> rt_secondVP, ready for the main lens
 
 		// The real reflex mesh draws through the objective after SVP post processing
 		Device.m_SecondViewport.svp_reflex_capture_ok = false;

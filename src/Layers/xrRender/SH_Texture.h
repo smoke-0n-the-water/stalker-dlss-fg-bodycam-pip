@@ -93,6 +93,10 @@ public:
 	// creating views. Shaders bound by name then read the other storage.
 	bool surface_is(const ID3DBaseTexture* surf) const { return pSurface == surf; }
 	void surface_swap(CTexture& other);
+#if defined(USE_DX10) || defined(USE_DX11)
+	// Fast alias bind: reuses an already-created SRV without recreating D3D11 views or calling GetDesc when knownDesc is supplied.
+	void bind_existing_view(ID3DBaseTexture* surf, ID3DShaderResourceView* view, const D3D_TEXTURE2D_DESC* knownDesc = nullptr);
+#endif
 
 	IC BOOL isUser() { return flags.bUser; }
 	IC u32 get_Width()

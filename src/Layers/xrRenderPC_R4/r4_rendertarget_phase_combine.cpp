@@ -887,10 +887,22 @@ void CRenderTarget::phase_combine()
 		phase_ssfx_taa();
 		scope_reference_capture_taa(); // the Reference capture was taken before this TAA
 	}
+	scope_reference_capture_finalize();
+
+	// When Reference Scope captured this SVP frame and the debug inspector is off, the ocular
+	// composites directly from rt_scope_reference_raw/filter and never reads classic SVP post/combine_2/rt_secondVP.
+	extern ECORE_API int scope_debug;
+	const bool svp_ref_skip_classic = svp_pass && !scope_debug
+		&& RImplementation.TargetMain && RImplementation.TargetMain->scope_reference_current()
+		&& scope_reference_raw_frame == Device.dwFrame
+		&& scope_reference_raw_stamp == RImplementation.TargetMain->scope_reference_packet.Stamp()
+		&& Device.m_SecondViewport.eyepiece.radius > EPS
+		&& Device.m_SecondViewport.svp_camera_frame == Device.dwFrame
+		&& Device.m_SecondViewport.svp_lens_frame == Device.dwFrame;
 
 	// pip r__svp_skip_motionblur drops motion blur on the scope pass, magnified blur is an artifact
 	if (RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0 && !svp_dlss_skip_aa
-		&& !(svp_pass && ps_r__svp_skip_motionblur))
+		&& !(svp_pass && ps_r__svp_skip_motionblur) && !svp_ref_skip_classic)
 	{
 		PIX_EVENT(phase_ssfx_motion_blur);
 		phase_ssfx_motion_blur();
@@ -940,7 +952,7 @@ void CRenderTarget::phase_combine()
 
 	// Compute blur textures for the SVP post effects without changing the DLSS input
 	// Off keeps the stock IsSVPFrame skip
-	if ((Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp) || !Device.m_SecondViewport.IsSVPFrame())
+	if (!svp_ref_skip_classic && ((Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp) || !Device.m_SecondViewport.IsSVPFrame()))
 	{
 		PIX_EVENT(phase_blur);
 		timers.begin(svp_stats::SEC_C_BLUR);
@@ -949,23 +961,26 @@ void CRenderTarget::phase_combine()
 	}
 
 	//Compute bloom (new)
-	if (RImplementation.o.ssfx_bloom)
+	if (!svp_ref_skip_classic)
 	{
-		// pip run bloom on the SVP pass too so magnified bright sources flare (per-target buffers)
-		if ((Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && ps_r__svp_bloom)
-			|| !Device.m_SecondViewport.IsSVPFrame())
+		if (RImplementation.o.ssfx_bloom)
 		{
-			timers.begin(svp_stats::SEC_C_BLOOM);
-			phase_ssfx_bloom();
-			timers.end(svp_stats::SEC_C_BLOOM);
+			// pip run bloom on the SVP pass too so magnified bright sources flare (per-target buffers)
+			if ((Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && ps_r__svp_bloom)
+				|| !Device.m_SecondViewport.IsSVPFrame())
+			{
+				timers.begin(svp_stats::SEC_C_BLOOM);
+				phase_ssfx_bloom();
+				timers.end(svp_stats::SEC_C_BLOOM);
+			}
+			else
+				HW.pContext->ClearRenderTargetView(rt_ssfx_bloom1->pRT, ColorRGBA);
 		}
 		else
-			HW.pContext->ClearRenderTargetView(rt_ssfx_bloom1->pRT, ColorRGBA);
-	}
-	else
-	{
-		PIX_EVENT(phase_pp_bloom);
-		phase_pp_bloom();
+		{
+			PIX_EVENT(phase_pp_bloom);
+			phase_pp_bloom();
+		}
 	}
 	
 	// pip dof/lut run in the SVP combine AND again over the composited lens in the main pass, the
@@ -989,7 +1004,7 @@ void CRenderTarget::phase_combine()
 	const bool lean_lut = (ps_r__pp_lean != 0) && lean_lut_identity();
 	if (lean_lut)
 		svp_counters.lean_flags |= svp_stats::LEAN_LUT;
-	else
+	else if (!svp_ref_skip_classic)
 	{
 		PIX_EVENT(phase_lut);
 		timers.begin(svp_stats::SEC_C_LUT);
@@ -1036,7 +1051,7 @@ void CRenderTarget::phase_combine()
 	}
 
     //SMAA
-	if (ps_smaa_quality && !postAfterUpscale && !dlss::Active() && !svp_dlss_skip_aa) // pip skip on the DLSS SVP pass (eval reconstructs)
+	if (ps_smaa_quality && !postAfterUpscale && !dlss::Active() && !svp_dlss_skip_aa && !svp_ref_skip_classic) // pip skip on the DLSS SVP pass (eval reconstructs)
 	{
         PIX_EVENT(SMAA);
         phase_smaa();
@@ -1109,7 +1124,7 @@ void CRenderTarget::phase_combine()
 
 
 	timers.begin(svp_stats::SEC_C_COMBINE2);
-	if (1)
+	if (!svp_ref_skip_classic)
 	{
 		PIX_EVENT_C(combine_2, dx10_marker_combine);
 		//
@@ -1217,7 +1232,7 @@ void CRenderTarget::phase_combine()
 	timers.end(svp_stats::SEC_C_COMBINE2);
 	RCache.set_Stencil(FALSE);
 
-	if (RImplementation.o.dx11_hdr10) {
+	if (RImplementation.o.dx11_hdr10 && !svp_ref_skip_classic) {
 		// TODO: we should be able to avoid a copy if both are enabled
 		if (ps_r4_hdr10_bloom_on) {
 			PIX_EVENT(phase_hdr10_bloom);
@@ -1265,7 +1280,7 @@ void CRenderTarget::phase_combine()
 	//*** exposure-pipeline-clear
 	{
 		std::swap(rt_LUM_pool[0], rt_LUM_pool[1]);
-		if (this == RImplementation.TargetMain) // svp: the eye adaptation for the pupil model (svp_eye_adaptation.h)
+		if (this == RImplementation.TargetMain && Device.true_pip_on) // svp: the eye adaptation for the pupil model (svp_eye_adaptation.h)
 			SvpEyeAdaptation::Capture(rt_LUM_pool[0]->pSurface);
 		t_LUM_src->surface_set(NULL);
 		t_LUM_dest->surface_set(NULL);

@@ -266,11 +266,14 @@ public:
 	// pip zero the lens lighting constants for an object without lighting
 	ICF void svp_clear_lens_object_light()
 	{
-		RCache.set_c("svp_lens_object_light", 0.f, 0.f, 0.f, 0.f);
-		RCache.set_c("scope_glass_probe_positive", 0.f, 0.f, 0.f, 0.f);
-		RCache.set_c("scope_glass_probe_negative", 0.f, 0.f, 0.f, 0.f);
-		RCache.set_c("svp_lens_probe_positive", 0.f, 0.f, 0.f, 0.f);
-		RCache.set_c("svp_lens_probe_negative", 0.f, 0.f, 0.f, 0.f);
+		R_constant_table* ct = RCache.get_ctable();
+		if (!ct || !ct->has_lens_light)
+			return;
+		if (ct->c_svp_lens_object_light) RCache.set_c(ct->c_svp_lens_object_light, 0.f, 0.f, 0.f, 0.f);
+		if (ct->c_scope_glass_probe_pos) RCache.set_c(ct->c_scope_glass_probe_pos, 0.f, 0.f, 0.f, 0.f);
+		if (ct->c_scope_glass_probe_neg) RCache.set_c(ct->c_scope_glass_probe_neg, 0.f, 0.f, 0.f, 0.f);
+		if (ct->c_svp_lens_probe_pos) RCache.set_c(ct->c_svp_lens_probe_pos, 0.f, 0.f, 0.f, 0.f);
+		if (ct->c_svp_lens_probe_neg) RCache.set_c(ct->c_svp_lens_probe_neg, 0.f, 0.f, 0.f, 0.f);
 	}
 
 	ICF void apply_object(IRenderable* O)
@@ -286,21 +289,31 @@ public:
 		o_hemi = 0.75f * LT.get_hemi();
 		//o_hemi						= 0.5f*LT.get_hemi			()	;
 		o_sun = 0.75f * LT.get_sun();
-		const float lens_hemi = 0.75f * LT.get_hemi_target();
-		// The smoothed sun: the raw one is a 0/1 ray test that flickers under partial cover.
-		const float lens_sun = 0.75f * LT.get_sun();
-		RCache.set_c("svp_lens_object_light", lens_hemi, lens_sun, 1.f, 0.f);
-		const float* lens_cube = LT.get_hemi_cube_target();
-        RCache.set_c("scope_glass_probe_positive",
-            lens_cube[CROS_impl::CUBE_FACE_POS_X],lens_cube[CROS_impl::CUBE_FACE_POS_Y],lens_cube[CROS_impl::CUBE_FACE_POS_Z],0.f);
-        RCache.set_c("scope_glass_probe_negative",
-            lens_cube[CROS_impl::CUBE_FACE_NEG_X],lens_cube[CROS_impl::CUBE_FACE_NEG_Y],lens_cube[CROS_impl::CUBE_FACE_NEG_Z],0.f);
-		RCache.set_c("svp_lens_probe_positive",
-			lens_cube[CROS_impl::CUBE_FACE_POS_X], lens_cube[CROS_impl::CUBE_FACE_POS_Y],
-			lens_cube[CROS_impl::CUBE_FACE_POS_Z], 0.f);
-		RCache.set_c("svp_lens_probe_negative",
-			lens_cube[CROS_impl::CUBE_FACE_NEG_X], lens_cube[CROS_impl::CUBE_FACE_NEG_Y],
-			lens_cube[CROS_impl::CUBE_FACE_NEG_Z], 0.f);
+		if (R_constant_table* ct = RCache.get_ctable(); ct && ct->has_lens_light)
+		{
+			if (ct->c_svp_lens_object_light)
+			{
+				const float lens_hemi = 0.75f * LT.get_hemi_target();
+				const float lens_sun = 0.75f * LT.get_sun();
+				RCache.set_c(ct->c_svp_lens_object_light, lens_hemi, lens_sun, 1.f, 0.f);
+			}
+			if (ct->c_scope_glass_probe_pos || ct->c_scope_glass_probe_neg || ct->c_svp_lens_probe_pos || ct->c_svp_lens_probe_neg)
+			{
+				const float* lens_cube = LT.get_hemi_cube_target();
+				if (ct->c_scope_glass_probe_pos)
+					RCache.set_c(ct->c_scope_glass_probe_pos,
+						lens_cube[CROS_impl::CUBE_FACE_POS_X], lens_cube[CROS_impl::CUBE_FACE_POS_Y], lens_cube[CROS_impl::CUBE_FACE_POS_Z], 0.f);
+				if (ct->c_scope_glass_probe_neg)
+					RCache.set_c(ct->c_scope_glass_probe_neg,
+						lens_cube[CROS_impl::CUBE_FACE_NEG_X], lens_cube[CROS_impl::CUBE_FACE_NEG_Y], lens_cube[CROS_impl::CUBE_FACE_NEG_Z], 0.f);
+				if (ct->c_svp_lens_probe_pos)
+					RCache.set_c(ct->c_svp_lens_probe_pos,
+						lens_cube[CROS_impl::CUBE_FACE_POS_X], lens_cube[CROS_impl::CUBE_FACE_POS_Y], lens_cube[CROS_impl::CUBE_FACE_POS_Z], 0.f);
+				if (ct->c_svp_lens_probe_neg)
+					RCache.set_c(ct->c_svp_lens_probe_neg,
+						lens_cube[CROS_impl::CUBE_FACE_NEG_X], lens_cube[CROS_impl::CUBE_FACE_NEG_Y], lens_cube[CROS_impl::CUBE_FACE_NEG_Z], 0.f);
+			}
+		}
 		//--DSR-- HeatVision_start
 		float hotness = O->GetHotness();
 		o_hotness_own = ShaderBus::object_hotness(O->renderable.bus_values, hotness);

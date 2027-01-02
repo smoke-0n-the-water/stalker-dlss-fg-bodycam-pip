@@ -212,8 +212,23 @@ public:
 	typedef xr_vector<cb_table_record> cb_table;
 	cb_table m_CBTable;
 #endif	//	USE_DX10
+
+	// Precomputed hot-path constant cache (built once per finalized table via ensure_fast_cache()).
+	xr_vector<R_constant*> m_handlers;
+	R_constant* c_svp_lens_object_light = nullptr;
+	R_constant* c_scope_glass_probe_pos = nullptr;
+	R_constant* c_scope_glass_probe_neg = nullptr;
+	R_constant* c_svp_lens_probe_pos = nullptr;
+	R_constant* c_svp_lens_probe_neg = nullptr;
+	R_constant* c_ref_particle_transfer = nullptr;
+	R_constant* c_physical_glass = nullptr;
+	R_constant* c_scope_glass_surface_control = nullptr;
+	bool has_lens_light = false;
+	bool has_dx10_texture = false;
+	bool m_fast_cache_valid = false;
 private:
 	void fatal(LPCSTR s, LPCSTR name);
+	void rebuild_fast_cache();
 
 #if defined(USE_DX10) || defined(USE_DX11)
 	BOOL parseConstants(ID3DShaderReflectionConstantBuffer* pTable, u32 destination);
@@ -232,6 +247,7 @@ public:
 	void merge(R_constant_table* C);
 	R_constant* get(LPCSTR name); // slow search
 	R_constant* get(shared_str& name); // fast search
+	IC void ensure_fast_cache() { if (!m_fast_cache_valid) rebuild_fast_cache(); }
 
 	BOOL equal(R_constant_table& C);
 	BOOL equal(R_constant_table* C) { return equal(*C); }

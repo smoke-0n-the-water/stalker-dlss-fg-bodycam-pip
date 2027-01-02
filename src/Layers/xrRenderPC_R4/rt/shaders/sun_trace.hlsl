@@ -46,8 +46,8 @@ float Blocker(RayDesc ray, float width, uint key, uint cull)
 			const uint mesh = q.CandidateInstanceID() + q.CandidateGeometryIndex();
 			// glass and other see-through things cast none; the shadow maps do without them as well
 			if ((MeshTextures[mesh] & BLENDED) == 0u &&
-			    StopsRay(mesh, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), width,
-			             LoadTriangle(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex()), key))
+			    StopsRayLazy(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(),
+			                 q.CandidateTriangleBarycentrics(), width, key))
 				q.CommitNonOpaqueTriangleHit();
 		}
 	return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? max(q.CommittedRayT(), 0.01) : 0.0;

@@ -104,6 +104,21 @@ bool CSkeletonX::SVP_BoneSnapshotXform(u16 bone, Fmatrix& out)
 #endif
 }
 
+bool CSkeletonX::SVP_BoneSnapshotXformVisible(u16 bone, Fmatrix& out, bool& visible)
+{
+#if RENDER == R_R4
+	SSvpHudBoneSnapshot* snapshot = svp_hud_bones_of(Parent);
+	if (!Parent || s_svp_hud_bone_frame != Device.dwFrame || !snapshot
+		|| bone >= snapshot->bones.size() || bone >= 64)
+		return false;
+	out = snapshot->bones[bone].mRenderTransform;
+	visible = (snapshot->visible & (u64(1) << bone)) != 0;
+	return true;
+#else
+	return false;
+#endif
+}
+
 bool CSkeletonX::SVP_BoneSnapshotXform(const IKinematics* owner, u16 bone, Fmatrix& out)
 {
 #if RENDER == R_R4
@@ -183,9 +198,9 @@ bool CSkeletonX::ScopeSurfaceGeometry(std::vector<scope_surface_vertex>& vertice
 void CSkeletonX::BindScopeSurfaceFrames(CBoneInstance* render_bones)
 {
 #if RENDER == R_R4
-	// Every skinned draw gets here; interned once instead of a locked name lookup per draw.
-	static shared_str control("scope_glass_surface_control");
-	if (!RCache.get_c(control))
+	// Every skinned draw gets here; O(1) cached pointer check on the active constant table.
+	R_constant* control = RCache.get_ctable() ? RCache.get_ctable()->c_scope_glass_surface_control : nullptr;
+	if (!control)
 		return;
 	// Always reset on the actual draw. No ADS packet or previous gun can supply
 	// a stale hip-fire frame, and unsupported assets retain native normals.

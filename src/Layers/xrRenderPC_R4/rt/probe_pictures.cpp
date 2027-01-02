@@ -158,7 +158,11 @@ bool ProbePictures::Copy(u32 index)
 {
 	Entry& e = m_entries[index];
 	if (!e.users || e.have >= e.limit) return false;
-	ID3D11Texture2D* from = Loaded(*e.texture._get());
+	CTexture* tex = e.texture._get();
+	if (!tex || tex->IsLoading()) return false;
+	ID3D11ShaderResourceView* srv = tex->get_SRView();
+	if (!srv || srv == e.lastSrv) return false;
+	ID3D11Texture2D* from = Loaded(*tex);
 	if (!from) return false;
 	D3D11_TEXTURE2D_DESC d;
 	from->GetDesc(&d);
@@ -167,7 +171,9 @@ bool ProbePictures::Copy(u32 index)
 	if (FirstMip(d, e.limit, first, bytes))
 	{
 		const u32 have = _max(d.Width, d.Height) >> first;
-		if (have > e.have && m_bytes[e.level] - e.bytes + bytes <= (e.level ? kLevelBytes : kMovingBytes))
+		if (have <= e.have)
+			e.lastSrv = srv;
+		else if (m_bytes[e.level] - e.bytes + bytes <= (e.level ? kLevelBytes : kMovingBytes))
 		{
 			D3D11_TEXTURE2D_DESC s = d;
 			s.Width = _max(d.Width >> first, 1u);
@@ -184,9 +190,14 @@ bool ProbePictures::Copy(u32 index)
 				m_bytes[e.level] += bytes - e.bytes;
 				e.bytes = bytes;
 				e.have = have;
+				e.lastSrv = srv;
 				copied = true;
 			}
 		}
+	}
+	else
+	{
+		e.lastSrv = srv;
 	}
 	from->Release();
 	return copied;

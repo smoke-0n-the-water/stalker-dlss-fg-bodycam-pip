@@ -3,7 +3,7 @@
 
 namespace AIAsyncPrepare
 {
-Task::Task() : m_function(nullptr), m_context(nullptr), m_status(static_cast<LONG>(TaskStatus::Idle))
+Task::Task() : m_function(nullptr), m_context(nullptr), m_status(static_cast<u8>(TaskStatus::Idle))
 {}
 
 Task::~Task()
@@ -18,7 +18,7 @@ bool Task::submit(prepare_function function, void* context)
 
 	m_function = function;
 	m_context = context;
-	InterlockedExchange(&m_status, static_cast<LONG>(TaskStatus::Running));
+	m_status.store(static_cast<u8>(TaskStatus::Running), std::memory_order_release);
 
 	// Prepare work is speculative and has a scheduler-sized window before commit.
 	// Keep it below frame-critical high-priority lanes so render/audio/simulation
@@ -26,7 +26,7 @@ bool Task::submit(prepare_function function, void* context)
 	if (xr_jobs::submit(&Task::worker_entry, this, &m_group, xr_jobs::priority::normal))
 		return true;
 
-	InterlockedExchange(&m_status, static_cast<LONG>(TaskStatus::Idle));
+	m_status.store(static_cast<u8>(TaskStatus::Idle), std::memory_order_release);
 	m_function = nullptr;
 	m_context = nullptr;
 	return false;
@@ -34,8 +34,7 @@ bool Task::submit(prepare_function function, void* context)
 
 TaskStatus Task::status() const
 {
-	return static_cast<TaskStatus>(InterlockedCompareExchange(
-		const_cast<LONG*>(&m_status), 0, 0));
+	return static_cast<TaskStatus>(m_status.load(std::memory_order_acquire));
 }
 
 bool Task::ready() const
@@ -50,7 +49,7 @@ bool Task::retire_ready()
 
 	m_function = nullptr;
 	m_context = nullptr;
-	InterlockedExchange(&m_status, static_cast<LONG>(TaskStatus::Idle));
+	m_status.store(static_cast<u8>(TaskStatus::Idle), std::memory_order_release);
 	return true;
 }
 
@@ -71,6 +70,6 @@ void Task::worker_entry(void* context)
 		function(function_context);
 
 	// Release publishes every result write before the main-thread Ready poll.
-	InterlockedExchange(&task.m_status, static_cast<LONG>(TaskStatus::Ready));
+	task.m_status.store(static_cast<u8>(TaskStatus::Ready), std::memory_order_release);
 }
 } // namespace AIAsyncPrepare

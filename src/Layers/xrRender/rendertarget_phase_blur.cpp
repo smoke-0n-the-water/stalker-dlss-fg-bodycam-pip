@@ -264,8 +264,26 @@ void CRenderTarget::phase_ssfx_ssr()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 	// COPY SSR RESULT ( ACC ) ////////////////////////////////////////////
-	svp_copy_begin(SVP_CP_HIST, rt_copy_bytes(rt_ssfx_ssr));
-	HW.pContext->CopyResource(rt_ssfx_ssr->pSurface, rt_ssfx->pSurface);
+	const u32 ssr_w = rt_ssfx_ssr->dwWidth;
+	const u32 ssr_h = rt_ssfx_ssr->dwHeight;
+	const bool ssr_region = ps_r__cp_scale_region != 0 && ScaleFactor > 1.0f && ssr_w && ssr_h;
+	u32 ssr_box_w = ssr_w;
+	u32 ssr_box_h = ssr_h;
+	if (ssr_region)
+	{
+		ssr_box_w = std::min(ssr_w, (u32)iCeil(w / ScaleFactor) + 8);
+		ssr_box_h = std::min(ssr_h, (u32)iCeil(h / ScaleFactor) + 8);
+	}
+	const u32 ssr_px = ssr_w * ssr_h;
+	const u32 ssr_bpp = ssr_px ? rt_copy_bytes(rt_ssfx_ssr) / ssr_px : 0;
+	svp_copy_begin(SVP_CP_HIST, ssr_box_w * ssr_box_h * ssr_bpp);
+	if (ssr_region)
+	{
+		D3D11_BOX ssr_box = { 0, 0, 0, ssr_box_w, ssr_box_h, 1 };
+		HW.pContext->CopySubresourceRegion(rt_ssfx_ssr->pSurface, 0, 0, 0, 0, rt_ssfx->pSurface, 0, &ssr_box);
+	}
+	else
+		HW.pContext->CopyResource(rt_ssfx_ssr->pSurface, rt_ssfx->pSurface);
 	svp_copy_end(SVP_CP_HIST);
 
 	// Disable/Enable Blur if the value is <= 0

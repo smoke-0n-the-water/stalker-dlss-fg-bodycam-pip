@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include "../xrCore/job_system.h"
 
 namespace AIAsyncPrepare
@@ -37,6 +38,6 @@ private:
 	xr_jobs::task_group m_group;
 	prepare_function m_function;
 	void* m_context;
-	volatile LONG m_status;
+	std::atomic<u8> m_status;
 };
 } // namespace AIAsyncPrepare

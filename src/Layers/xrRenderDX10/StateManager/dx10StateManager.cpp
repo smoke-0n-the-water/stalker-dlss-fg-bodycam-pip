@@ -65,13 +65,17 @@ void dx10StateManager::UnmapConstants()
 
 void dx10StateManager::SetRasterizerState(ID3DRasterizerState* pRState)
 {
+	const bool wasChanged = m_bRSChanged;
 	m_bRSChanged = false;
-	m_bRDInvalid = true;
 
-	if (pRState != m_pRState)
+	if (pRState != m_pRState || wasChanged)
 	{
-		m_pRState = pRState;
-		m_bRSNeedApply = true;
+		m_bRDInvalid = true;
+		if (pRState != m_pRState)
+		{
+			m_pRState = pRState;
+			m_bRSNeedApply = true;
+		}
 	}
 
 	if (m_bOverrideScissoring)
@@ -80,25 +84,33 @@ void dx10StateManager::SetRasterizerState(ID3DRasterizerState* pRState)
 
 void dx10StateManager::SetDepthStencilState(ID3DDepthStencilState* pDSState)
 {
+	const bool wasChanged = m_bDSSChanged;
 	m_bDSSChanged = false;
-	m_bDSDInvalid = true;
 
-	if (pDSState != m_pDepthStencilState)
+	if (pDSState != m_pDepthStencilState || wasChanged)
 	{
-		m_pDepthStencilState = pDSState;
-		m_bDSSNeedApply = true;
+		m_bDSDInvalid = true;
+		if (pDSState != m_pDepthStencilState)
+		{
+			m_pDepthStencilState = pDSState;
+			m_bDSSNeedApply = true;
+		}
 	}
 }
 
 void dx10StateManager::SetBlendState(ID3DBlendState* pBlendState)
 {
+	const bool wasChanged = m_bBSChanged;
 	m_bBSChanged = false;
-	m_bBDInvalid = true;
 
-	if (pBlendState != m_pBlendState)
+	if (pBlendState != m_pBlendState || wasChanged)
 	{
-		m_pBlendState = pBlendState;
-		m_bBSNeedApply = true;
+		m_bBDInvalid = true;
+		if (pBlendState != m_pBlendState)
+		{
+			m_pBlendState = pBlendState;
+			m_bBSNeedApply = true;
+		}
 	}
 }
 

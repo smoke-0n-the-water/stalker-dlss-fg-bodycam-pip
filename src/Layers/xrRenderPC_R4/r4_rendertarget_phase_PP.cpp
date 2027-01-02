@@ -337,7 +337,8 @@ void CRenderTarget::phase_dlss_scope(float jitterX, float jitterY)
 #ifdef XR_DX12_BRIDGE
 	// Reflex sight reticles over black, for frame generation's HUD-less image.
 	// Not the lenses: they magnify the frame.
-	if (fg_mask_begin())
+	// r_dsgraph_render_fg_mask() starts the mask lazily, only when a matching item exists.
+	if (FgMaskWanted())
 		RImplementation.GMBase.r_dsgraph_render_fg_mask(true);
 #endif
 	u_setrt(rt_dlss_post_source, nullptr, nullptr, HW.pBaseZB);
@@ -463,10 +464,24 @@ void CRenderTarget::phase_lens_after_upscale()
 // that Load them by pixel coordinate.
 void CRenderTarget::dlss_display_position(float jitterX, float jitterY)
 {
+	// Both phase_dlss_scope and dlss_post_effects can request display-sized positions in the
+	// same frame with identical jitter; skip the redundant 4K fullscreen resample when already fresh.
+	static u32 s_last_frame = u32(-1);
+	static float s_last_jx = 0.f, s_last_jy = 0.f;
+	static u32 s_last_w = 0, s_last_h = 0;
+	if (rt_dlss_display_position && s_last_frame == Device.dwFrame &&
+		s_last_jx == jitterX && s_last_jy == jitterY &&
+		s_last_w == Device.dwWidth && s_last_h == Device.dwHeight)
+		return;
 	const float w = float(Device.dwWidth), h = float(Device.dwHeight);
 	if (!rt_dlss_display_position)
 		rt_dlss_display_position.create("$user$dlss_display_position", Device.dwWidth, Device.dwHeight,
 			D3DFMT_A16B16G16R16F);
+	s_last_frame = Device.dwFrame;
+	s_last_jx = jitterX;
+	s_last_jy = jitterY;
+	s_last_w = Device.dwWidth;
+	s_last_h = Device.dwHeight;
 	u32 offset;
 	FVF::TL* quad = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, offset);
 	quad[0].set(0, h, EPS_S, 1, 0xffffffff, 0, 1);
@@ -709,7 +724,7 @@ void CRenderTarget::dlss_post_effects(float jitterX, float jitterY)
 	}
 #ifdef XR_DX12_BRIDGE
 	// The beams again over black, for frame generation's HUD-less image.
-	if (fg_mask_begin())
+	if (FgMaskWanted())
 		RImplementation.GMBase.r_dsgraph_render_fg_mask(false);
 #endif
 	u_setrt(withPostChain ? rt_Generic_0 : rt_dlss_post_source, nullptr, nullptr, HW.pBaseZB);

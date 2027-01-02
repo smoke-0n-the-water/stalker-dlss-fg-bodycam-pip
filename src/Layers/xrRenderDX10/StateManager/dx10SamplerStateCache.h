@@ -36,6 +36,10 @@ public:
 
 	//	Marks all device sample as unused
 	void ResetDeviceState();
+	void InvalidatePS();
+#ifdef USE_DX11
+	void InvalidateCS();
+#endif
 
 	//	Private declarations
 private:
@@ -63,27 +67,31 @@ private:
 	void SelectVariant(StateRecord& rec);
 	SHandle FindState(const StateDecs& desc, u32 StateCRC);
 
-	void PrepareSamplerStates(
+	bool PrepareSamplerStates(
+		u32 stage,
 		HArray& samplers,
 		ID3DSamplerState* pSS[D3D_COMMONSHADER_SAMPLER_SLOT_COUNT],
-		SHandle pCurrentState[D3D_COMMONSHADER_SAMPLER_SLOT_COUNT],
 		u32& uiMin,
 		u32& uiMax
-	) const;
+	);
 
 	//	Private data
 private:
 	//	This must be cleared on device destroy
 	xr_vector<StateRecord> m_StateArray;
 
-	SHandle m_aPSSamplers[D3D_COMMONSHADER_SAMPLER_SLOT_COUNT];
-	SHandle m_aVSSamplers[D3D_COMMONSHADER_SAMPLER_SLOT_COUNT];
-	SHandle m_aGSSamplers[D3D_COMMONSHADER_SAMPLER_SLOT_COUNT];
-#ifdef USE_DX11
-	SHandle m_aHSSamplers[D3D_COMMONSHADER_SAMPLER_SLOT_COUNT];
-	SHandle m_aDSSamplers[D3D_COMMONSHADER_SAMPLER_SLOT_COUNT];
-	SHandle m_aCSSamplers[D3D_COMMONSHADER_SAMPLER_SLOT_COUNT];
-#endif
+	enum
+	{
+		eStageVS = 0,
+		eStagePS = 1,
+		eStageGS = 2,
+		eStageHS = 3,
+		eStageDS = 4,
+		eStageCS = 5,
+		eStageCount = 6
+	};
+	ID3DSamplerState* m_pBoundSamplers[eStageCount][D3D_COMMONSHADER_SAMPLER_SLOT_COUNT];
+	u16 m_boundMask[eStageCount];
 
 	u32 m_uiMaxAnisotropy;
 	float m_uiMipLODBias;	

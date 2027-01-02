@@ -343,6 +343,8 @@ static void bus_pass_check(const bus_pass_run& r, const ShaderBus::lane* l, cons
 		reason.printf("svp passes cannot write history target '%s'", p.pingpong.c_str());
 }
 
+static u32 bus_runs_enable_serial = u32(-1);
+
 // drops every pass shader and the scene scratch so none outlives a reset or the device, the next Begin rebuilds them
 void bus_passes_release()
 {
@@ -352,6 +354,7 @@ void bus_passes_release()
 	for (u32 s = 0; s < ShaderBus::stage_count; ++s)
 		bus_runs[s].clear();
 	bus_runs_serial = u32(-1);
+	bus_runs_enable_serial = u32(-1);
 	bus_runs_any = false;
 }
 
@@ -359,9 +362,20 @@ void bus_passes_release()
 void bus_passes_update()
 {
 	const u32 serial = ShaderBus::targets_serial();
+	const u32 en_serial = ShaderBus::pass_enable_serial();
 	if (serial == bus_runs_serial)
+	{
+		if (en_serial != bus_runs_enable_serial)
+		{
+			bus_runs_enable_serial = en_serial;
+			for (u32 s = 0; s < ShaderBus::stage_count; ++s)
+				for (u32 i = 0; i < bus_runs[s].size(); ++i)
+					ShaderBus::pass_enable_state(bus_runs[s][i].spec.id, bus_runs[s][i].spec.enabled, bus_runs[s][i].spec.enables);
+		}
 		return;
+	}
 	bus_runs_serial = serial;
+	bus_runs_enable_serial = en_serial;
 
 	xr_vector<ShaderBus::target_spec> targets;
 	xr_vector<ShaderBus::pass_spec> passes;
@@ -645,13 +659,21 @@ void CRenderTarget::phase_bus(u32 stage, CRT* scene_override, bool skip_scene_wr
 	UINT viewports = 1;
 	HW.pContext->RSGetViewports(&viewports, saved_vp);
 
+	static shared_str c_pass_time("pass_time");
+	bool scene_copy_valid = false;
+	bool full_quad_locked = false;
+	u32 full_quad_offset = 0;
+	u32 cur_vp_w = 0, cur_vp_h = 0;
+	const float sw = float(RenderScreenWidth());
+	const float sh = float(RenderScreenHeight());
+
 	for (u32 i = 0; i < runs.size(); ++i)
 	{
 		bus_pass_run& r = runs[i];
 		if (!bus_pass_runs(r, svp, only_scene_writers, skip_scene_writers))
 			continue;
 
-		if (r.reads_image)
+		if (r.reads_image && !scene_copy_valid)
 		{
 			CRT* scratch = stage == ShaderBus::stage_scene ? &*bus_scene_copy : &*rt_Generic_0;
 			CTexture* image = &*scratch->pTexture; // what the pass reads as s_image
@@ -679,11 +701,14 @@ void CRenderTarget::phase_bus(u32 stage, CRT* scene_override, bool skip_scene_wr
 				image->surface_set(scratch->pSurface);
 				scene_copy_aliased = true;
 			}
+			scene_copy_valid = true;
 		}
 #ifdef USE_DX11
 		if (r.spec.cs.size())
 		{
 			bus_pass_compute(r);
+			if (r.writes_scene && !r.writes_heat)
+				scene_copy_valid = false;
 			continue;
 		}
 #endif
@@ -729,29 +754,45 @@ void CRenderTarget::phase_bus(u32 stage, CRT* scene_override, bool skip_scene_wr
 			RCache.set_RT(out[o] ? out[o]->pRT : nullptr, o);
 		}
 		RCache.set_ZB(nullptr);
-		D3D_VIEWPORT vp = {};
-		vp.Width = w;
-		vp.Height = h;
-		vp.MaxDepth = 1;
-		HW.pContext->RSSetViewports(1, &vp);
+		if (w != cur_vp_w || h != cur_vp_h)
+		{
+			D3D_VIEWPORT vp = {};
+			vp.Width = float(w);
+			vp.Height = float(h);
+			vp.MaxDepth = 1;
+			HW.pContext->RSSetViewports(1, &vp);
+			cur_vp_w = w;
+			cur_vp_h = h;
+		}
 
 		Fvector4 t;
 		bus_pass_time(r, t, true, !svp);
 
 		// the quad covers the pass's rectangle in screen_res pixels (render resolution with an upscaler), the viewport scales it to the target
 		u32 offset = 0;
-		const float sw = float(RenderScreenWidth());
-		const float sh = float(RenderScreenHeight());
 		const float u0 = r.spec.rect.x;
 		const float v0 = r.spec.rect.y;
 		const float u1 = _min(u0 + r.spec.rect.z, 1.f);
 		const float v1 = _min(v0 + r.spec.rect.w, 1.f);
-		FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, offset);
-		pv->set(u0 * sw, v1 * sh, EPS_S, 1.0f, 0, u0, v1); pv++;
-		pv->set(u0 * sw, v0 * sh, EPS_S, 1.0f, 0, u0, v0); pv++;
-		pv->set(u1 * sw, v1 * sh, EPS_S, 1.0f, 0, u1, v1); pv++;
-		pv->set(u1 * sw, v0 * sh, EPS_S, 1.0f, 0, u1, v0); pv++;
-		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		const bool is_full_quad = (u0 == 0.f && v0 == 0.f && u1 == 1.f && v1 == 1.f);
+		if (is_full_quad && full_quad_locked)
+		{
+			offset = full_quad_offset;
+		}
+		else
+		{
+			FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, offset);
+			pv->set(u0 * sw, v1 * sh, EPS_S, 1.0f, 0, u0, v1); pv++;
+			pv->set(u0 * sw, v0 * sh, EPS_S, 1.0f, 0, u0, v0); pv++;
+			pv->set(u1 * sw, v1 * sh, EPS_S, 1.0f, 0, u1, v1); pv++;
+			pv->set(u1 * sw, v0 * sh, EPS_S, 1.0f, 0, u1, v0); pv++;
+			RCache.Vertex.Unlock(4, g_combine->vb_stride);
+			if (is_full_quad)
+			{
+				full_quad_offset = offset;
+				full_quad_locked = true;
+			}
+		}
 
 		// the last run is element 0 into the output
 		for (u32 k = 0; k < r.spec.runs; ++k)
@@ -770,7 +811,7 @@ void CRenderTarget::phase_bus(u32 stage, CRT* scene_override, bool skip_scene_wr
 			RCache.set_Element(r.shader->E[e]);
 			RCache.set_CullMode(CULL_NONE);
 			RCache.set_Stencil(FALSE);
-			RCache.set_c("pass_time", t.x, t.y, t.z, t.w);
+			RCache.set_c(c_pass_time, t.x, t.y, t.z, t.w);
 			RCache.set_Geometry(g_combine);
 			RCache.Render(D3DPT_TRIANGLELIST, offset, 0, 4, 0, 2);
 			if (r.mips)
@@ -780,6 +821,8 @@ void CRenderTarget::phase_bus(u32 stage, CRT* scene_override, bool skip_scene_wr
 				bus_pass_mips(r, out);
 			}
 		}
+		if (r.writes_scene && !r.writes_heat)
+			scene_copy_valid = false;
 	}
 
 	if (scene_copy_aliased)

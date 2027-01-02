@@ -2054,7 +2054,9 @@ void ProbeTracer::Impl::UploadPictures()
 		s.texture = r.texture;
 		s.descriptor = freeDescriptors.back();
 		freeDescriptors.pop_back();
-		pictureOf[r.index] = s.descriptor;
+		// Pack max(width, height) in the high 16 bits so HLSL avoids a divergent bindless GetDimensions() waterfall.
+		const u32 maxDim = _max(r.foot[0].Footprint.Width, r.foot[0].Footprint.Height);
+		pictureOf[r.index] = (maxDim << 16) | (s.descriptor & 0xFFFFu);
 		dev->CreateShaderResourceView(s.texture.Get(), nullptr, Cpu(kPictureDescriptors + s.descriptor));
 		++doneValue; // the upload is read by the list that is being written
 		Throw(r.upload.Get());
@@ -3174,23 +3176,33 @@ bool ProbeTracer::Impl::TraceShade(Shade& s, const SunView* views, u32 viewCount
 	const UINT q = s.queries + UINT(pick) * 4;
 	const auto shaderRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, unordered = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 	const D3D12_GPU_VIRTUAL_ADDRESS upload = f.upload->GetGPUVirtualAddress();
-	const D3D12_RESOURCE_BARRIER before = UavBarrier(nullptr); // the list before this one may have moved a door
-	cmd->ResourceBarrier(1, &before);
-	cmd->EndQuery(d.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q);
-	const UINT movingCount = d.bodiesReady ? d.bodyCount : d.BuildBodies(cmd, f.mapped + kSunBodies, upload + kSunBodies, list, count);
-	cmd->EndQuery(d.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q + 1);
-	lap(5);
-	// None of that looks at the picture: it goes ahead while DX11 still draws the G-buffer. Only the rays have to wait for it.
-	ID3D12CommandList* lists[]{cmd};
 	f.done = ++d.doneValue;
 	const auto drop = [&](const char* what) {
 		Msg("! [RT] %s: %s", s.name, what);
 		d.queue->Signal(d.done12.Get(), f.done);
 		return false;
 	};
-	if (FAILED(cmd->Close())) return drop("the command list is invalid");
-	d.queue->ExecuteCommandLists(1, lists);
-	if (FAILED(cmd->Reset(f.alloc.Get(), s.pso.Get()))) return drop("command list reset failed");
+	ID3D12CommandList* lists[]{cmd};
+	UINT movingCount = d.bodyCount;
+	if (!d.bodiesReady)
+	{
+		const D3D12_RESOURCE_BARRIER before = UavBarrier(nullptr); // the list before this one may have moved a door
+		cmd->ResourceBarrier(1, &before);
+		cmd->EndQuery(d.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q);
+		movingCount = d.BuildBodies(cmd, f.mapped + kSunBodies, upload + kSunBodies, list, count);
+		cmd->EndQuery(d.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q + 1);
+		lap(5);
+		// None of that looks at the picture: it goes ahead while DX11 still draws the G-buffer. Only the rays have to wait for it.
+		if (FAILED(cmd->Close())) return drop("the command list is invalid");
+		d.queue->ExecuteCommandLists(1, lists);
+		if (FAILED(cmd->Reset(f.alloc.Get(), s.pso.Get()))) return drop("command list reset failed");
+	}
+	else
+	{
+		cmd->EndQuery(d.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q);
+		cmd->EndQuery(d.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q + 1);
+		lap(5);
+	}
 	cmd->EndQuery(d.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q + 2);
 	lap(6);
 	for (u32 k = 0; k < lights; ++k)
@@ -3253,8 +3265,15 @@ bool ProbeTracer::Impl::TraceShade(Shade& s, const SunView* views, u32 viewCount
 	{
 		if (pass)
 		{
-			const D3D12_RESOURCE_BARRIER first = UavBarrier(nullptr);
-			cmd->ResourceBarrier(1, &first);
+			// Scope Pass 0 -> Pass 1 UAV barriers to the active shadow layers instead of draining every GPU queue.
+			D3D12_RESOURCE_BARRIER uavs[kLampLayers * 2];
+			UINT n = 0;
+			for (u32 k = 0; k < lights; ++k)
+			{
+				uavs[n++] = UavBarrier(s.layers[on[k]].distance.Get());
+				uavs[n++] = UavBarrier(s.layers[on[k]].tiles.Get());
+			}
+			cmd->ResourceBarrier(n, uavs);
 		}
 		cmd->SetComputeRoot32BitConstant(11, pass, 0);
 		each([&](UINT at) {
@@ -3387,10 +3406,10 @@ bool ProbeTracer::TraceDetail(const SunView& view, const Body* bodies, u32 bodyC
 	const UINT q = kDetailQueries + UINT(pick) * 3;
 	const auto shaderRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, unordered = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 	const D3D12_GPU_VIRTUAL_ADDRESS upload = f.upload->GetGPUVirtualAddress();
-	const D3D12_RESOURCE_BARRIER before = UavBarrier(nullptr);
-	cmd->ResourceBarrier(1, &before);
 	if (d.bodyTop && !d.bodiesReady)
 	{
+		const D3D12_RESOURCE_BARRIER before = UavBarrier(nullptr);
+		cmd->ResourceBarrier(1, &before);
 		d.EmptyTrash();
 		d.BuildBodies(cmd, f.mapped + kBodyInstanceOffset, upload + kBodyInstanceOffset, bodies, bodyCount);
 	}
@@ -3583,10 +3602,10 @@ bool ProbeTracer::TraceStreaks(const SunView& view, const Body* bodies, u32 body
 	}
 	const u32 w = (d.sunWidth + 1) / 2, h = (d.sunHeight + 1) / 2;
 	const D3D12_GPU_VIRTUAL_ADDRESS upload = f.upload->GetGPUVirtualAddress();
-	const D3D12_RESOURCE_BARRIER before = UavBarrier(nullptr);
-	cmd->ResourceBarrier(1, &before);
 	if (d.bodyTop && !d.bodiesReady)
 	{
+		const D3D12_RESOURCE_BARRIER before = UavBarrier(nullptr);
+		cmd->ResourceBarrier(1, &before);
 		d.EmptyTrash();
 		d.BuildBodies(cmd, f.mapped + kBodyInstanceOffset, upload + kBodyInstanceOffset, bodies, bodyCount);
 	}

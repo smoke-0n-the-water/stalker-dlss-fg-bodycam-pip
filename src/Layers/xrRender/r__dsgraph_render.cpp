@@ -69,21 +69,27 @@ static bool smap_static_cacheable(const RenderPacket& p)
         return false;
 #endif
     if (p.pCS)
-        for (const ref_constant& c : p.pCS->table)
-            if (c->type == RC_dx10texture)
-                return false;
+    {
+        p.pCS->ensure_fast_cache();
+        if (p.pCS->has_dx10_texture)
+            return false;
+    }
     return true;
 }
 static bool physical_glass_shader(R_constant_table* constants)
 {
-    return constants && constants->get(physical_glass_constant());
+    if (!constants)
+        return false;
+    constants->ensure_fast_cache();
+    return constants->c_physical_glass != nullptr;
 }
 static void reference_particle_bind()
 {
     if (g_svp_reference_particle_replay)
         RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
-    if (R_constant* C = RCache.get_c(reference_particle_constant()))
-        RCache.set_c(C, g_svp_reference_particle_replay ? 1.f : 0.f, 0.f, 0.f, 0.f);
+    if (R_constant_table* ct = RCache.get_ctable())
+        if (R_constant* C = ct->c_ref_particle_transfer)
+            RCache.set_c(C, g_svp_reference_particle_replay ? 1.f : 0.f, 0.f, 0.f, 0.f);
 }
 
 extern float r_ssaDISCARD;
@@ -228,7 +234,7 @@ static xr_unordered_map<const Fmatrix*, PrevWorldXform> g_prev_world_xforms;
 
 static void set_dynamic_world_prev(const Fmatrix* M)
 {
-	if (!RImplementation.o.ssfx_motionvectors)
+	if (!RImplementation.o.ssfx_motionvectors || RImplementation.phase == CRender::PHASE_SMAP)
 		return;
 
 	const size_t count = g_prev_world_xforms.size();
@@ -602,10 +608,12 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
             {
                 pTextures = packet.pTextures;
                 RCache.set_Textures(pTextures);
-                RImplementation.apply_lmaterial();
+                if (static_geometry)
+                    RImplementation.apply_lmaterial();
             }
 
-            reference_particle_bind();
+            if (RImplementation.phase != CRender::PHASE_SMAP)
+                reference_particle_bind();
 			auto& item = packet.item;
 #ifdef USE_DX11
 			if (Device.m_SecondViewport.m_render_pass_is_svp) texture_stream::hint(item.pVisual->shader._get(), item.ssa, item.b_hud_mode);
@@ -1537,10 +1545,13 @@ void CDSGraphManager::r_dsgraph_render_fg_reticles()
 
 void CDSGraphManager::r_dsgraph_render_fg_mask(bool reticles)
 {
+#ifdef XR_DX12_BRIDGE
 	PROF_EVENT("r_dsgraph_render_fg_mask");
 	// Only these: the effects lists may hold particles, and the scope list lenses.
 	// The HUD effects list also holds the reflex reticles taken out of the scene.
-	R_dsgraph::mapDSGraphItems<float, true> items;
+	// Collect matching items BEFORE calling fg_mask_begin() so empty masks never clear 4K
+	// rt_fg_mask or trigger the 4K 9-tap dlss_fg_laser_fill pass on non-laser/non-reflex frames.
+	static R_dsgraph::mapDSGraphItems<float, true> items;
 	const auto matches = [&](const char* name)
 	{
 		if (!strncmp(name, "models_reflex_reticle", 21)) return true;
@@ -1548,7 +1559,7 @@ void CDSGraphManager::r_dsgraph_render_fg_mask(bool reticles)
 	};
 	const auto collect = [&](const auto& from)
 	{
-		items.clear();
+		items.clear_not_free();
 		for (const auto& item : from)
 		{
 			for (const auto& pass : item.pSE->passes)
@@ -1561,13 +1572,22 @@ void CDSGraphManager::r_dsgraph_render_fg_mask(bool reticles)
 		}
 		return !items.empty();
 	};
+	bool mask_started = false;
 	if (!reticles && collect(RGraph.mapDlssEffects))
+	{
+		if (!RImplementation.Target->fg_mask_begin()) return;
+		mask_started = true;
 		r_dsgraph_render_graph_sorted(items, true);
+	}
 	if (!collect(reticles ? RGraph.mapScopeHUDSorted : RGraph.mapDlssHudEffects)) return;
+	if (!mask_started && !RImplementation.Target->fg_mask_begin()) return;
 	CHudInitializer initializer(true);
 	RImplementation.rmNear();
 	r_dsgraph_render_graph_sorted(items, true);
 	RImplementation.rmNormal();
+#else
+	(void)reticles;
+#endif
 }
 #endif
 

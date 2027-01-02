@@ -2020,6 +2020,19 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 	if (sector_visible && RImplementation.phase == CRender::PHASE_SMAP && L)
 		sector_visible = L->GMLight.is_sector_visible(RImplementation.pOutdoorSector);
 
+	if (!sector_visible)
+	{
+		if (ps_ssfx_grass_shadows.x <= 0 && !m_occ_first_group && !g_svp_defer_detail_clear)
+		{
+			if (!psDeviceFlags2.test(rsGrassShadow) || RImplementation.PHASE_NORMAL == RImplementation.phase)
+			{
+				for (u32 O = 0; O < objects.size(); O++)
+					list[O].clear_not_free();
+			}
+		}
+		return;
+	}
+
 	// Prefetch spans SlotItem from the matrix to alpha_target
 	const int prefetch_ahead = 8;
 	const size_t prefetch_first = offsetof(SlotItem, mRotY_calculated);

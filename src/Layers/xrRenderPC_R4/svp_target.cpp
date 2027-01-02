@@ -5,6 +5,7 @@
 #include "svp_target_size.h"
 #include "svp_stats.h"
 #include "svp_optics.h"
+#include "svp_alias.h"
 #include "../../xrEngine/igame_persistent.h"
 
 extern int ps_r__svp_flat_window;
@@ -316,8 +317,7 @@ void CRender::ResetSVPHistory()
 void CRenderTarget::RemapTextures()
 {
 	for (auto& r : RenderTargetRemaps)
-		if (!r.first->surface_is(r.second->pSurface))
-			r.first->surface_set(r.second->pSurface);
+		svp_alias_to_target(r.first, r.second);
 }
 
 void CRenderTarget::SetActive(bool force)

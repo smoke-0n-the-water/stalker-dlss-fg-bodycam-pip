@@ -347,6 +347,48 @@ void CTexture::view_set(ID3DBaseTexture* surf, ID3DShaderResourceView* view)
 	desc_update();
 }
 
+void CTexture::bind_existing_view(ID3DBaseTexture* surf, ID3DShaderResourceView* view, const D3D_TEXTURE2D_DESC* knownDesc)
+{
+	if (!surf || !view)
+	{
+		surface_set(surf);
+		return;
+	}
+	if (pSurface == surf && m_pSRView == view)
+	{
+		if (knownDesc)
+		{
+			desc = *knownDesc;
+			desc_cache = pSurface;
+		}
+		return;
+	}
+#ifdef USE_DX11
+	if (streamSourceKey)
+	{
+		CancelStreaming();
+		transitionSourceKey = 0;
+	}
+#endif
+	if (!flags.bUser && cName.size() && strstr(cName.c_str(), "$user$"))
+		flags.bUser = true;
+	surf->AddRef();
+	view->AddRef();
+	_RELEASE(pSurface);
+	_RELEASE(m_pSRView);
+	pSurface = surf;
+	m_pSRView = view;
+	if (knownDesc)
+	{
+		desc = *knownDesc;
+		desc_cache = pSurface;
+	}
+	else
+	{
+		desc_update();
+	}
+}
+
 ID3DBaseTexture* CTexture::surface_get()
 {
 	wait_timed(this);

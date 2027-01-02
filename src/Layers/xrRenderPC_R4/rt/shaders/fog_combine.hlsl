@@ -11,14 +11,11 @@ uniform float4 fog_up;
 uniform float4 fog_forward; // w: 1 = show the haze alone
 uniform float4 fog_raw; // x: 0 = a finished picture; else the scope's, from before exposure and tone mapping: colours to the power of this
 
-float4 FogEnd(uint end, float2 texel) // in front of the end of a cell; 0 = the eye
+// Shared B-spline weights computed once per pixel and reused across both depth slices.
+float4 FogEndWeighted(uint end, float2 g0, float2 g1, float2 a, float2 b) // in front of the end of a cell; 0 = the eye
 {
 	if (end == 0u)
 		return float4(0.0, 0.0, 0.0, 1.0);
-	// a smooth curve through the cells instead of straight lines, or the grid shows
-	const float2 t = texel - 0.5, i = floor(t), f = t - i, f2 = f * f, f3 = f2 * f;
-	const float2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, w3 = f3 / 6.0, w2 = 1.0 - w0 - w1 - w3;
-	const float2 g0 = w0 + w1, g1 = w2 + w3, a = i - 0.5 + w1 / g0, b = i + 1.5 + w3 / g1;
 	const uint c = end - 1u;
 	return (s_fog.SampleLevel(smp_rtlinear, FogUv(c, a), 0.0) * g0.x + s_fog.SampleLevel(smp_rtlinear, FogUv(c, float2(b.x, a.y)), 0.0) * g1.x) * g0.y +
 	       (s_fog.SampleLevel(smp_rtlinear, FogUv(c, float2(a.x, b.y)), 0.0) * g0.x + s_fog.SampleLevel(smp_rtlinear, FogUv(c, b), 0.0) * g1.x) * g1.y;
@@ -71,7 +68,18 @@ float4 main(p_screen I) : SV_Target
 	const float2 texel = (ndc * 0.5 + 0.5) * kFogSize;
 	const float cell = clamp(FogCell(depth * forward), 0.0, float(kFogCells));
 	const uint c0 = uint(cell);
-	float4 fog = lerp(FogEnd(c0, texel), FogEnd(min(c0 + 1u, kFogCells), texel), frac(cell));
+	const float fr = frac(cell);
+	// Near/HUD pixels before slice 0 have zero fog and transmittance 1; skip all taps and tonemap round-trip.
+	[branch] if (c0 == 0u && fr <= 0.0 && fog_streaks.x <= 0.0 && fog_forward.w <= 0.5)
+		return float4(img, 1.0);
+	const float2 t = texel - 0.5, i = floor(t), f = t - i, f2 = f * f, f3 = f2 * f;
+	const float2 omf = 1.0 - f;
+	const float2 w0 = omf * omf * omf / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, w3 = f3 / 6.0, w2 = 1.0 - w0 - w1 - w3;
+	const float2 g0 = w0 + w1, g1 = w2 + w3, a = i - 0.5 + w1 / g0, b = i + 1.5 + w3 / g1;
+	float4 fog = FogEndWeighted(c0, g0, g1, a, b);
+	// Sky and distant pixels (>= 80 m) clamp to kFogCells with fr == 0; skip the redundant 4-tap second slice.
+	[branch] if (fr > 0.0)
+		fog = lerp(fog, FogEndWeighted(min(c0 + 1u, kFogCells), g0, g1, a, b), fr);
 	[branch] if (fog_streaks.x > 0.0)
 		fog.rgb += StreakGlow(mul(m_inv_V, float4(0.0, 0.0, 0.0, 1.0)).xyz, normalize(ray), min(depth * length(ray), 200.0));
 

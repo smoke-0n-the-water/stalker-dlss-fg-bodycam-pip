@@ -453,7 +453,8 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 	{
 		phase = PHASE_SMAP;
 		fuckingsun->X.D.combine = cascade.xform;
-		const bool grass = psDeviceFlags2.test(rsGrassShadow);
+		// Only cascades that draw grass need a fresh clear every frame; the others keep their empty map after one clear.
+		const bool grass = psDeviceFlags2.test(rsGrassShadow) && cascade_ind <= ps_ssfx_grass_shadows.x;
 		if (grass || s_sun_clear[cascade_ind])
 		{
 			s_sun_clear[cascade_ind] = grass;

@@ -552,6 +552,9 @@ namespace ShaderBus
 	ENGINE_API bool enable_targets();
 	// moves on every register, enable and release of a target or pass
 	ENGINE_API u32 targets_serial();
+	// moves on enable_pass() toggles only, avoiding full shader/target rebuilds
+	ENGINE_API u32 pass_enable_serial();
+	ENGINE_API bool pass_enable_state(const shared_str& id, bool& enabled, u32& enables);
 	// the live specs, copied under the lock for the reconcile at Begin
 	ENGINE_API void targets_copy(xr_vector<target_spec>& targets, xr_vector<pass_spec>& passes);
 	ENGINE_API void set_gpu_status(const shared_str& id, const gpu_status& status);

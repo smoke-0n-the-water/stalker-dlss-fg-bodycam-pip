@@ -953,10 +953,19 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 #endif
 	bool anyVisible = false;
 	bool hasFullyVisibleFrustum = false;
-	xr_vector<u32> childMasks;
-	childMasks.resize(masks.size(), 0);
+	const u32 maskCount = static_cast<u32>(masks.size());
+	u32 stackMasks[32];
+	xr_vector<u32> heapMasks;
+	u32* childMasksPtr = stackMasks;
+	if (maskCount <= 32)
+		ZeroMemory(stackMasks, maskCount * sizeof(u32));
+	else
+	{
+		heapMasks.resize(maskCount, 0);
+		childMasksPtr = heapMasks.data();
+	}
 
-	for (u32 i = 0; i < masks.size(); ++i)
+	for (u32 i = 0; i < maskCount; ++i)
 	{
 		u32 planeMask = masks[i];
 		if (!planeMask)
@@ -967,7 +976,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 		{
 			anyVisible = true;
 			hasFullyVisibleFrustum = true;
-			childMasks[i] = FULLY_VISIBLE_MASK;
+			childMasksPtr[i] = FULLY_VISIBLE_MASK;
 			continue;
 		}
 
@@ -983,11 +992,11 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 			// In original per-frustum traversal this path immediately adds leafs.
 			// Preserve union semantics by marking this frustum as fully visible.
 			hasFullyVisibleFrustum = true;
-			childMasks[i] = FULLY_VISIBLE_MASK;
+			childMasksPtr[i] = FULLY_VISIBLE_MASK;
 		}
 		else
 		{
-			childMasks[i] = planeMask;
+			childMasksPtr[i] = planeMask;
 		}
 	}
 
@@ -1013,8 +1022,10 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 			add_leafs_Static(pV->children);
 		else
 		{
+			if (heapMasks.empty())
+				heapMasks.assign(childMasksPtr, childMasksPtr + maskCount);
 			for (auto V : pV->children)
-				add_Static_MultiFrustum(V, frustums, childMasks);
+				add_Static_MultiFrustum(V, frustums, heapMasks);
 		}
 	}break;
 

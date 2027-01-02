@@ -748,6 +748,7 @@ public:
 	void scope_reference_sky_compare();
 	bool scope_reference_sky_qualified();
 	void scope_reference_capture_end();
+	void scope_reference_capture_finalize();
 	bool scope_reference_capture_particles();
 	void scope_reference_capture_taa(); // local fix: AA the Reference capture (scope blur under DLSS)
 	void scope_reference_capture_fog();
@@ -776,6 +777,7 @@ public:
 	ref_rt rt_reticle_capture_light; // a hybrid reflex in capture space, shown over the Reference image
 	u32 reticle_capture_frame = u32(-1);
 	u32 reticle_capture_light_frame = u32(-1);
+	u32 svp_capture_frame = u32(-1);
 	ref_rt rt_scope_reference_capture_tc; // where the Reference image takes the capture
 	ref_shader s_scope_reference_capture_light;
 	void draw_reticle_emission(const ref_shader& shader, ID3DDepthStencilView* depth);

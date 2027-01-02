@@ -214,9 +214,10 @@ void CDetailManager::cache_Update(int v_x, int v_z, Fvector& view, int limit)
 				}
 			}
 
-			// Decompress and remove task
+			// Decompress and remove task (order-independent O(1) swap-pop)
 			cache_Decompress(cache_task[best_id]);
-			cache_task.erase(best_id);
+			cache_task[best_id] = cache_task.back();
+			cache_task.pop_back();
 		}
 	}
 

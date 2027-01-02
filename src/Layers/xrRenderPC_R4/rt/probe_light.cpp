@@ -13,6 +13,7 @@
 #include "probe_shaders.h"
 #include "probe_tracer.h"
 #include "../r4_shader_warmup.h"
+#include "../svp_alias.h"
 extern ENGINE_API u32 g_rt_prepare_frame, g_rt_prepare_percent, g_rt_neural_frame; // xrEngine/Stats.cpp
 #include "../../../xrEngine/IGame_Persistent.h"
 #include "../../../xrEngine/Environment.h"
@@ -237,6 +238,7 @@ struct State
 	ref_rt gunMarkRt;
 	u32 gunMarkFrame = 0; // the frame it belongs to
 	bool gunMarked = false; // the stencil holds marks
+	bool gunAny = false; // at least one gun/optic HUD mesh was marked this frame
 	ProbeTracer::Reflection reflection{}; // width 0 = none this frame
 	int reflectSlot = -1;
 	std::vector<u32> details, meshTextures; // of the scene, in main memory until reflections are turned on
@@ -432,13 +434,17 @@ bool Start()
 	return true;
 }
 
-void FullScreen(CRenderTarget* target, float width, float height, bool gunOnly = false, float depth = EPS_S)
+enum class StencilMode { Off, GunOnly, SceneOnly };
+
+void FullScreen(CRenderTarget* target, float width, float height, StencilMode stencil = StencilMode::Off, float depth = EPS_S)
 {
 	const float w = float(RenderScreenWidth()), h = float(RenderScreenHeight());
 	target->set_viewport_size(HW.pContext, width, height);
 	RCache.set_CullMode(CULL_NONE);
-	if (gunOnly) // and take the bit away again: the lights use it
+	if (stencil == StencilMode::GunOnly) // and take the bit away again: the lights use it
 		RCache.set_Stencil(TRUE, D3DCMP_EQUAL, kGunBit, kGunBit, kGunBit, D3DSTENCILOP_KEEP, D3DSTENCILOP_ZERO, D3DSTENCILOP_KEEP);
+	else if (stencil == StencilMode::SceneOnly) // skip sky pixels (stencil == 0) in probe_resolve
+		RCache.set_Stencil(TRUE, D3DCMP_LESSEQUAL, 0x01, 0xff, 0x00);
 	else
 		RCache.set_Stencil(FALSE);
 	u32 offset = 0;
@@ -1039,7 +1045,16 @@ void probe_light::Resolve(CRenderTarget* target)
 		DrawSky(s, target);
 		DrawCookie(s, target);
 	}
-	target->u_setrt(view.light, view.cover, ref_rt(), nullptr);
+	const bool cullSky = !RImplementation.o.dx10_msaa && target->u_SceneDepth() != nullptr;
+	if (cullSky)
+	{
+		// Match probe_resolve.hlsl's default sky output so stencil-skipped sky pixels hold identical values.
+		const float skyLight[4] = {0.f, 0.f, 0.f, 1.f};
+		const float skyCover[4] = {0.f, 0.f, 1.f, 1.f};
+		HW.pContext->ClearRenderTargetView(view.light->pRT, skyLight);
+		HW.pContext->ClearRenderTargetView(view.cover->pRT, skyCover);
+	}
+	target->u_setrt(view.light, view.cover, ref_rt(), cullSky ? target->u_SceneDepth() : nullptr);
 	RCache.set_Element(s.resolve->E[0]);
 	RCache.set_c("probe_grid0", s.result.grid[0]);
 	RCache.set_c("probe_grid1", s.result.grid[1]);
@@ -1050,10 +1065,11 @@ void probe_light::Resolve(CRenderTarget* target)
 	if (streaks) s.tracer.StreakWait();
 	RCache.set_c("probe_streaks", streaks ? 1.f / ps_r_rt_gi_strength : 0.f, 0.f, 0.f, 0.f);
 	RCache.set_c("probe_torch", s.result.torch ? 1.f : 0.f, ps_r_rt_gun ? 1.f : 0.f, 0.f, 0.f);
-	FullScreen(target, float(w), float(h));
+	FullScreen(target, float(w), float(h), cullSky ? StencilMode::SceneOnly : StencilMode::Off);
+	if (cullSky) RCache.set_Stencil(FALSE);
 
-	s.light->surface_set(view.light->pSurface);
-	s.cover->surface_set(view.cover->pSurface);
+	svp_alias_to_target(s.light, view.light);
+	svp_alias_to_target(s.cover, view.cover);
 }
 
 void probe_light::SetCombineConstants(const CRenderTarget* target)
@@ -1225,7 +1241,7 @@ void probe_light::TraceView(CRenderTarget* target)
 		RCache.set_Element(s.resolve->E[5]);
 		RCache.set_Z(TRUE);
 		RCache.set_ZFunc(D3DCMP_GREATER);
-		FullScreen(target, w, h, false, 0.02f);
+		FullScreen(target, w, h, StencilMode::Off, 0.02f);
 		Unbind();
 		target->phase_scene_begin();
 		RImplementation.rmNormal();
@@ -1417,6 +1433,10 @@ bool probe_light::BeginParticles(const CRenderTarget* target)
 		s.smokeConstants = c;
 		HW.pContext->UpdateSubresource(s.smokeBuffer, 0, nullptr, &c, 0, 0);
 	}
+	// Bind VS SRVs (slots 100-101) and CB (slot 13) once for the entire particle pass instead of per draw call.
+	ID3D11ShaderResourceView* const views[2] = {s.smoke->get_SRView(), s.tonemap->get_SRView()};
+	HW.pContext->VSSetShaderResources(100, 2, views);
+	HW.pContext->VSSetConstantBuffers(13, 1, &s.smokeBuffer);
 	return true;
 }
 
@@ -1475,9 +1495,6 @@ void probe_light::LightParticles(const shared_str& effect, const shared_str& tex
 	s.smokeDraws[5] += gun;
 	s.smokeDraws[6] += s.smokeInScope;
 	RCache.set_VS(gun ? s.gunSmokeShader : s.smokeShader); // the next thing sets its own again
-	ID3D11ShaderResourceView* const views[2] = {s.smoke->get_SRView(), s.tonemap->get_SRView()};
-	HW.pContext->VSSetShaderResources(100, 2, views);
-	HW.pContext->VSSetConstantBuffers(13, 1, &s.smokeBuffer);
 }
 
 void probe_light::EndParticles()
@@ -1499,7 +1516,7 @@ void probe_light::DrawFog(CRenderTarget* target)
 		if (!copy) copy.create(name, d.Width, d.Height, picture->fmt);
 		Unbind();
 		HW.pContext->CopyResource(copy->pSurface, picture->pSurface);
-		s.fogPicture->surface_set(copy->pSurface);
+		svp_alias_to_target(s.fogPicture, copy);
 		target->u_setrt(picture, 0, 0, nullptr);
 		RCache.set_Element(s.resolve->E[4]);
 		RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
@@ -1581,12 +1598,14 @@ bool probe_light::g_markGun = false;
 void probe_light::BeginGunMark(const CRenderTarget* target)
 {
 	g_markGun = ps_r_rt_gun > 1 && Reflecting(target) && !RImplementation.o.dx10_msaa;
+	if (s_state) s_state->gunAny = false;
 }
 
 void probe_light::MarkHudItem(u8 role)
 {
 	// hands in front of the gun take the mark away again
 	const bool gun = role == IDSGraphManager::hud_primary_item || role == IDSGraphManager::hud_optic;
+	if (gun && s_state) s_state->gunAny = true;
 	RCache.set_Stencil(TRUE, D3DCMP_ALWAYS, gun ? kGunBit | 1 : 1, 0xff, 0xff, D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
 }
 
@@ -1595,7 +1614,7 @@ void probe_light::StopGunMark()
 	if (!g_markGun) return;
 	MarkHudItem(IDSGraphManager::hud_unknown);
 	g_markGun = false;
-	s_state->gunMarked = true;
+	s_state->gunMarked = s_state->gunAny;
 }
 
 void probe_light::DrawGunMark(CRenderTarget* target)
@@ -1612,8 +1631,8 @@ void probe_light::DrawGunMark(CRenderTarget* target)
 	HW.pContext->ClearRenderTargetView(s.gunMarkRt->pRT, nothing);
 	target->u_setrt(s.gunMarkRt, ref_rt(), ref_rt(), target->u_SceneDepth());
 	RCache.set_Element(s.resolve->E[3]);
-	FullScreen(target, float(w), float(h), true);
-	s.gunMark->surface_set(s.gunMarkRt->pSurface);
+	FullScreen(target, float(w), float(h), StencilMode::GunOnly);
+	svp_alias_to_target(s.gunMark, s.gunMarkRt);
 	s.gunMarkFrame = Device.dwFrame;
 	target->phase_scene_begin();
 	RImplementation.rmNormal();

@@ -48,6 +48,8 @@ void R_xforms::set_P(const Fmatrix& m)
 void R_xforms::set_W_prev(const Fmatrix& m)
 {
 	const bool svp = Device.m_SecondViewport.IsSVPFrame(); // pip pick this viewport's prev-matrix slot
+	if (0 == memcmp(&m_w_prev[svp], &m, sizeof(Fmatrix)))
+		return;
 	m_w_prev[svp].set(m);
 	m_wv_prev[svp].mul_43(m_v_prev[svp], m_w_prev[svp]);
 	m_wvp_prev[svp].mul(m_p_prev[svp], m_wv_prev[svp]);

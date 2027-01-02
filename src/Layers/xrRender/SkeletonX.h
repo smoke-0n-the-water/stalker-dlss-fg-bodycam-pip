@@ -136,6 +136,7 @@ public:
 	bool SVP_BoneSnapshotReady() const; // pip exact main hud bone palette shared by both viewports
 	bool SVP_BoneSnapshotXform(Fmatrix& out);
 	bool SVP_BoneSnapshotXform(u16 bone, Fmatrix& out);
+	bool SVP_BoneSnapshotXformVisible(u16 bone, Fmatrix& out, bool& visible);
 	bool SVP_BoneSnapshotXform(const IKinematics* owner, u16 bone, Fmatrix& out);
 	bool SVP_BoneSnapshotVisible(BOOL& visible);
 	u16 SVP_MeasureBoneCount() const; // pip bone count for the near-plane derive, 0 when unparented
