@@ -4,6 +4,7 @@
 #include "rt/probe_shaders.h"
 #include "gpu_blood_patcher.h"
 #include "gp_compat_patcher.h"
+#include "svp_glass_mirror_patcher.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xrEngine/xr_object.h"
 #include "../../xrEngine/CustomHUD.h"
@@ -1560,7 +1561,19 @@ public:
 			}
 		}
 		const char* srcPtr = use_atmos ? atmos_patched.data() : static_cast<const char*>(R->pointer());
-		const u32 srcLen = use_atmos ? u32(atmos_patched.size()) : R->length();
+		u32 srcLen = use_atmos ? u32(atmos_patched.size()) : R->length();
+
+		// Auto-patch scope_glass_shading.h in memory for Classic 0.7.6 Mirror Glass (r__svp_glass_style)
+		std::string mirror_patched;
+		if (gpc_strip_basename(pFileName) == "scope_glass_shading.h")
+		{
+			mirror_patched.assign(srcPtr, srcLen);
+			if (svp_classic_mirror_patch_header(mirror_patched))
+			{
+				srcPtr = mirror_patched.data();
+				srcLen = u32(mirror_patched.size());
+			}
+		}
 
 		xr_string patched;
 		const bool use_patched = probe_variant && probe_shaders::PatchFile(pFileName, srcPtr, srcLen, patched);
@@ -2466,6 +2479,8 @@ HRESULT CRender::shader_compile(
 		if (gpub_crc) source_crc ^= gpub_crc; // the source does not name gpu_blood_wounds.h
 		if (gpc_crc) source_crc ^= gpc_crc; // own cache key for runtime Glossy Puddles / Convergence compat patches
 		if (const u32 acrc = atmos_compat_crc()) source_crc ^= acrc; // auto-invalidate cache across Atmos 2.69/HF2/HF3 switches
+		if (extension[0] == 'p' && strstr(name, "models_scope_glass_shade"))
+			source_crc ^= kSvpClassicMirrorShaderCrcSalt; // auto-invalidate cache for in-EXE Classic 0.7.6 Mirror patch
 	}
 
 	// r__shader_debug skips the cache read so a cached optimized blob does not shadow the debug build

@@ -795,6 +795,9 @@ struct ProbeTracer::Impl
 		readWanted = false;
 		if (!reflectClosed) return;
 		reflectClosed = false;
+		// Submit the DX11 signal before D3D12 waits for it (required for D3D11/D3D12 shared-fence interop,
+		// preventing cross-queue stalls/deadlocks under DX11-on-12 bridges such as OptiScaler dlss_12 / DLSS-G).
+		ctx11->Flush();
 		// this queue waits until DX11 has drawn the input, never the other way round
 		queue->Wait(read12.Get(), readValue);
 		ID3D12CommandList* lists[]{cmd.Get()};
@@ -3021,6 +3024,8 @@ void ProbeTracer::Impl::WaitForDrawn()
 	if (drawnTold) return;
 	drawnTold = true;
 	ctx11->Signal(drawn11.Get(), ++drawnValue);
+	// Submit the DX11 G-buffer copy signal before D3D12 waits for it.
+	ctx11->Flush();
 	queue->Wait(drawn12.Get(), drawnValue);
 }
 

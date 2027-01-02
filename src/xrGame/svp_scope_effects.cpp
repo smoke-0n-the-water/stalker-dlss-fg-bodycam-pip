@@ -4,6 +4,7 @@
 #include "bodycam_reference_host.h"
 #include "bodycam_settings.h"
 #include "Weapon.h"
+#include "WeaponBinoculars.h"
 #include "svp_ads_position.h"
 #include "player_hud.h"
 #include "../xrEngine/svp_reference_optics.h"
@@ -115,6 +116,24 @@ bool Describe(CWeapon& weapon, SvpReferenceOpticsFrame& packet)
 	const bool configured = viewport.ReadOpticConfig(config);
 	if (viewport.IsSVPActive() && (!configured || !weapon.SvpOpticConfigMatches(config)))
 		return false;
+	// Binoculars use a 2D zoom overlay instead of PiP; publish hipfire physical glass / VSLR
+	// whenever held unzoomed so universal binocular lens meshes receive live reflections.
+	if (smart_cast<const CWeaponBinoculars*>(&weapon) != nullptr)
+	{
+		if (weapon.IsZoomed())
+			return false;
+		packet.weaponEyeWorld = Device.vCameraPosition;
+		if (!_valid(packet.weaponEyeWorld))
+			return false;
+		packet.ocularBaselineFromWeapon = false;
+		packet.classicPupilTracking = false;
+		packet.classicFollowEye = false;
+		packet.frame = Device.dwFrame;
+		packet.session = viewport.GetSVPSession();
+		packet.generation = config.generation;
+		packet.active = false;
+		return true;
+	}
 	// The neutral aimed eye, carried by the weapon: the Reference one when a
 	// weapon is bound, else the engine's own aimed camera.
 	Fvector eye;

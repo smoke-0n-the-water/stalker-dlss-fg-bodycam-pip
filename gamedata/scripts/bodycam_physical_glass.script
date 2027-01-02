@@ -20,9 +20,9 @@ local function active_item()
 end
 
 local function enabled()
-    if not bodycam.get_bool("scope_effects_enable", true) then return false end
     local console = get_console()
-    return console:get_integer("r__svpscope") > 0
+    return console:get_bool("g_svp_scope_effects")
+        and console:get_integer("r__svpscope") > 0
         and console:get_integer("r__scope_glass") > 0
         and not console:get_bool("r__heatvision")
 end
@@ -82,7 +82,8 @@ function actor_on_update()
     local on = enabled()
     local hide = upstream_hidden(obj, bone)
     if on then
-        if last_id ~= id or last_bone ~= bone or last_enabled ~= on or last_hide ~= hide then
+        local bone_hidden = not obj:bone_visible(bone, true) and not (hider.always_hidden_bone and hider.always_hidden_bone(obj) == bone)
+        if last_id ~= id or last_bone ~= bone or last_enabled ~= on or last_hide ~= hide or bone_hidden then
             obj:set_physical_scope_glass_mask(bone, hide)
             upstream_set(obj, bone, true)
         end
@@ -98,6 +99,7 @@ function actor_on_update()
 end
 
 function on_game_start()
+    if getFS():exist("$game_scripts$", "pip_physical_glass.script") then return end
     hider = lens_hider()
     if upstream_set or not hider or not hider.set_bone_visibility or not rawget(_G, "bodycam") then return end
     upstream_set = hider.set_bone_visibility

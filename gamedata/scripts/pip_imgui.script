@@ -46,6 +46,31 @@ local groups = {
         { "r__svp_skip_grass", "Skip Grass", "bool" },
         { "r__svp_sss_sun", "SSS Sun Contact Shadows", "bool" },
     },
+    legacy_mirrored_pip = {
+        name = "Legacy Mirrored PiP",
+        description = "Environment reflected on the glass; separate from the magnified scene.",
+        settings = {
+            { "r__svp_glass_style", "Classic 0.7.6 Mirror Glass", "bool" },
+            { "r__svp_ads_glass", "ADS Glass & Face Reflection", "bool" },
+            { "r__svp_lens_environment", "Brightness", "float", 0.01 },
+            { "r__svp_lens_environment_ads", "ADS Reflection", "float", 0.01 },
+            { "r__svp_lens_blur", "Blur", "float", 0.01 },
+            { "r__svp_lens_hue", "Coating Hue", "float", 0.005 },
+            { "r__svp_lens_saturation", "Coating Saturation", "float", 0.01 },
+            { "r__svp_lens_dirt", "Dirt", "float", 0.01 },
+            { "r__svp_lens_edge_width", "Edge Width", "float", 0.01 },
+            { "r__svp_lens_shooter", "Player Reflection", "bool" },
+            { "r__svp_lens_shooter_hip", "Player Reflection at Hip", "bool" },
+            { "r__svp_lens_shooter_ads", "Player Silhouette in ADS", "float", 0.01 },
+        },
+        advanced_label = "Reflection placement and update rate",
+        advanced = {
+            { "r__svp_lens_shooter_x", "Player Reflection X", "float", 0.002 },
+            { "r__svp_lens_shooter_y", "Player Reflection Y", "float", 0.002 },
+            { "r__svp_lens_shooter_z", "Player Reflection Z", "float", 0.002 },
+            { "r__scope_vslr_move_interval", "Update Interval (ms)", "integer", 1.0 },
+        },
+    },
     lens = {
         { name = "Vignette", description = "Soft darkening inside the lens edge. Width follows this scope's minimum and maximum magnification; fixed-power scopes use the minimum width.",
           settings = {
@@ -64,27 +89,6 @@ local groups = {
             { "r__scope_edge_warp", "Edge Warp Adjustment", "float", 0.01 },
             { "r__scope_edge_radius", "Edge Start Radius", "float", 0.01, requires = "r__scope_edge_warp" },
             { "r__scope_edge_falloff", "Edge Falloff", "float", 0.1, requires = "r__scope_edge_warp" },
-          },
-        },
-        { name = "Reflections", description = "Environment reflected on the glass; separate from the magnified scene.",
-          settings = {
-            { "r__svp_lens_environment", "Brightness", "float", 0.01 },
-            { "r__svp_lens_environment_ads", "ADS Reflection", "float", 0.01 },
-            { "r__svp_lens_blur", "Blur", "float", 0.01 },
-            { "r__svp_lens_hue", "Coating Hue", "float", 0.005 },
-            { "r__svp_lens_saturation", "Coating Saturation", "float", 0.01 },
-            { "r__svp_lens_dirt", "Dirt", "float", 0.01 },
-            { "r__svp_lens_edge_width", "Edge Width", "float", 0.01 },
-            { "r__svp_lens_shooter", "Player Reflection", "bool" },
-            { "r__svp_lens_shooter_hip", "Player Reflection at Hip", "bool" },
-            { "r__svp_lens_shooter_ads", "Player Silhouette in ADS", "float", 0.01 },
-          },
-          advanced_label = "Reflection placement and update rate",
-          advanced = {
-            { "r__svp_lens_shooter_x", "Player Reflection X", "float", 0.002 },
-            { "r__svp_lens_shooter_y", "Player Reflection Y", "float", 0.002 },
-            { "r__svp_lens_shooter_z", "Player Reflection Z", "float", 0.002 },
-            { "r__scope_vslr_move_interval", "Update Interval (ms)", "integer", 1.0 },
           },
         },
         { name = "Ghosts & Lights", description = "Image ghosts and environmental-light highlights have separate strengths.",
@@ -192,6 +196,8 @@ local descriptions = {
     r__svp_tube_illumination = "Light on the physical scope interior from the selected illumination layer. Zero disables it. Independent of fibre and reticle glow; only active with PiP.",
     r__svp_lens_environment_ads = "Reflection on the glass while aiming. Zero removes it, one makes the glass as opaque as at the hip; the default is 0.25. Glass and direct-light highlights remain.",
     r__svp_lens_edge_width = "Width of the blackened lens edge around the glass, drawn over the reticle. Zero (the default) removes it, one is the full inked width, up to four.",
+    r__svp_glass_style = "Switches scope glass reflections live between the Modern multi-layer AR ocular stack (Off) and the Classic 0.7.6 single-surface real-time VSLR mirror look (On, sharper and brighter without multi-surface ghosts or convex lens squash).",
+    r__svp_ads_glass = "Restores Classic 0.7.6 physical glass, sky/sun, and real-time player face/gasmask reflections over optical PiP scopes while aiming (Off keeps clean 0.8.2 ADS; thermal/NV displays stay excluded). Use ADS Reflection and Player Reflection below to tune intensity.",
     r__svp_lens_environment = "Brightness of the environment reflection on the scope glass. One is the shipped look.",
     r__svp_lens_blur = "Blur of the reflection on the scope glass. Negative is sharper, positive rougher; the default is 0.1.",
     r__svp_lens_hue = "Shifts the colour of the lens coating around the hue circle, in turns. Zero is the shipped look.",
@@ -233,6 +239,11 @@ end
 local resettable = {}
 for _, group in ipairs({ groups.general, groups.optics, groups.quality }) do
     for _, setting in ipairs(group) do
+        resettable[setting[1]] = true
+    end
+end
+for _, settings in ipairs({ groups.legacy_mirrored_pip.settings, groups.legacy_mirrored_pip.advanced or {} }) do
+    for _, setting in ipairs(settings) do
         resettable[setting[1]] = true
     end
 end
@@ -415,6 +426,7 @@ local function draw_lens_footer(section)
         reset_lens_section(section)
     end
     if ImGui.Button("All Lens Defaults##svp_lens_reset", vector2():set(0, 0)) then
+        reset_lens_section(groups.legacy_mirrored_pip)
         for _, entry in ipairs(groups.lens) do
             reset_lens_section(entry)
         end
@@ -494,6 +506,7 @@ end
 local selected_page = 1
 local pages = {
     { name = "General", settings = groups.general },
+    { name = "Legacy Mirrored PiP", navigation = "Legacy Mirrored PiP", lens = groups.legacy_mirrored_pip },
     { name = "Optics", settings = groups.optics },
     { name = "Quality", settings = groups.quality },
 }
@@ -518,11 +531,11 @@ local function render_window()
         local available = ImGui.GetContentRegionAvail()
         if ImGui.BeginChild("pip_navigation", vector2():set(math.min(220, available.x * .3), 0), true) then
             for index, page in ipairs(pages) do
-                if index == 4 then
+                if index == 5 then
                     ImGui.Separator()
                     ImGui.TextDisabled("LENS")
                 end
-                if index == #groups.lens + 4 then
+                if index == #groups.lens + 5 then
                     ImGui.Separator()
                 end
                 if ImGui.Selectable(page.navigation or page.name, selected_page == index, ImGuiSelectableFlags.None, vector2():set(0, 32)) then

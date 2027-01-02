@@ -13,7 +13,7 @@ int g_svp_authored_mags = 1; // pip svp scopes read authored magnifications from
 // ours: V0.4 dropped these two, our device/camera/3DSS binding still read them (both fixed at 0 = off, no console command, as V0.4)
 int g_svp_hud_true_fov = 0; // pip the hud weapon renders at the true scene fov while a PiP scope is aimed (0 = stock viewmodel fov)
 int g_svp_crescent = 0; // pip swing crescent master switch, 0 hides the parallax crescent under a pip scope
-float g_svp_ads_position_multiplier = 1.1f; // 1 = authored placement, >1 brings an aimed PiP rig closer
+float g_svp_ads_position_multiplier = 1.2f; // 1 = authored placement, >1 brings an aimed PiP rig closer
 float g_svp_sens = 1.f; // pip scoped mouse sensitivity multiplier, applies only while the svp renders
 float g_svp_sens_curve = 1.f; // pip zoom sens response exponent, 1 = proportional to magnification, 0 = flat
 int g_svp_scope_effects = 1; // scope lens, tunnel, exit pupil, reflections and ghosts (svp_scope_effects.cpp), 0 = off

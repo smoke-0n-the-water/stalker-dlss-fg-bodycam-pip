@@ -1191,12 +1191,161 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 
 	strconcat(sizeof(l_caLuaFileName), l_caLuaFileName, "@", caScriptName);
 
+	// In-EXE runtime patch for pip_imgui.script, bodycam_physical_glass.script, and pip_physical_glass.script.
+	// - pip_imgui.script: adds "Classic 0.7.6 Mirror Glass" (r__svp_glass_style) and "ADS Glass & Face Reflection"
+	//   (r__svp_ads_glass), and moves/renames Reflections -> "Legacy Mirrored PiP" directly below "General".
+	// - bodycam_physical_glass.script: suppresses the obsolete duplicate when pip_physical_glass.script is also
+	//   present (otherwise bodycam_physical_glass checks legacy bodycam.scope_effects_enable — which Bodycam Scope
+	//   Effects Guard disables during PiP ADS — and hides the "lens" bone behind pip_physical_glass's back on
+	//   canted -> primary PiP zoom-type switches), or upgrades its enabled() gate to g_svp_scope_effects when standalone.
+	// - pip_physical_glass.script: self-heals the glass bone visibility if any external script hides it while active.
+	auto patch_slopray_scripts = [](LPCSTR scriptPath, LPCSTR buf, size_t len, std::string& out) -> bool
+	{
+		if (!scriptPath || !buf || len == 0)
+			return false;
+		const size_t pathLen = std::strlen(scriptPath);
+		auto ends_with_script = [&](const char* name, size_t nameLen) -> bool
+		{
+			if (pathLen < nameLen || _stricmp(scriptPath + pathLen - nameLen, name) != 0)
+				return false;
+			if (pathLen == nameLen)
+				return true;
+			const char sep = scriptPath[pathLen - nameLen - 1];
+			return sep == '\\' || sep == '/';
+		};
+
+		static constexpr const char kPipImgui[] = "pip_imgui.script";
+		if (ends_with_script(kPipImgui, sizeof(kPipImgui) - 1))
+		{
+			std::string text(buf, len);
+			if (text.find("r__svp_glass_style") != std::string::npos)
+				return false;
+
+			const size_t pSetting = text.find("{ \"r__svp_lens_environment\",");
+			const size_t pDesc = text.find("r__svp_lens_environment =");
+			const size_t pPagesLoop = text.find("pages[#pages + 1] = { name = \"Lens: \" .. section.name, navigation = section.name, lens = section }");
+			const size_t pSep = text.find("if index == 4 then");
+			if (pSetting == std::string::npos || pDesc == std::string::npos ||
+				pPagesLoop == std::string::npos || pSep == std::string::npos)
+				return false;
+
+			// Locate the enclosing "for _, section in ipairs(groups.lens) do ... end" around pPagesLoop
+			const size_t pFor = text.rfind("for _, section in ipairs(groups.lens) do", pPagesLoop);
+			const size_t pEnd = text.find("end", pPagesLoop);
+			if (pFor == std::string::npos || pEnd == std::string::npos)
+				return false;
+
+			// Apply edits from back to front so earlier offsets stay valid.
+			text.replace(pSep, sizeof("if index == 4 then") - 1,
+				"if index == (legacy_reflections and 5 or 4) then");
+
+			static const char* kPagesReplacement =
+				"local legacy_reflections = nil\n"
+				"for _, section in ipairs(groups.lens) do\n"
+				"    if section.name == \"Reflections\" then\n"
+				"        section.name = \"Legacy Mirrored PiP\"\n"
+				"        legacy_reflections = section\n"
+				"    else\n"
+				"        pages[#pages + 1] = { name = \"Lens: \" .. section.name, navigation = section.name, lens = section }\n"
+				"    end\n"
+				"end\n"
+				"if legacy_reflections then\n"
+				"    table.insert(pages, 2, { name = \"Legacy Mirrored PiP\", navigation = \"Legacy Mirrored PiP\", lens = legacy_reflections })\n"
+				"end";
+			text.replace(pFor, (pEnd + 3) - pFor, kPagesReplacement);
+
+			text.insert(pDesc,
+				"r__svp_glass_style = \"Switches scope glass reflections live between the Modern multi-layer AR ocular stack (Off) and the Classic 0.7.6 single-surface real-time VSLR mirror look (On, sharper and brighter without multi-surface ghosts or convex lens squash).\",\n    "
+				"r__svp_ads_glass = \"Restores Classic 0.7.6 physical glass, sky/sun, and real-time player face/gasmask reflections over optical PiP scopes while aiming (Off keeps clean 0.8.2 ADS; thermal/NV displays stay excluded). Use ADS Reflection and Player Reflection below to tune intensity.\",\n    ");
+
+			text.insert(pSetting,
+				"{ \"r__svp_glass_style\", \"Classic 0.7.6 Mirror Glass\", \"bool\" },\n            "
+				"{ \"r__svp_ads_glass\", \"ADS Glass & Face Reflection\", \"bool\" },\n            ");
+
+			out.swap(text);
+			Msg("* [Slop-Ray] Auto-patched pip_imgui.script in memory (Legacy Mirrored PiP + r__svp_glass_style + r__svp_ads_glass)");
+			return true;
+		}
+
+		static constexpr const char kBodycamGlass[] = "bodycam_physical_glass.script";
+		if (ends_with_script(kBodycamGlass, sizeof(kBodycamGlass) - 1))
+		{
+			std::string text(buf, len);
+			if (text.find("[Slop-Ray]") != std::string::npos)
+				return false;
+			string_path pipGlassPath;
+			if (FS.exist(pipGlassPath, "$game_scripts$", "pip_physical_glass.script"))
+			{
+				static constexpr const char kStart[] = "function on_game_start()";
+				const size_t pStart = text.find(kStart);
+				if (pStart == std::string::npos)
+					return false;
+				text.insert(pStart + sizeof(kStart) - 1,
+					"\n    do return end -- [Slop-Ray] Superseded by pip_physical_glass.script");
+				out.swap(text);
+				Msg("* [Slop-Ray] Suppressed legacy bodycam_physical_glass.script in memory (superseded by pip_physical_glass.script)");
+				return true;
+			}
+
+			bool modified = false;
+			static constexpr const char kLegacyGate[] = "if not bodycam.get_bool(\"scope_effects_enable\", true) then return false end";
+			const size_t pGate = text.find(kLegacyGate);
+			if (pGate != std::string::npos)
+			{
+				text.replace(pGate, sizeof(kLegacyGate) - 1,
+					"if not get_console():get_bool(\"g_svp_scope_effects\") then return false end -- [Slop-Ray]");
+				modified = true;
+			}
+			static constexpr const char kUpdateCond[] = "if last_id ~= id or last_bone ~= bone or last_enabled ~= on or last_hide ~= hide then";
+			const size_t pCond = text.find(kUpdateCond);
+			if (pCond != std::string::npos)
+			{
+				text.replace(pCond, sizeof(kUpdateCond) - 1,
+					"local bone_hidden = not obj:bone_visible(bone, true) and not (hider.always_hidden_bone and hider.always_hidden_bone(obj) == bone)\n        if last_id ~= id or last_bone ~= bone or last_enabled ~= on or last_hide ~= hide or bone_hidden then");
+				modified = true;
+			}
+			if (modified)
+			{
+				out.swap(text);
+				Msg("* [Slop-Ray] Auto-patched bodycam_physical_glass.script in memory (g_svp_scope_effects gate + bone visibility heal)");
+				return true;
+			}
+			return false;
+		}
+
+		static constexpr const char kPipGlass[] = "pip_physical_glass.script";
+		if (ends_with_script(kPipGlass, sizeof(kPipGlass) - 1))
+		{
+			std::string text(buf, len);
+			if (text.find("bone_hidden") != std::string::npos)
+				return false;
+			static constexpr const char kUpdateCond[] = "if last_id ~= id or last_bone ~= bone or last_enabled ~= on or last_hide ~= hide then";
+			const size_t pCond = text.find(kUpdateCond);
+			if (pCond == std::string::npos)
+				return false;
+			text.replace(pCond, sizeof(kUpdateCond) - 1,
+				"local bone_hidden = not obj:bone_visible(bone, true) and not (hider.always_hidden_bone and hider.always_hidden_bone(obj) == bone)\n        if last_id ~= id or last_bone ~= bone or last_enabled ~= on or last_hide ~= hide or bone_hidden then");
+			out.swap(text);
+			Msg("* [Slop-Ray] Auto-patched pip_physical_glass.script in memory (bone visibility self-heal)");
+			return true;
+		}
+
+		return false;
+	};
+
 	bool bufferLoaded = false;
+	std::string patchedPipScript;
 	if (unlocalPerformed) {
-		bufferLoaded = load_buffer(lua(), scriptContents, scriptLength, l_caLuaFileName, caNameSpaceName, true);
+		if (patch_slopray_scripts(caScriptName, scriptContents, scriptLength, patchedPipScript))
+			bufferLoaded = load_buffer(lua(), patchedPipScript.data(), patchedPipScript.size(), l_caLuaFileName, caNameSpaceName, true);
+		else
+			bufferLoaded = load_buffer(lua(), scriptContents, scriptLength, l_caLuaFileName, caNameSpaceName, true);
 	} else {
 		l_tpFileReader->rewind();
-		bufferLoaded = load_buffer(lua(), static_cast<LPCSTR>(l_tpFileReader->pointer()), (size_t)l_tpFileReader->length(), l_caLuaFileName, caNameSpaceName, true);
+		if (patch_slopray_scripts(caScriptName, static_cast<LPCSTR>(l_tpFileReader->pointer()), (size_t)l_tpFileReader->length(), patchedPipScript))
+			bufferLoaded = load_buffer(lua(), patchedPipScript.data(), patchedPipScript.size(), l_caLuaFileName, caNameSpaceName, true);
+		else
+			bufferLoaded = load_buffer(lua(), static_cast<LPCSTR>(l_tpFileReader->pointer()), (size_t)l_tpFileReader->length(), l_caLuaFileName, caNameSpaceName, true);
 	}
 
 	if (!bufferLoaded)

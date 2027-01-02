@@ -463,10 +463,14 @@ void CRenderTarget::phase_scope_glass_deferred()
 
 bool CRenderTarget::prepare_scope_physical_glass()
 {
-	// Keep physical scope glass reflections/glare active in hipfire and non-PiP sights (e.g. canted),
-	// and suppress them immediately whenever the primary PiP viewport is active so the ocular renders clean.
-	if (!ps_r__svp_reference_coating || !scope_reference_material_current() ||
-		Device.m_SecondViewport.IsSVPActive())
+	// Default (r__svp_ads_glass 0): keep physical scope glass reflections/glare active in hipfire and
+	// non-PiP sights (e.g. canted), suppressing them while the primary PiP viewport is active.
+	// With r__svp_ads_glass 1: restore 0.7.6 ADS physical glass & VSLR face/environment reflections on
+	// optical PiP scopes while still keeping electronic NV/thermal displays clean.
+	const bool blockSvp = ps_r__svp_ads_glass
+		? (svp_electronic_image_active() && Device.m_SecondViewport.IsSVPActive())
+		: Device.m_SecondViewport.IsSVPActive();
+	if (!ps_r__svp_reference_coating || !scope_reference_material_current() || blockSvp)
 		return false;
 	const char* aliases[] = { "$user$svp_reference_glass_spots", "$user$svp_reference_glass_surface" };
 	for (unsigned i = 0; i < 2; ++i)
@@ -588,8 +592,8 @@ ref_shader& CRenderTarget::scope_glass_material(ScopeGlassPass pass, int skinnin
 void CRenderTarget::scope_glass_shade_bind()
 {
 	const bool image = scope_reference_composited_frame == Device.dwFrame;
-	RCache.set_c("scope_glass_deferred_control", 0.f, image ? 1.f : 0.f, scope_reference_packet.toneMapInputGamma,
-		float(ps_r__svp_lens_debug));
+	RCache.set_c("scope_glass_deferred_control", ps_r__svp_glass_style ? 1.f : 0.f, image ? 1.f : 0.f,
+		scope_reference_packet.toneMapInputGamma, float(ps_r__svp_lens_debug));
 	combine_constants();
 	SvpLensLighting::BindObjectLighting(scope_glass_deferred_owner);
 	const Fvector origin = Device.hud_frame_active ? Device.vHudOrigin : Fvector().set(0.f, 0.f, 0.f);
@@ -937,6 +941,7 @@ void CRenderTarget::phase_scope_object_lens()
 // With deferred glass the combine has resolved the lens and its image; only the reticle is left.
 void CRenderTarget::draw_reticle_deferred()
 {
+	ensure_lens_shaders();
 	SetActive(true);
 	u_setrt(rt_Generic_0, nullptr, rt_Position, baseZB);
 	lens_draw_states();
@@ -961,6 +966,32 @@ void CRenderTarget::draw_reticle_deferred()
 	if (!referenceReticle || !reflex_captured(true))
 		draw_reflex();
 	draw_scope_overlays(baseZB, referenceReticle, true);
+	if (svp_drives_optic())
+	{
+		// Clear PS SRVs (e.g. scope_reference_visible_glass = $user$ssfx_motion_vectors) before
+		// phase_svp_lens_motion() binds rt_ssfx_motion_vectors as RTV0 to avoid a D3D11 SRV/RTV hazard
+		// and keep RCache's SRV cache in sync for phase_dof / scope_dof_keep_lens.
+		svp_reference_unbind();
+		phase_svp_lens_motion();
+#ifdef XR_DX12_BRIDGE
+		{
+			D3D_VIEWPORT saved[1];
+			UINT savedCount = 1;
+			HW.pContext->RSGetViewports(&savedCount, saved);
+			if (ps_r__svp_fg_reticle_mask && s_svp_fg_reticle_mask && fg_mask_begin())
+			{
+				u_setrt(rt_fg_mask, nullptr, nullptr, nullptr);
+				set_viewport_size(HW.pContext, float(rt_fg_mask->dwWidth), float(rt_fg_mask->dwHeight));
+				RCache.set_CullMode(CULL_CCW);
+				RCache.set_Stencil(FALSE);
+				draw_scope(s_svp_fg_reticle_mask, []() { RCache.set_c("scope_phase", SCOPE_PHASE_RETICLE); });
+				HW.pContext->RSSetViewports(savedCount, saved);
+			}
+		}
+#endif
+		svp_reference_unbind();
+		u_setrt(rt_Generic_0, nullptr, nullptr, baseZB);
+	}
 }
 
 // The scope image at the eyepiece, from the SVP targets.
